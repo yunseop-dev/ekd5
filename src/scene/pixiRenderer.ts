@@ -53,9 +53,10 @@ import { BattleFxView } from './battleFxView.js';
 import { DuelView } from './duelView.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
+import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
 import { shouldShowHoverTip } from './hoverTip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
-import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
+import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
@@ -288,7 +289,15 @@ export class PixiRenderer implements SceneRenderer {
     this.pmapEntries = load(await this.files.read('PMAP.E5'));
     this.pmapobjEntries = load(await this.files.read('PMAPOBJ.E5'));
     this.faceEntries = load(await this.files.read('FACE.E5'));
+    // 원본 비트맵 글꼴(ALL_FONT.16P/ANKFONT.DAT, bitmapFont.ts). 없으면 null — 대사/자막/선택지는
+    // Pixi Text로 폴백한다(HybridText).
+    this.fontData = await loadFontData(this.files);
+    this.dialogName.setFonts(this.fontData);
+    this.dialogBody.setFonts(this.fontData);
+    this.narrationText.setFonts(this.fontData);
   }
+
+  private fontData: FontData | null = null;
 
   // ---- 배경/맵 ----
 
@@ -486,8 +495,10 @@ export class PixiRenderer implements SceneRenderer {
 
   private dialogBox = new Container();
   private dialogBg = new Graphics();
-  private dialogName = new Text({ text: '', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 16 }) });
-  private dialogBody = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 20 }) });
+  // 대사 이름·본문은 원본 비트맵 글꼴(bitmapFont.ts HybridText)로 그린다. 폰트 파일이 없거나(ANKFONT.DAT/
+  // ALL_FONT.16P 못 읽음) 매핑 안 되는 글자(한자 등)가 섞이면 자동으로 Pixi Text로 폴백한다.
+  private dialogName = new HybridText(null, new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 16 }), { fill: 0xffe08a, lineHeight: 20 });
+  private dialogBody = new HybridText(null, new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 20 }), { fill: 0xffffff, lineHeight: 20 });
   private dialogFace = new Sprite();
   private dialogInit = false;
 
@@ -499,7 +510,7 @@ export class PixiRenderer implements SceneRenderer {
     this.dialogBox.visible = false;
   }
 
-  private async typeInto(textObj: Text, full: string): Promise<void> {
+  private async typeInto(textObj: Text | HybridText, full: string): Promise<void> {
     const startSeq = this.clickSeq;
     textObj.text = '';
     for (let i = 1; i <= full.length; i++) {
@@ -610,10 +621,12 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  private narrationText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 24 }) });
+  private narrationText = new HybridText(null, new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 24 }), { fill: 0xffffff, lineHeight: 24 });
   private narrationBg = new Graphics();
   private narrationInit = false;
   private narrationLines: string[] = [''];
+  /** 띠가 지금 보이는 중인지(= 다음 narrationBand 호출이 "첫 호출"인지 판정용, 3.3.1). */
+  private narrationBandShown = false;
 
   private initNarration(): void {
     if (this.narrationInit) return;
@@ -625,7 +638,22 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
+   * 띠가 처음 뜰 때 배경을 5단계 × 100ms에 걸쳐 어둡게 만든다(ekd5-scene-notes.md 3.3.1,
+   * 원본 `0x432a30` 5단계 × 각 2틱(100ms)). 정확한 단계별 어둡기 공식(팔레트 변환표)까지는
+   * 못 따라갔다[추정] — 기존에 쓰던 최종 밝기(검정 alpha 0.6)까지 선형으로 올려
+   * "즉시 0.6" 이던 것을 "0→0.6으로 5단계" 연출로만 바꾼다. 띠 Graphics 자체의 fill alpha를
+   * 0.6으로 박아 두고, 컨테이너 alpha를 0→1로 올려 0→0.6을 흉내낸다.
+   */
+  private async darkenNarrationBand(): Promise<void> {
+    for (const alpha of narrationDarkenAlphas()) {
+      this.narrationBg.alpha = alpha;
+      await sleep(NARRATION_DARKEN_STEP_MS);
+    }
+  }
+
+  /**
    * NARRATION(0x2c) 띠 한 번. 원본 0x43498f Narration_Print(ekd5-scene-notes.md 3.3.1):
+   * - 처음 호출이면 먼저 띠를 5단계로 어둡게 만든다(darkenNarrationBand)
    * - 줄바꿈 ≠ 0 → 먼저 다음 줄(y += 24)
    * - 이어쓰기 = 0, 또는 줄바꿈 뒤 y ≥ 440(4번째 줄) → 띠를 빈 상태로 되돌리고 첫 줄부터
    * - 본문 안 \n은 줄만 바꾼다(넘침 검사 없음). 띠는 3줄(y 368/392/416)만 보인다.
@@ -635,6 +663,11 @@ export class PixiRenderer implements SceneRenderer {
     this.initNarration();
     this.narrationBg.visible = true;
     this.narrationText.visible = true;
+    if (!this.narrationBandShown) {
+      this.narrationBg.alpha = 0;
+      this.narrationBandShown = true;
+      await this.darkenNarrationBand();
+    }
     this.narrationLines = narrationStart(this.narrationLines, continuation, linebreak);
     this.narrationText.text = narrationVisibleText(this.narrationLines);
     const startSeq = this.clickSeq;
@@ -649,6 +682,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 띠·글자를 지우고 커서를 첫 줄로. 원본은 SCENE_SETUP이 장면 모드 루프를 다시 들어가며 화면을 새로 그릴 때 사라진다. */
   clearNarration(): void {
     this.narrationLines = [''];
+    this.narrationBandShown = false; // 다음 narrationBand가 다시 "첫 호출"로 5단계 어둡게부터 시작한다.
     if (!this.narrationInit) return;
     this.narrationBg.visible = false;
     this.narrationText.visible = false;
@@ -737,7 +771,7 @@ export class PixiRenderer implements SceneRenderer {
   private choiceBox = new Container();
   private choiceBg = new Graphics();
   private choiceFace = new Sprite();
-  private choiceLabels: Text[] = [];
+  private choiceLabels: HybridText[] = [];
   private choiceInit = false;
 
   private initChoice(): void {
@@ -778,7 +812,8 @@ export class PixiRenderer implements SceneRenderer {
     let resolveChoice!: (i: number) => void;
     const result = new Promise<number>((resolve) => (resolveChoice = resolve));
     lines.slice(0, 3).forEach((line, i) => {
-      const label = new Text({ text: `${i + 1}. ${line}`, style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+      const label = new HybridText(this.fontData, new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }), { fill: 0xffffff, lineHeight: 20 });
+      label.text = `${i + 1}. ${line}`;
       label.position.set(112, 30 + i * 20);
       label.eventMode = 'static';
       label.cursor = 'pointer';

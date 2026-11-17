@@ -138,6 +138,10 @@ async function main(): Promise<void> {
       duelVisible: () => renderer.debugDuelVisible(),
       /** 연출 배속 런타임 조정(?fast= 와 같은 스케일, 1 = 정상 속도). Playwright 스크린샷 검증 전용. */
       timeScale: (n: number) => setDevTimeScale(n),
+      /** 대사창을 즉시 띄운다(스크립트 진행과 무관, 비트맵 글꼴 확인용 Playwright 스크린샷 전용). */
+      debugShowDialog: (speakerId: number | undefined, name: string, body: string) => void renderer.showDialog(speakerId, name, body),
+      /** 선택지를 즉시 띄운다(Playwright 스크린샷 전용 — 실제 선택지는 전투 중 조건에서만 나온다). */
+      debugShowChoice: (lines: string[]) => void renderer.showChoice(lines, 0),
     };
   }
 }
