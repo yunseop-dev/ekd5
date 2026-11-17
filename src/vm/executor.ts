@@ -4,7 +4,7 @@ import { NAME, section, sections } from '../data/eex.js';
 import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName } from './battleOps.js';
-import { evalCond } from './cond.js';
+import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
@@ -399,12 +399,18 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       await renderer.playMovie(a(0));
       break;
     case 0x12:
+      // CHOICE가 본문에 단독 문장으로 오는 경우(known defect, 과제 c): 조건 자리(trigger conds/IF
+      // 헤더)가 아니라 그냥 본문 명령으로 나온다. 뒤이은 IF(CHOICE_IS n)가 그 결과로 분기한다(예:
+      // S_24 "행군을 계속한다/원정을 중단한다.", S_10/S_27/S_28/S_29 등 — cond.ts showChoiceAndStore
+      // 주석 참고). evalCond의 0x12 케이스와 같은 효과를 낸다.
+      await showChoiceAndStore(instr, state, renderer);
+      break;
     case 0x13:
     case 0x05:
     case 0x37:
     case 0x2d:
     case 0x07:
-      // 조건 전용 opcode가 본문에 단독으로 나오는 경우는 없어야 하지만, 안전하게 무시.
+      // 그 밖의 조건 전용 opcode가 본문에 단독으로 나오는 경우는 실제 데이터에 없다 — 안전하게 무시.
       break;
     default:
       // 전투 설정/유닛 조작(0x44~0x54, battleOps.ts). 그 밖의 전투 연출 op(0x4d MAGIC_EFFECT, 0x4f, 0x50 UNIT_ANIM,
