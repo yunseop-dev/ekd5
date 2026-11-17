@@ -8,7 +8,7 @@
 //       SET_NEXT_SCENARIO(91)→R_46. GAME_END 2(가상/오장원) 기대.
 // 결과(전투별 턴 수·승패·조조 레벨, 강제 승리로 때운 전투)는 레포 밖
 // /Users/bez/development/rea-test/ekd5-out/campaign/ 에 JSON+Markdown으로 남긴다(과제 4).
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { runGameLoop } from '../../src/app/gameLoop.js';
 import { runAiPhase } from '../../src/battle/battleActions.js';
@@ -63,9 +63,32 @@ interface CampaignResult {
 }
 
 /** 시드 고정(과제 1과 같은 이유 — 결정적 재현). 경로마다 다른 시드를 써서 "우연히 한 시드만 통과"가 아님을 본다. */
-async function runCampaign(route: string, choices: RouteChoiceTable, seed: number): Promise<CampaignResult> {
+interface LabOptions {
+  /** 이 파일(serializeGameState JSON)에서 시작한다 — 그 S 파일 하나만 조사할 때. */
+  snapshotPath?: string;
+  /** 전투 하나만 돌고 멈춘다(snapshotPath 와 같이). */
+  stopAfterBattle?: boolean;
+  /** 아군 페이즈마다 아군 위치·HP 를 찍는다. */
+  trace?: boolean;
+}
+
+class LabStop extends Error {}
+
+function traceTurn(s: BattleSession): void {
+  const ally = s.units.filter((u) => u.slot < 35 && u.personId !== 0xffff && u.status === 2).map((u) => `${u.personId}@${u.x},${u.y}:${u.hp}/${u.maxHp}`);
+  const foes = s.units.filter((u) => u.slot >= 35 && u.personId !== 0xffff && u.status === 2);
+  const key = foes.filter((u) => u.personId === 35 || u.personId === 76 || u.personId === s.setup.enemyLeader).map((u) => `[${u.slot}:${u.personId}@${u.x},${u.y}:${u.hp}/${u.maxHp}]`);
+  const cc = s.unitOfPerson(s.setup.allyLeader ?? 0);
+  const near = cc ? foes.filter((u) => Math.abs(u.x - cc.x) + Math.abs(u.y - cc.y) <= 6).map((u) => `${u.personId}c${u.classId}L${u.level}@${u.x},${u.y}:${u.hp}`) : [];
+  process.stdout.write(`T${s.turn + 1} foes=${foes.length} ${key.join('')} | ${ally.join(' ')}\n   near: ${near.join(' ')}\n`);
+}
+
+async function runCampaign(route: string, choices: RouteChoiceTable, seed: number, lab: LabOptions = {}): Promise<CampaignResult> {
   const state = new GameState();
   state.nextBattleSeed = seed;
+  if (lab.snapshotPath) deserializeGameState(JSON.parse(readFileSync(lab.snapshotPath, 'utf-8')) as Record<string, unknown>, state);
+  const labStartN = lab.snapshotPath ? state.scenarioN : -1;
+  const playerDriverInner = createAggressivePlayerDriver(state, { safetyNet: { check: (s, c, p) => safetyNet.check(s, c, p) } });
   const router = new RouteChoiceDriver(choices);
   const battles: BattleRecord[] = [];
   const forced = new Map<BattleSession, string>();
@@ -92,7 +115,10 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
   });
   const renderer = new FakeRenderer({
     chooseByText: router.chooseByText,
-    battleDriver: createAggressivePlayerDriver(state, { safetyNet }),
+    battleDriver: async (session, controls) => {
+      if (lab.trace) traceTurn(session);
+      await playerDriverInner(session, controls);
+    },
     battleAiDriver: async (session, kind, controls) => {
       if (await safetyNet.check(session, controls)) return;
       await runAiPhase(session, kind, {
@@ -135,14 +161,22 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
     },
   });
 
+  try {
   await runGameLoop(new NodeGameFiles(DATA_DIR), renderer, state, {
     onScenario: (n, name) => {
+      if (lab.stopAfterBattle && labStartN >= 0 && n > labStartN) throw new LabStop();
       router.onScenario(n, name);
       if (n % 2 === 1 && attemptN !== n) {
         attemptN = n;
         attempt = 1;
         state.nextBattleSeed = seed;
         snapshot = structuredClone(serializeGameState(state)) as Record<string, unknown>;
+        // 조사용: SNAPSHOT_DIR 이 있으면 지정한 S 파일 시작 상태를 떠 둔다(tests/campaign/battle-lab 이 그 전투만 다시 돈다).
+        const dumpDir = process.env['SNAPSHOT_DIR'];
+        if (dumpDir && (n === 49 || n === 91)) {
+          mkdirSync(dumpDir, { recursive: true });
+          writeFileSync(`${dumpDir}/${seed.toString(16)}-${name.replace('.EEX', '')}.json`, JSON.stringify(snapshot), 'utf-8');
+        }
       }
     },
     onBattle: (session) => {
@@ -179,6 +213,9 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
       haltReason = `${haltReason ?? ''} [오류: ${String(err instanceof Error ? err.stack ?? err.message : err)}]`;
     },
   });
+  } catch (e) {
+    if (!(e instanceof LabStop)) throw e;
+  }
 
   return { route, battles, endingNumber: state.endingNumber, finalKanyuudo: state.kanyuudo, haltReason, forcedCount: battles.filter((b) => b.forced).length, retries, flags: { f645: state.flags[645] === true, f724: state.flags[724] === true, f727: state.flags[727] === true } };
 }
@@ -207,11 +244,21 @@ describe.skipIf(!hasDataDir)('캠페인 헤드리스 자동 플레이(R_00~엔�
     return;
   }
 
+  // 조사용(평소엔 건너뜀): LAB_SNAPSHOT=<SNAPSHOT_DIR 에 떠 둔 JSON> LAB_ROUTE=a|b 로 그 전투 하나만 다시 돈다.
+  it.skipIf(!process.env['LAB_SNAPSHOT'])('조사: 떠 둔 S 파일 하나만 다시 돈다', async () => {
+    const route = process.env['LAB_ROUTE'] === 'b' ? GUOJIA_SURVIVES_CLIFF_WIPE_CHOICES : {};
+    const seed = Number(process.env['LAB_SEED'] ?? (process.env['LAB_ROUTE'] === 'b' ? 0x2b3c4d : 0x1a2b3c));
+    const r = await runCampaign('lab', route, seed, { snapshotPath: process.env['LAB_SNAPSHOT'], stopAfterBattle: true, trace: true });
+    for (const b of r.battles) process.stdout.write(`[lab] ${b.fileName} T${b.turns} ${b.outcome} attempt=${b.attempts} forced=${b.forcedReason ?? '-'} enemyLeft=${b.enemyLeft} lost=${b.playerLost}\n`);
+    process.stdout.write(`[lab] flags ${JSON.stringify(r.flags)} halt=${r.haltReason}\n`);
+  });
+
   it('(a) 역사 루트 기본 선택 → 끝까지 진행하고 엔딩에 도달한다', async () => {
     const r = await runCampaign('역사 루트(기본 선택)', {}, 0x1a2b3c);
     results.push(r);
     const ctx = `battles=${r.battles.length} halt=${r.haltReason} ending=${r.endingNumber} forced=${r.forcedCount}`;
     console.log(`[campaign a] ${ctx}`);
+    process.stdout.write(`[campaign a] ${ctx} f645=${r.flags['f645']} f724=${r.flags['f724']}\n`);
     expect(r.battles.length, ctx).toBeGreaterThan(0);
     expect(r.endingNumber, ctx).not.toBeNull();
     // [발견, 보고서 참고] "역사 루트" 선택지만 골랐는데도 S_45(최종 결전, 적 60기 이상)를 단순
@@ -235,6 +282,7 @@ describe.skipIf(!hasDataDir)('캠페인 헤드리스 자동 플레이(R_00~엔�
     results.push(r);
     const ctx = `battles=${r.battles.length} halt=${r.haltReason} ending=${r.endingNumber} forced=${r.forcedCount}`;
     console.log(`[campaign b] ${ctx}`);
+    process.stdout.write(`[campaign b] ${ctx} f645=${r.flags['f645']} f724=${r.flags['f724']}\n`);
     expect(r.battles.length, ctx).toBeGreaterThan(0);
     const s24 = r.battles.find((b) => b.mapIndex === 24);
     expect(s24, `S_24(유성)가 캠페인 안에서 실행돼야 한다 — ${ctx}`).toBeDefined();
@@ -245,6 +293,7 @@ describe.skipIf(!hasDataDir)('캠페인 헤드리스 자동 플레이(R_00~엔�
     results.push(r);
     const ctx = `battles=${r.battles.length} halt=${r.haltReason} ending=${r.endingNumber} forced=${r.forcedCount} kanyuudo=${r.finalKanyuudo}`;
     console.log(`[campaign c] ${ctx}`);
+    process.stdout.write(`[campaign c] ${ctx} f645=${r.flags['f645']} f724=${r.flags['f724']}\n`);
     expect(r.battles.length, ctx).toBeGreaterThan(0);
     expect(r.finalKanyuudo, ctx).toBeLessThan(16);
   }, 600_000);
