@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  type RawTable,
   decodeEexFile,
   disassembleFile,
   encodeEexFile,
@@ -50,8 +51,9 @@ describe.skipIf(!hasDataDir)('eexWriter — 잠금 테스트(수정 없이 디�
       const buf = readFileSync(join(DATA_DIR, name));
       const d = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
       const doc = decodeEexFile(d);
-      const text = disassembleFile(doc);
-      const parsed = parseFileText(text);
+      const table: RawTable = [];
+      const text = disassembleFile(doc, table);
+      const parsed = parseFileText(text, table);
       const out = encodeEexFileFromParsedSections(doc, parsed);
       expect(Buffer.from(out).equals(Buffer.from(d))).toBe(true);
     });
