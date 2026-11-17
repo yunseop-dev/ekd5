@@ -95,6 +95,14 @@ async function main(): Promise<void> {
       hoverTipVisible: () => renderer.debugHoverTipVisible(),
       /** 하단 띠(NARRATION) 상태: { visible, text }. */
       narration: () => renderer.debugNarration(),
+      /** 전투 화면 상태: { visible, scroll, mode, selected }. */
+      battleView: () => renderer.debugBattleView(),
+      /** 전투 칸 (x, y)의 캔버스(640×480) 좌표 가운데 — 클릭 위치 계산용. */
+      battleCellToStage: (x: number, y: number) => renderer.debugBattleCellToStage(x, y),
+      /** 전투 칸 (x, y)가 가운데 오도록 스크롤. */
+      battleScrollTo: (x: number, y: number) => renderer.debugBattleScrollTo(x, y),
+      /** 진행 중인 전투 페이즈에 즉시 승리/패배(디버그 패널 버튼과 같은 경로). */
+      battleForce: (result: 'win' | 'lose') => renderer.debugForceBattleOutcome(result),
     };
   }
 }

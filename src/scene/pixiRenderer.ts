@@ -1,7 +1,11 @@
 // PixiJS v8 기반 SceneRenderer 구현. ekd5-scene-notes.md 전체(좌표·대사창·시간 상수).
 import { Application, BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import type { GameFiles } from '../data/fs.js';
-import { faceIndexFor, toRGBA, type RGB } from '../data/gfx.js';
+import { attackCells } from '../battle/attackRange.js';
+import type { MoveRangeResult } from '../battle/move.js';
+import { type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
+import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
+import { faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import { extractBitmapResource } from '../data/peResources.js';
@@ -17,10 +21,31 @@ import {
   personFrameFromEntries,
   poseFrames,
 } from '../data/town.js';
+import {
+  BATTLE_VIEW_H,
+  BATTLE_VIEW_W,
+  BATTLE_VIEW_X,
+  BATTLE_VIEW_Y,
+  CELL_PX,
+  type SpriteFrame,
+  battlePalette,
+  cellToStage,
+  cellVisible,
+  clampScroll,
+  lPath,
+  phaseBanner,
+  scrollToCenter,
+  stageToCell,
+  stepDirection,
+  turnCounterText,
+  unitStillFrame,
+  unitWalkFrame,
+} from './battleView.js';
 import { shouldShowHoverTip } from './hoverTip.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
-import type { FreeRoamSession } from '../vm/executor.js';
+import type { BattleSession } from '../battle/session.js';
+import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
@@ -76,6 +101,40 @@ interface ActorVisual {
   gfx: number;
   moveToken: number;
 }
+
+/** 전투 유닛 화면 상태. anim 이 있으면(걷는 중) 모델 대신 이 위치·걷기 프레임으로 그린다. */
+interface BattleUnitVisual {
+  sprite: Sprite;
+  anim: { px: number; py: number; dir: Direction; step: number } | null;
+  /** 마지막으로 정지 상태로 그린 칸(스크립트 이동 연출의 출발점). */
+  lastX: number;
+  lastY: number;
+}
+
+interface BattleHitArea {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  onClick: () => void;
+}
+
+type BattleMenuKey = 'attack' | 'magic' | 'item' | 'wait';
+
+/** 아군 페이즈 UI 상태: idle(유닛 고르기) → selected(이동 범위) → moving → menu(행동 메뉴) ↔ attack(공격 범위) → busy(대기 처리 중). */
+interface PlayerPhaseUi {
+  mode: 'idle' | 'selected' | 'moving' | 'menu' | 'attack' | 'busy';
+  slot: number | null;
+  range: MoveRangeResult | null;
+  /** 이동 전 자리(메뉴에서 취소하면 되돌린다). */
+  origin: { x: number; y: number; dir: Direction; moveDone: boolean } | null;
+  /** "대기"를 고른 유닛(페이즈 루프가 markActionDone + unitActionDone 처리). */
+  pendingWait: number | null;
+  endRequested: boolean;
+}
+
+/** 전투 걷기 한 걸음(칸의 1/4, 12px) 시간. 추정: 원작 이동 속도 미확인 — 칸당 약 120ms. */
+const BATTLE_WALK_STEP_MS = 30;
 
 const fontFamily = ['Malgun Gothic', 'Gulim', 'sans-serif'];
 
@@ -139,7 +198,7 @@ export class PixiRenderer implements SceneRenderer {
     this.worldLayer.addChild(this.bgLayer, this.actorLayer, this.mapFaceLayer);
     this.bgLayer.addChild(this.bgSprite);
     this.worldLayer.position.set(0, 40);
-    this.app.stage.addChild(this.worldLayer, this.uiLayer, this.fadeOverlay);
+    this.app.stage.addChild(this.worldLayer, this.battleLayer, this.uiLayer, this.fadeOverlay);
     this.fadeOverlay.rect(0, 0, CANVAS_W, CANVAS_H).fill(0x000000);
     this.fadeOverlay.alpha = 0;
     this.fadeOverlay.eventMode = 'none';
@@ -150,8 +209,23 @@ export class PixiRenderer implements SceneRenderer {
     canvas.addEventListener('pointerdown', (e) => {
       this.clickSeq += 1;
       this.handleTownPointerDown(e);
+      this.handleBattlePointerDown(e);
     });
-    canvas.addEventListener('pointermove', (e) => this.handleTownPointerMove(e));
+    canvas.addEventListener('pointermove', (e) => {
+      this.handleTownPointerMove(e);
+      this.handleBattlePointerMove(e);
+    });
+    // 전투 화면 전용 입력: 우클릭 취소(브라우저 메뉴 막기), 포인터가 캔버스를 떠나면 가장자리 스크롤 중지, 방향키 스크롤.
+    canvas.addEventListener('contextmenu', (e) => {
+      if (this.battleViewVisible) e.preventDefault();
+    });
+    canvas.addEventListener('pointerleave', () => {
+      this.battlePointer = null;
+    });
+    window.addEventListener('keydown', (e) => this.handleBattleKey(e, true));
+    window.addEventListener('keyup', (e) => this.handleBattleKey(e, false));
+    window.addEventListener('blur', () => this.battleKeys.clear());
+    this.app.ticker.add((ticker) => this.tickBattle(ticker.deltaMS));
   }
 
   /** DATA.E5/MMAP/PMPALET/PMAP/PMAPOBJ/FACE를 미리 읽어 둔다. */
@@ -159,6 +233,8 @@ export class PixiRenderer implements SceneRenderer {
     const dataE5 = await this.files.read('DATA.E5');
     const master = parseMaster(dataE5);
     this.state.loadPersons(master.persons);
+    // 전투 HP·이동 범위용 병과/이동 표. 지형 격자(HEXZMAP)는 gameLoop 이 첫 S 파일 때 읽는다.
+    this.state.loadBattleData(master.classes, master.moveTable, null);
     this.mmapEntries = load(await this.files.read('MMAP.E5'));
     this.pmpaletEntries = load(await this.files.read('PMPALET.E5'));
     this.pmapEntries = load(await this.files.read('PMAP.E5'));
@@ -175,6 +251,7 @@ export class PixiRenderer implements SceneRenderer {
     // 얼굴은 화면에 직접 그려진 것이라 사라진다 — 여기서는 스프라이트 레이어라 같은 효과를 내려면 직접 지워야 한다.
     for (const slot of this.mapFaceSlots.values()) slot.sprite.destroy();
     this.mapFaceSlots.clear();
+    if (mode !== 3) this.hideBattleView(); // 戦後処理(모드 0 등)로 넘어가면 전투 화면을 걷는다.
     if (mode === 0) {
       const v = norm(vals[0]);
       this.drawBackground(`cg:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v]!));
@@ -187,9 +264,13 @@ export class PixiRenderer implements SceneRenderer {
       const v = norm(vals[2]);
       this.drawBackground(`town:${v}`, () => decodeTownBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v + 40]!));
       this.curGrid = parsePmapFromEntries(this.pmapEntries!, v);
+    } else if (this.battleViewSession) {
+      // mode === 3: 전투 맵. 세션·그래픽은 바로 앞 beginBattle 이 준비했다(맵 번호 = session.mapIndex = tag21).
+      this.curGrid = null;
+      this.showBattleView();
     } else {
-      // mode === 3: 전투 맵 — M1 범위 밖, 로그만
-      this.logUnimplemented(0x27, 'SCENE_SETUP(전투맵)', -1);
+      // 배치 없이 모드 3 만 온 경우(전투 세션 없음): 그릴 맵 정보가 없어 로그만 남긴다.
+      this.logUnimplemented(0x27, 'SCENE_SETUP(전투맵, 세션 없음)', -1);
     }
   }
 
@@ -273,6 +354,10 @@ export class PixiRenderer implements SceneRenderer {
 
   /** PERSON_MOVE: 양보(블로킹 아님) — 호출 즉시 반환하고, 걷기는 비동기로 진행한다. */
   movePerson(personId: number, x: number, y: number, dir: number): void {
+    if (this.battleViewVisible) {
+      this.moveBattleUnitScripted(personId);
+      return;
+    }
     const a = this.actors.get(personId) ?? this.ensureActor(personId, x, y, (dir & 3) as Dir, 0);
     const token = (a.moveToken += 1);
     const grid = this.curGrid;
@@ -419,7 +504,7 @@ export class PixiRenderer implements SceneRenderer {
     const side = hasFace ? this.resolveDialogSide(speakerId) : this.dialogSide;
     const winX = side === 1 ? 16 : 176;
     // 위아래: 화자 액터의 화면 y > 200 → 창 y 56(위), 아니면 278/328(명령 버튼판이 떠 있으면 278, 아니면 328 — `0x41c632`).
-    const actorY = hasFace ? this.actors.get(speakerId)?.sprite.y ?? 0 : 0;
+    const actorY = hasFace ? (this.battleSpeakerY(speakerId) ?? this.actors.get(speakerId)?.sprite.y ?? 0) : 0;
     const winY = actorY > 200 ? 56 : this.townPanelVisible ? 278 : 328;
     this.dialogBg.clear().rect(0, 0, 448, 96).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
     this.dialogBox.position.set(winX, winY);
@@ -1076,6 +1161,860 @@ export class PixiRenderer implements SceneRenderer {
     overlay.destroy({ children: true });
     this.closeModal();
     return result;
+  }
+
+  // ---- 전투 화면(S 파일, executor.ts runBattleSection) ----
+  // 레이어: battleLayer(화면 전체, worldLayer 대신 보임) ⊃ battleView(0,56 640×400 마스크) ⊃ battleMapLayer(스크롤:
+  // 지형 그림 + 범위 칸 + 유닛 + 커서), 그 위에 HUD(위 띠·아래 띠·턴 종료 버튼)·행동 메뉴·확인 창·배너.
+  // 유닛은 매 프레임(app.ticker) session.units 를 읽어 그린다 — 스크립트 op(등장·퇴장·이동)가 모델을 직접 바꾸기 때문.
+  // 플레이어 입력(포인터·키)은 캔버스 DOM 이벤트로 받고(마을과 같은 방식), 실제 "행동 끝" 처리(markActionDone +
+  // controls.unitActionDone)는 runBattlePlayerPhase 의 루프 안에서 돌려 BattleDefeatSignal 등이 그대로 전파되게 한다.
+
+  /** 진행 중인 전투 세션(beginBattle~endBattle). */
+  battleSession: BattleSession | null = null;
+  /** 현재 페이즈의 조작 핸들 — 디버그 패널/콘솔에서 debugForceBattleOutcome 으로 즉시 승패를 걸 때 쓴다. */
+  private battleControls: BattlePhaseControls | null = null;
+  /** 화면에 그리는 세션. endBattle 뒤에도 戦後処理가 다른 장면(모드 0~2)을 그릴 때까지 마지막 모습을 유지한다. */
+  private battleViewSession: BattleSession | null = null;
+  private battleViewVisible = false;
+  private battleLayer = new Container();
+  private battleView = new Container();
+  private battleViewMask = new Graphics();
+  private battleMapLayer = new Container();
+  private battleMapSprite = new Sprite();
+  private battleRangeGfx = new Graphics();
+  private battleUnitLayer = new Container({ sortableChildren: true });
+  private battleCursorGfx = new Graphics();
+  private battleHudBg = new Graphics();
+  private battleTurnText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+  private battlePhaseText = new Text({ text: '', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 16 }) });
+  private battleInfoText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 14, lineHeight: 20 }) });
+  private battleNoticeText = new Text({ text: '', style: new TextStyle({ fill: 0xd8d8d8, fontFamily, fontSize: 13 }) });
+  private battleTurnEndBtn = new Container();
+  private battleMenu = new Container();
+  private battleConfirm = new Container();
+  private battleBanner = new Container();
+  private battleBannerBg = new Graphics();
+  private battleBannerTitle = new Text({ text: '', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 28, fontWeight: 'bold' }) });
+  private battleBannerSub = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
+  private battleInit = false;
+  /** 메뉴·버튼 클릭 영역(앞에 있는 것부터). 화면 좌표. */
+  private battleHits: BattleHitArea[] = [];
+  private battleUnitVisuals = new Map<number, BattleUnitVisual>();
+  private battleUnitTexCache = new Map<string, Texture>();
+  private battleMapTexture: { mapIndex: number; texture: Texture } | null = null;
+  private unitMovEntries: Uint8Array[] | null = null;
+  private spaletEntries: Uint8Array[] | null = null;
+  private battlePal: RGB[] = [];
+  private battleScroll = { x: 0, y: 0 };
+  private battleHover: { x: number; y: number } | null = null;
+  private battlePointer: { x: number; y: number } | null = null;
+  private battleKeys = new Set<string>();
+  private battleNoticeUntil = 0;
+  private battlePhaseToken = 0;
+  /** 현재 아군 페이즈 UI 상태(runBattlePlayerPhase 동안만). */
+  private bp: PlayerPhaseUi | null = null;
+
+  private initBattleLayer(): void {
+    if (this.battleInit) return;
+    this.battleInit = true;
+    this.battleViewMask.rect(0, 0, BATTLE_VIEW_W, BATTLE_VIEW_H).fill(0xffffff);
+    this.battleView.position.set(BATTLE_VIEW_X, BATTLE_VIEW_Y);
+    this.battleView.addChild(this.battleMapLayer, this.battleViewMask);
+    this.battleView.mask = this.battleViewMask;
+    this.battleMapLayer.addChild(this.battleMapSprite, this.battleRangeGfx, this.battleUnitLayer, this.battleCursorGfx);
+    // 위 띠(0~56): 턴 수·페이즈·칸 정보·턴 종료. 아래 띠(456~480): 안내.
+    this.battleHudBg
+      .rect(0, 0, CANVAS_W, BATTLE_VIEW_Y)
+      .fill({ color: 0x0b1540 })
+      .rect(0, BATTLE_VIEW_Y + BATTLE_VIEW_H, CANVAS_W, CANVAS_H - BATTLE_VIEW_Y - BATTLE_VIEW_H)
+      .fill({ color: 0x0b1540 })
+      .moveTo(0, BATTLE_VIEW_Y - 1)
+      .lineTo(CANVAS_W, BATTLE_VIEW_Y - 1)
+      .stroke({ color: 0xffe08a, width: 2 });
+    this.battleTurnText.position.set(12, 6);
+    this.battlePhaseText.position.set(12, 30);
+    this.battleInfoText.position.set(150, 6);
+    this.battleNoticeText.position.set(12, BATTLE_VIEW_Y + BATTLE_VIEW_H + 4);
+    const btnBg = new Graphics().rect(0, 0, 92, 34).fill({ color: 0x1a1a2e }).stroke({ color: 0xffe08a, width: 2 });
+    const btnText = new Text({ text: '턴 종료', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+    btnText.anchor.set(0.5);
+    btnText.position.set(46, 17);
+    this.battleTurnEndBtn.addChild(btnBg, btnText);
+    this.battleTurnEndBtn.position.set(CANVAS_W - 104, 11);
+    this.battleBannerTitle.anchor.set(0.5);
+    this.battleBannerSub.anchor.set(0.5);
+    this.battleBanner.addChild(this.battleBannerBg, this.battleBannerTitle, this.battleBannerSub);
+    this.battleBanner.visible = false;
+    this.battleMenu.visible = false;
+    this.battleConfirm.visible = false;
+    this.battleLayer.addChild(
+      this.battleView,
+      this.battleHudBg,
+      this.battleTurnText,
+      this.battlePhaseText,
+      this.battleInfoText,
+      this.battleNoticeText,
+      this.battleTurnEndBtn,
+      this.battleMenu,
+      this.battleConfirm,
+      this.battleBanner,
+    );
+    this.battleLayer.visible = false;
+  }
+
+  /** UNIT_MOV/SPALET/HMxx 를 읽어 팔레트·지형 그림을 준비한다. 못 읽으면 지형 그림 없이(검정) 진행한다. */
+  private async loadBattleAssets(session: BattleSession): Promise<void> {
+    const k = session.mapIndex;
+    try {
+      if (!this.unitMovEntries) this.unitMovEntries = load(await this.files.read('UNIT_MOV.E5'));
+      if (!this.spaletEntries) this.spaletEntries = load(await this.files.read('SPALET.E5'));
+      const spal = this.spaletEntries[k];
+      const base = this.pmpaletEntries?.[0];
+      this.battlePal = base && spal ? battlePalette(base, spal) : spal ? battlePalette(new Uint8Array(768), spal) : DEFAULT_PAL;
+    } catch (err) {
+      this.logUnimplemented(0x27, `전투 그래픽 읽기 실패: ${String(err)}`, -1);
+      this.battlePal = DEFAULT_PAL;
+    }
+    for (const t of this.battleUnitTexCache.values()) t.destroy(true);
+    this.battleUnitTexCache.clear();
+    const grid = session.grid;
+    if (this.battleMapTexture && this.battleMapTexture.mapIndex !== k) {
+      this.battleMapTexture.texture.destroy(true);
+      this.battleMapTexture = null;
+    }
+    if (!this.battleMapTexture && grid) {
+      try {
+        const hm = await this.files.read(hmFileName(k));
+        const indexed = expandBattleMap(hm, grid.w, grid.h);
+        this.battleMapTexture = { mapIndex: k, texture: indexedToTexture(indexed, this.battlePal, grid.w * CELL_PX, grid.h * CELL_PX) };
+      } catch (err) {
+        this.logUnimplemented(0x27, `전투 맵 ${hmFileName(k)} 읽기 실패: ${String(err)}`, -1);
+      }
+    }
+    this.battleMapSprite.texture = this.battleMapTexture?.texture ?? Texture.EMPTY;
+  }
+
+  /** UNIT_MOV 세트 setIdx 의 프레임(48×48) 텍스처. gfx.ts unitFrame 과 같은 자르기를 미리 풀어 둔 엔트리로 한다. */
+  private battleUnitTexture(setIdx: number, frame: number): Texture {
+    const key = `${setIdx}:${frame}`;
+    let t = this.battleUnitTexCache.get(key);
+    if (!t) {
+      const set = this.unitMovEntries?.[setIdx];
+      const size = CELL_PX * CELL_PX;
+      const indexed = set && set.length >= (frame + 1) * size ? set.subarray(frame * size, (frame + 1) * size) : new Uint8Array(size);
+      t = indexedToTexture(indexed, this.battlePal, CELL_PX, CELL_PX, 0);
+      this.battleUnitTexCache.set(key, t);
+    }
+    return t;
+  }
+
+  private resetBattleVisuals(): void {
+    for (const v of this.battleUnitVisuals.values()) v.sprite.destroy();
+    this.battleUnitVisuals.clear();
+    this.battleRangeGfx.clear();
+    this.battleCursorGfx.clear();
+    this.closeBattleMenu();
+    this.closeBattleConfirm();
+    this.battleBanner.visible = false;
+    this.battleHover = null;
+  }
+
+  /** 전투 세션 시작(戦前処理 SCENE_SETUP 모드 3 직전): 그래픽을 읽고 첫 아군 유닛 쪽으로 화면을 맞춘다. */
+  async beginBattle(session: BattleSession): Promise<void> {
+    this.initBattleLayer();
+    this.battleSession = session;
+    this.battleViewSession = session;
+    this.resetBattleVisuals();
+    await this.loadBattleAssets(session);
+    // 추정: 시작 화면 위치는 미확인 — 아군 출진 슬롯 첫 유닛(보통 조조)을 가운데 둔다.
+    const first = session.units.find((u) => u.slot < 15 && u.status === UnitStatus.OnMap) ?? session.units.find((u) => u.status === UnitStatus.OnMap);
+    if (first && session.grid) this.battleScroll = scrollToCenter(first.x, first.y, session.grid.w, session.grid.h);
+    else this.battleScroll = { x: 0, y: 0 };
+  }
+
+  /** 전투 루프가 끝났다(戦後処理 직전). 조작만 끊고 화면은 다음 SCENE_SETUP(모드 0~2)까지 남긴다. */
+  endBattle(_outcome: 'win' | 'lose'): void {
+    this.battleSession = null;
+    this.battleControls = null;
+    this.bp = null;
+    this.battlePhaseToken += 1;
+    this.battleRangeGfx.clear();
+    this.closeBattleMenu();
+    this.closeBattleConfirm();
+    this.battleBanner.visible = false;
+  }
+
+  /** SCENE_SETUP 모드 3: 전투 맵을 보인다(마을 레이어는 숨긴다). */
+  private showBattleView(): void {
+    this.initBattleLayer();
+    // 원작은 전투 모드로 들어가며 마을 인물을 다시 그리지 않는다. 남겨 두면 戦後処理 CG(모드 0) 위에 마을 인물이 겹친다.
+    for (const a of this.actors.values()) a.sprite.destroy();
+    this.actors.clear();
+    this.activeMoves.clear();
+    this.worldLayer.visible = false;
+    this.battleLayer.visible = true;
+    this.battleViewVisible = true;
+    this.updateBattleHud();
+  }
+
+  /** 다른 장면 모드(0~2)로 갈 때: 전투 화면을 걷고 마을 레이어를 되돌린다. */
+  private hideBattleView(): void {
+    if (!this.battleViewVisible) return;
+    this.battleViewVisible = false;
+    this.battleLayer.visible = false;
+    this.worldLayer.visible = true;
+    this.resetBattleVisuals();
+    if (!this.battleSession) this.battleViewSession = null;
+  }
+
+  private battleGrid(): { w: number; h: number } | null {
+    return this.battleViewSession?.grid ?? null;
+  }
+
+  private setBattleScroll(x: number, y: number): void {
+    const g = this.battleGrid();
+    this.battleScroll = g ? clampScroll(x, y, g.w, g.h) : { x: 0, y: 0 };
+  }
+
+  /** 칸이 화면 밖(가장자리 1칸 여유)이면 가운데로 옮긴다. */
+  private scrollCellIntoView(x: number, y: number): void {
+    const g = this.battleGrid();
+    if (!g || cellVisible(x, y, this.battleScroll, 1)) return;
+    this.battleScroll = scrollToCenter(x, y, g.w, g.h);
+  }
+
+  /** 대사창 위아래 판단용: 화자 유닛의 (배경 기준) y. 마을 액터의 sprite.y 와 같은 기준(화면 y − 40)으로 맞춘다. */
+  private battleSpeakerY(personId: number): number | null {
+    const s = this.battleViewSession;
+    if (!this.battleViewVisible || !s) return null;
+    const u = s.unitOfPerson(personId);
+    if (!u || u.status !== UnitStatus.OnMap) return null;
+    // 추정: 원작이 말하는 유닛 쪽으로 화면을 옮기는지는 미확인 — 화면 밖이면 보이게 옮긴다.
+    this.scrollCellIntoView(u.x, u.y);
+    return cellToStage(u.x, u.y, this.battleScroll).y + CELL_PX - 40;
+  }
+
+  /**
+   * 전투 중 PERSON_MOVE(0x32): executor 가 먼저 session.moveUnitTo 로 모델을 옮겨 두므로, 화면은 마지막으로 그린 칸에서
+   * 새 칸까지 걷는 연출만 한다(블로킹 아님 — activeMoves 에 넣어 YIELD_FRAME 이 기다리게 한다).
+   */
+  private moveBattleUnitScripted(personId: number): void {
+    const u = this.battleViewSession?.unitOfPerson(personId);
+    if (!u || u.status !== UnitStatus.OnMap) return;
+    const v = this.battleUnitVisuals.get(u.slot);
+    if (!v || (v.lastX === u.x && v.lastY === u.y)) return;
+    const path = lPath(v.lastX, v.lastY, u.x, u.y);
+    // 첫 프레임이 새 칸으로 튀지 않게 출발 칸에 먼저 묶어 둔다.
+    v.anim = { px: v.lastX * CELL_PX, py: v.lastY * CELL_PX, dir: u.dir, step: 0 };
+    const promise = this.animateBattleWalk(u.slot, path);
+    this.activeMoves.set(personId, promise);
+    void promise.finally(() => {
+      if (this.activeMoves.get(personId) === promise) this.activeMoves.delete(personId);
+    });
+  }
+
+  // ---- 매 프레임 ----
+
+  private tickBattle(deltaMs: number): void {
+    if (!this.battleViewVisible) return;
+    this.tickBattleScroll(deltaMs);
+    const s = this.battleViewSession;
+    this.battleMapLayer.position.set(-this.battleScroll.x, -this.battleScroll.y);
+    if (!s) return;
+    // 추정: 대기 애니메이션 틱(B+5) 주기는 미확인 — 마을 걷기 프레임(50ms)의 6배로 둔다.
+    const tick = Math.floor(performance.now() / (TOWN_FRAME_MS * 6));
+    for (const u of s.units) {
+      let v = this.battleUnitVisuals.get(u.slot);
+      const onMap = u.status === UnitStatus.OnMap && u.personId !== NO_PERSON;
+      if (!onMap && !v?.anim) {
+        if (v) v.sprite.visible = false;
+        continue;
+      }
+      if (!v) {
+        const sprite = new Sprite();
+        this.battleUnitLayer.addChild(sprite);
+        v = { sprite, anim: null, lastX: u.x, lastY: u.y };
+        this.battleUnitVisuals.set(u.slot, v);
+      }
+      const setIdx = spriteSet(unitGfx(u.personId, u.classId), u.faction);
+      let px: number;
+      let py: number;
+      let f: SpriteFrame;
+      if (v.anim) {
+        px = v.anim.px;
+        py = v.anim.py;
+        f = unitWalkFrame(v.anim.dir, v.anim.step);
+      } else {
+        px = u.x * CELL_PX;
+        py = u.y * CELL_PX;
+        f = unitStillFrame(u, tick);
+        v.lastX = u.x;
+        v.lastY = u.y;
+      }
+      v.sprite.visible = true;
+      v.sprite.texture = this.battleUnitTexture(setIdx, f.frame);
+      v.sprite.scale.x = f.flip ? -1 : 1;
+      v.sprite.position.set(px + (f.flip ? CELL_PX : 0), py);
+      v.sprite.zIndex = py;
+      // 행동 끝 표시: 원작은 정지 자세만 쓰지만 알아보기 쉽게 살짝 어둡게 한다.
+      v.sprite.tint = u.actionDone && !v.anim ? 0x9a9a9a : 0xffffff;
+    }
+  }
+
+  /** 방향키 또는 포인터가 맵 뷰 가장자리(12px)에 있으면 스크롤한다. */
+  private tickBattleScroll(deltaMs: number): void {
+    if (this.modalDepth > 0) return;
+    let dx = 0;
+    let dy = 0;
+    if (this.battleKeys.has('ArrowLeft')) dx -= 1;
+    if (this.battleKeys.has('ArrowRight')) dx += 1;
+    if (this.battleKeys.has('ArrowUp')) dy -= 1;
+    if (this.battleKeys.has('ArrowDown')) dy += 1;
+    const p = this.battlePointer;
+    if (p && !this.battleMenu.visible && !this.battleConfirm.visible) {
+      const inY = p.y >= BATTLE_VIEW_Y && p.y < BATTLE_VIEW_Y + BATTLE_VIEW_H;
+      const inX = p.x >= BATTLE_VIEW_X && p.x < BATTLE_VIEW_X + BATTLE_VIEW_W;
+      if (inY && p.x < BATTLE_VIEW_X + 12) dx -= 1;
+      if (inY && p.x >= BATTLE_VIEW_X + BATTLE_VIEW_W - 12) dx += 1;
+      if (inX && p.y >= BATTLE_VIEW_Y && p.y < BATTLE_VIEW_Y + 12) dy -= 1;
+      if (inX && p.y >= BATTLE_VIEW_Y + BATTLE_VIEW_H - 12) dy += 1;
+    }
+    if (dx === 0 && dy === 0) return;
+    const speed = 0.6 * deltaMs; // px/ms
+    this.setBattleScroll(this.battleScroll.x + Math.sign(dx) * speed, this.battleScroll.y + Math.sign(dy) * speed);
+    if (this.bp && this.battleMenu.visible) this.positionBattleMenu();
+  }
+
+  // ---- HUD ----
+
+  private updateBattleHud(): void {
+    if (!this.battleInit) return;
+    const s = this.battleViewSession;
+    if (!s) return;
+    this.battleTurnText.text = turnCounterText(s.turn, s.setup.turnLimit);
+    this.battlePhaseText.text = s.phase === 0 ? '아군 차례' : s.phase === 1 ? '우군 차례' : '적군 차례';
+    this.battleTurnEndBtn.visible = this.bp !== null;
+    this.battleTurnEndBtn.alpha = this.bp && (this.bp.mode === 'idle' || this.bp.mode === 'selected') ? 1 : 0.5;
+    this.refreshBattleInfo();
+    this.rebuildBattleHits();
+  }
+
+  /** 위 띠 칸 정보: 커서 칸의 지형 + 유닛(이름·진영·Lv·HP/MP). */
+  private refreshBattleInfo(): void {
+    const s = this.battleViewSession;
+    const h = this.battleHover;
+    if (!s || !h || !s.grid) {
+      this.battleInfoText.text = '';
+      return;
+    }
+    const terrain = TERRAIN_NAMES[s.grid.terrain[h.y * s.grid.w + h.x]!] ?? '?';
+    const u = s.unitAt(h.x, h.y);
+    let line2 = '';
+    if (u) {
+      const side = u.faction === Faction.Player ? '아군' : u.faction === Faction.Ally ? '우군' : '적군';
+      line2 = `${this.state.personName(u.personId)} (${side}) Lv${u.level}  HP ${u.hp}/${u.maxHp}  MP ${u.mp}/${u.maxMp}${u.actionDone ? '  [행동 끝]' : ''}`;
+    }
+    this.battleInfoText.text = `(${h.x}, ${h.y}) ${terrain}\n${line2}`;
+  }
+
+  private setBattleNotice(text: string, ms = 2000): void {
+    this.battleNoticeText.text = text;
+    this.battleNoticeUntil = ms > 0 ? performance.now() + ms : 0;
+    const until = this.battleNoticeUntil;
+    if (ms > 0) {
+      setTimeout(() => {
+        if (this.battleNoticeUntil === until) this.battleNoticeText.text = this.defaultBattleNotice();
+      }, ms);
+    }
+  }
+
+  private defaultBattleNotice(): string {
+    if (!this.bp) return '';
+    return '좌클릭: 선택·이동  우클릭/Esc: 취소  방향키·가장자리: 스크롤';
+  }
+
+  private drawBattleCursor(): void {
+    this.battleCursorGfx.clear();
+    const h = this.battleHover;
+    if (!h) return;
+    this.battleCursorGfx.rect(h.x * CELL_PX + 1, h.y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: 0xffff40, width: 2 });
+  }
+
+  /** 범위 칸: 이동 = 파랑, 공격 = 빨강. */
+  private drawBattleRange(cells: readonly { x: number; y: number }[], kind: 'move' | 'attack', origin?: { x: number; y: number }): void {
+    const g = this.battleRangeGfx.clear();
+    const color = kind === 'move' ? 0x2060ff : 0xff2020;
+    for (const c of cells) g.rect(c.x * CELL_PX, c.y * CELL_PX, CELL_PX, CELL_PX).fill({ color, alpha: 0.38 });
+    for (const c of cells) g.rect(c.x * CELL_PX + 0.5, c.y * CELL_PX + 0.5, CELL_PX - 1, CELL_PX - 1).stroke({ color, width: 1, alpha: 0.8 });
+    if (origin) g.rect(origin.x * CELL_PX + 2, origin.y * CELL_PX + 2, CELL_PX - 4, CELL_PX - 4).stroke({ color: 0x40a0ff, width: 2 });
+  }
+
+  // ---- 메뉴/확인 창/배너 ----
+
+  private menuButton(label: string, w: number, enabled: boolean): Container {
+    const c = new Container();
+    const bg = new Graphics().rect(0, 0, w, 26).fill({ color: 0x0b1540 }).stroke({ color: 0xffe08a, width: 1 });
+    const t = new Text({ text: label, style: new TextStyle({ fill: enabled ? 0xffffff : 0x8a8a9a, fontFamily, fontSize: 15 }) });
+    t.anchor.set(0.5);
+    t.position.set(w / 2, 13);
+    c.addChild(bg, t);
+    return c;
+  }
+
+  /** 행동 메뉴(`0x46069a`): 0 공격 / 1 책략 / 2 도구 / 3 대기. 대기만 실제로 동작(phase 1). */
+  private openBattleMenu(): void {
+    this.closeBattleMenu();
+    this.battleNoticeText.text = '행동을 고르십시오(우클릭/Esc: 이동 취소).';
+    this.battleNoticeUntil = 0;
+    const items: { key: BattleMenuKey; label: string; enabled: boolean }[] = [
+      { key: 'attack', label: '공격', enabled: true },
+      { key: 'magic', label: '책략', enabled: false },
+      { key: 'item', label: '도구', enabled: false },
+      { key: 'wait', label: '대기', enabled: true },
+    ];
+    items.forEach((it, i) => {
+      const b = this.menuButton(it.label, 72, it.enabled);
+      b.position.set(0, i * 28);
+      (b as Container & { menuKey?: BattleMenuKey }).menuKey = it.key;
+      this.battleMenu.addChild(b);
+    });
+    this.battleMenu.visible = true;
+    this.positionBattleMenu();
+  }
+
+  /** 메뉴를 유닛 오른쪽(넘치면 왼쪽)에 붙인다. */
+  private positionBattleMenu(): void {
+    const ui = this.bp;
+    const s = this.battleViewSession;
+    if (!ui || ui.slot === null || !s) return;
+    const u = s.units[ui.slot]!;
+    const p = cellToStage(u.x, u.y, this.battleScroll);
+    let mx = p.x + CELL_PX + 4;
+    if (mx + 72 > CANVAS_W - 4) mx = p.x - 72 - 4;
+    let my = p.y;
+    my = Math.min(Math.max(my, BATTLE_VIEW_Y + 4), BATTLE_VIEW_Y + BATTLE_VIEW_H - 4 * 28 - 4);
+    this.battleMenu.position.set(Math.max(4, mx), my);
+    this.rebuildBattleHits();
+  }
+
+  private closeBattleMenu(): void {
+    for (const c of this.battleMenu.removeChildren()) c.destroy({ children: true });
+    this.battleMenu.visible = false;
+    this.rebuildBattleHits();
+  }
+
+  /** "전부대의 명령을 종료하겠습니까?"(턴 종료 확인, `0x450130`). */
+  private openBattleConfirm(): void {
+    this.closeBattleConfirm();
+    const bg = new Graphics().rect(0, 0, 320, 100).fill({ color: 0x0b1540 }).stroke({ color: 0xffe08a, width: 2 });
+    const t = new Text({ text: '전부대의 명령을 종료하겠습니까?', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+    t.position.set(24, 18);
+    const yes = this.menuButton('예', 80, true);
+    yes.position.set(60, 60);
+    const no = this.menuButton('아니오', 80, true);
+    no.position.set(180, 60);
+    this.battleConfirm.addChild(bg, t, yes, no);
+    this.battleConfirm.position.set(CANVAS_W / 2 - 160, BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - 50);
+    this.battleConfirm.visible = true;
+    this.rebuildBattleHits();
+  }
+
+  private closeBattleConfirm(): void {
+    for (const c of this.battleConfirm.removeChildren()) c.destroy({ children: true });
+    this.battleConfirm.visible = false;
+    this.rebuildBattleHits();
+  }
+
+  /** 클릭 영역 목록을 지금 보이는 메뉴·창·버튼으로 다시 만든다(앞에 있는 것부터). */
+  private rebuildBattleHits(): void {
+    const hits: BattleHitArea[] = [];
+    const ui = this.bp;
+    if (this.battleConfirm.visible) {
+      const ox = this.battleConfirm.x;
+      const oy = this.battleConfirm.y;
+      hits.push({ x: ox + 60, y: oy + 60, w: 80, h: 26, onClick: () => this.onBattleConfirm(true) });
+      hits.push({ x: ox + 180, y: oy + 60, w: 80, h: 26, onClick: () => this.onBattleConfirm(false) });
+      // 확인 창이 떠 있는 동안 다른 곳은 누르지 못한다.
+      hits.push({ x: 0, y: 0, w: CANVAS_W, h: CANVAS_H, onClick: () => undefined });
+      this.battleHits = hits;
+      return;
+    }
+    if (this.battleMenu.visible) {
+      for (const child of this.battleMenu.children) {
+        const key = (child as Container & { menuKey?: BattleMenuKey }).menuKey;
+        if (!key) continue;
+        hits.push({ x: this.battleMenu.x + child.x, y: this.battleMenu.y + child.y, w: 72, h: 26, onClick: () => this.onBattleMenu(key) });
+      }
+    }
+    if (ui && this.battleTurnEndBtn.visible) {
+      const b = this.battleTurnEndBtn;
+      hits.push({ x: b.x, y: b.y, w: 92, h: 34, onClick: () => this.onBattleTurnEnd() });
+    }
+    this.battleHits = hits;
+  }
+
+  /** 페이즈 배너(약 1초, 클릭하면 넘김). 전투가 끝나면(controls.ended) 바로 걷는다. */
+  private async showBattleBanner(banner: { title: string; sub: string }, controls: BattlePhaseControls): Promise<void> {
+    if (!this.battleViewVisible) return;
+    const w = 300;
+    const h = banner.sub ? 96 : 70;
+    this.battleBannerBg.clear().rect(0, 0, w, h).fill({ color: 0x000000, alpha: 0.75 }).stroke({ color: 0xffe08a, width: 2 });
+    this.battleBanner.position.set(CANVAS_W / 2 - w / 2, BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - h / 2);
+    this.battleBannerTitle.text = banner.title;
+    this.battleBannerTitle.position.set(w / 2, banner.sub ? 32 : h / 2);
+    this.battleBannerSub.text = banner.sub;
+    this.battleBannerSub.position.set(w / 2, 68);
+    this.battleBanner.visible = true;
+    const startSeq = this.clickSeq;
+    // 추정: 배너 표시 시간은 미확인 — 약 1초.
+    const deadline = performance.now() + 1000 / devTimeScale;
+    while (this.clickSeq === startSeq && performance.now() < deadline && !controls.ended) await sleep(16);
+    this.battleBanner.visible = false;
+  }
+
+  // ---- 입력 ----
+
+  private handleBattlePointerMove(e: PointerEvent): void {
+    if (!this.battleViewVisible) return;
+    const p = this.canvasToStage(e);
+    this.battlePointer = p;
+    const g = this.battleGrid();
+    const cell = g ? stageToCell(p.x, p.y, this.battleScroll, g.w, g.h) : null;
+    const same = cell && this.battleHover && cell.x === this.battleHover.x && cell.y === this.battleHover.y;
+    if (same || (!cell && !this.battleHover)) return;
+    this.battleHover = cell;
+    this.drawBattleCursor();
+    this.refreshBattleInfo();
+  }
+
+  private handleBattlePointerDown(e: PointerEvent): void {
+    if (!this.battleViewVisible || this.modalDepth > 0) return;
+    const p = this.canvasToStage(e);
+    if (e.button === 2) {
+      this.battleCancel();
+      return;
+    }
+    for (const h of this.battleHits) {
+      if (p.x >= h.x && p.x < h.x + h.w && p.y >= h.y && p.y < h.y + h.h) {
+        h.onClick();
+        return;
+      }
+    }
+    const ui = this.bp;
+    const s = this.battleSession;
+    const g = this.battleGrid();
+    if (!ui || !s || !g) return;
+    const cell = stageToCell(p.x, p.y, this.battleScroll, g.w, g.h);
+    if (!cell) return;
+    this.battleHover = cell;
+    this.drawBattleCursor();
+    this.refreshBattleInfo();
+    if (ui.mode === 'idle') {
+      this.trySelectBattleUnit(cell.x, cell.y);
+    } else if (ui.mode === 'selected') {
+      const u = s.units[ui.slot!]!;
+      if (cell.x === u.x && cell.y === u.y) {
+        // 제자리 = 이동하지 않고 행동 메뉴.
+        ui.origin = { x: u.x, y: u.y, dir: u.dir, moveDone: u.moveDone };
+        this.battleRangeGfx.clear();
+        ui.mode = 'menu';
+        this.openBattleMenu();
+        this.updateBattleHud();
+      } else if (ui.range?.canStop(cell.x, cell.y)) {
+        void this.walkSelectedUnit(cell.x, cell.y);
+      } else {
+        // 범위 밖: 다른 자기 유닛이면 그쪽을 고르고, 아니면 선택 취소.
+        this.deselectBattleUnit();
+        const other = s.unitAt(cell.x, cell.y);
+        if (other && other.aiMode === 7 && !other.actionDone) this.trySelectBattleUnit(cell.x, cell.y);
+      }
+    } else if (ui.mode === 'attack') {
+      this.backToBattleMenu();
+    }
+  }
+
+  private handleBattleKey(e: KeyboardEvent, down: boolean): void {
+    if (!this.battleViewVisible) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+    if (e.key.startsWith('Arrow')) {
+      if (down) this.battleKeys.add(e.key);
+      else this.battleKeys.delete(e.key);
+      e.preventDefault();
+      return;
+    }
+    if (down && e.key === 'Escape' && this.modalDepth === 0) this.battleCancel();
+  }
+
+  /** 클릭한 칸의 유닛을 고른다. 조작할 수 없으면 원작 안내 문구(표 `0x4987fc~`)를 보여 준다. */
+  private trySelectBattleUnit(x: number, y: number): void {
+    const ui = this.bp;
+    const s = this.battleSession;
+    if (!ui || !s) return;
+    const u = s.unitAt(x, y);
+    if (!u) return;
+    if (u.aiMode !== 7) {
+      this.setBattleNotice(isAllySide(u.slot) ? '우군 부대입니다.' : '적군 부대입니다.');
+      // 추정: 원작은 남의 부대를 누르면 이동 범위도 보여 준다 — phase 1 은 안내만 하고 범위는 보여 주지 않는다.
+      return;
+    }
+    if (u.actionDone) {
+      this.setBattleNotice('행동이 이미 끝났습니다.');
+      return;
+    }
+    const range = s.moveRangeOf(u.slot);
+    ui.slot = u.slot;
+    ui.range = range;
+    ui.mode = 'selected';
+    if (u.moveDone) {
+      // 이미 움직인 유닛(이동 뒤 메뉴를 닫지 않은 경우는 없지만 안전하게): 바로 메뉴.
+      ui.origin = { x: u.x, y: u.y, dir: u.dir, moveDone: u.moveDone };
+      ui.mode = 'menu';
+      this.openBattleMenu();
+    } else {
+      this.drawBattleRange(range?.reachable ?? [{ x: u.x, y: u.y }], 'move', { x: u.x, y: u.y });
+      this.setBattleNotice(`${this.state.personName(u.personId)}: 이동할 칸을 고르십시오.`, 0);
+    }
+    this.updateBattleHud();
+  }
+
+  private deselectBattleUnit(): void {
+    const ui = this.bp;
+    if (!ui) return;
+    ui.mode = 'idle';
+    ui.slot = null;
+    ui.range = null;
+    ui.origin = null;
+    this.battleRangeGfx.clear();
+    this.closeBattleMenu();
+    this.battleNoticeText.text = this.defaultBattleNotice();
+    this.updateBattleHud();
+  }
+
+  /** 고른 유닛을 경로(pathTo)대로 걷게 한 뒤 applyMove → 행동 메뉴. */
+  private async walkSelectedUnit(tx: number, ty: number): Promise<void> {
+    const ui = this.bp;
+    const s = this.battleSession;
+    if (!ui || !s || ui.slot === null || !ui.range) return;
+    const path = ui.range.pathTo(tx, ty);
+    if (!path) return;
+    const token = this.battlePhaseToken;
+    const u = s.units[ui.slot]!;
+    ui.origin = { x: u.x, y: u.y, dir: u.dir, moveDone: u.moveDone };
+    ui.mode = 'moving';
+    this.battleRangeGfx.clear();
+    this.updateBattleHud();
+    await this.animateBattleWalk(u.slot, path);
+    if (token !== this.battlePhaseToken || this.bp !== ui) return; // 걷는 동안 페이즈가 끝났다(즉시 승패 등)
+    s.applyMove(u.slot, path);
+    ui.mode = 'menu';
+    this.openBattleMenu();
+    this.updateBattleHud();
+  }
+
+  /** 칸 경로를 따라 걷는 화면 연출(칸마다 4걸음 × 12px). 모델은 바꾸지 않는다. */
+  private async animateBattleWalk(slot: number, path: readonly { x: number; y: number }[]): Promise<void> {
+    const v = this.battleUnitVisuals.get(slot);
+    if (!v) return;
+    if (path.length < 2) {
+      v.anim = null;
+      return;
+    }
+    let step = 0;
+    for (let i = 1; i < path.length; i++) {
+      const from = path[i - 1]!;
+      const to = path[i]!;
+      const dir = stepDirection(from.x, from.y, to.x, to.y) ?? 2;
+      for (let k = 1; k <= 4; k++) {
+        v.anim = { px: from.x * CELL_PX + ((to.x - from.x) * CELL_PX * k) / 4, py: from.y * CELL_PX + ((to.y - from.y) * CELL_PX * k) / 4, dir, step: step++ };
+        await sleep(BATTLE_WALK_STEP_MS);
+      }
+    }
+    v.anim = null;
+  }
+
+  private onBattleMenu(key: BattleMenuKey): void {
+    const ui = this.bp;
+    const s = this.battleSession;
+    if (!ui || !s || ui.slot === null || (ui.mode !== 'menu' && ui.mode !== 'attack')) return;
+    const u = s.units[ui.slot]!;
+    if (key === 'wait') {
+      // 대기(+0xd |= 0x06): 실제 처리(markActionDone + unitActionDone)는 페이즈 루프가 한다.
+      this.closeBattleMenu();
+      this.battleRangeGfx.clear();
+      ui.mode = 'busy';
+      ui.pendingWait = ui.slot;
+      this.updateBattleHud();
+      return;
+    }
+    if (key === 'attack') {
+      const g = s.grid;
+      const pattern = this.state.classes[u.classId]?.attackRange ?? 11;
+      const cells = g ? attackCells(pattern, u.x, u.y, g.w, g.h) : [];
+      this.drawBattleRange(cells, 'attack', { x: u.x, y: u.y });
+      ui.mode = 'attack';
+      this.setBattleNotice(cells.length ? '공격 범위입니다. 공격 실행은 다음 단계에서 구현합니다(클릭: 돌아가기).' : '공격할 수 없는 부대입니다.', 0);
+      this.updateBattleHud();
+      return;
+    }
+    this.setBattleNotice(`${key === 'magic' ? '책략' : '도구'}: 다음 단계에서 구현합니다.`);
+  }
+
+  private backToBattleMenu(): void {
+    const ui = this.bp;
+    if (!ui) return;
+    this.battleRangeGfx.clear();
+    ui.mode = 'menu';
+    this.battleNoticeText.text = this.defaultBattleNotice();
+    this.updateBattleHud();
+  }
+
+  /** 우클릭/Esc: 한 단계 뒤로(공격 범위 → 메뉴 → 이동 전 자리 → 선택 해제, 확인 창 닫기). */
+  private battleCancel(): void {
+    const ui = this.bp;
+    const s = this.battleSession;
+    if (this.battleConfirm.visible) {
+      this.closeBattleConfirm();
+      this.updateBattleHud();
+      return;
+    }
+    if (!ui || !s) return;
+    if (ui.mode === 'attack') {
+      this.backToBattleMenu();
+    } else if (ui.mode === 'menu' && ui.slot !== null && ui.origin) {
+      // 이동 취소: 원래 자리·방향으로 되돌리고 다시 이동할 칸을 고르게 한다.
+      const u = s.units[ui.slot]!;
+      u.x = ui.origin.x;
+      u.y = ui.origin.y;
+      u.dir = ui.origin.dir;
+      u.moveDone = ui.origin.moveDone;
+      this.closeBattleMenu();
+      ui.origin = null;
+      ui.mode = 'idle';
+      this.trySelectBattleUnit(u.x, u.y);
+    } else if (ui.mode === 'selected') {
+      this.deselectBattleUnit();
+    }
+  }
+
+  private onBattleTurnEnd(): void {
+    const ui = this.bp;
+    const s = this.battleSession;
+    if (!ui || !s || (ui.mode !== 'idle' && ui.mode !== 'selected')) return;
+    this.deselectBattleUnit();
+    if (s.controllableUnits().length > 0) this.openBattleConfirm();
+    else ui.endRequested = true;
+  }
+
+  private onBattleConfirm(yes: boolean): void {
+    this.closeBattleConfirm();
+    if (yes && this.bp) this.bp.endRequested = true;
+    this.updateBattleHud();
+  }
+
+  // ---- 페이즈 ----
+
+  /**
+   * 아군(플레이어) 페이즈: 배너 → 입력 대기 루프. 루프는 50ms 마다 controls.ended(동기 getter, 디버그 즉시 승패가
+   * 비동기로 켤 수 있다)·"대기" 요청·"턴 종료" 요청을 확인한다. 대기 요청이면 markActionDone 후 unitActionDone 을
+   * 기다린다(던지는 신호는 잡지 않는다). 조작할 유닛이 다 끝나면 페이즈를 저절로 끝낸다.
+   */
+  async runBattlePlayerPhase(session: BattleSession, controls: BattlePhaseControls): Promise<void> {
+    this.battleControls = controls;
+    this.battleSession = session;
+    if (this.battleViewSession !== session) {
+      this.battleViewSession = session;
+      this.resetBattleVisuals();
+    }
+    if (!this.battleViewVisible) this.showBattleView(); // SCENE_SETUP 모드 3 없이 시작한 전투(대체 경로)
+    const token = (this.battlePhaseToken += 1);
+    const ui: PlayerPhaseUi = { mode: 'busy', slot: null, range: null, origin: null, pendingWait: null, endRequested: false };
+    this.bp = ui;
+    try {
+      this.updateBattleHud();
+      const banner = phaseBanner('player', session.turn, session.setup.turnLimit);
+      if (banner) await this.showBattleBanner(banner, controls);
+      ui.mode = 'idle';
+      this.battleNoticeText.text = this.defaultBattleNotice();
+      this.updateBattleHud();
+      // 추정: 원작이 아군 차례 시작 때 화면을 옮기는지는 미확인 — 첫 조작 가능 유닛이 화면 밖이면 보이게 한다.
+      const first = session.controllableUnits()[0];
+      if (first) this.scrollCellIntoView(first.x, first.y);
+      // 추정: 조작할 유닛이 처음부터 없으면(전원 숨김 등) 바로 넘긴다.
+      if (!first) return;
+      while (!controls.ended) {
+        if (ui.pendingWait !== null) {
+          const slot = ui.pendingWait;
+          ui.pendingWait = null;
+          session.markActionDone(slot);
+          await controls.unitActionDone();
+          if (controls.ended) break;
+          ui.mode = 'idle';
+          ui.slot = null;
+          ui.range = null;
+          ui.origin = null;
+          this.battleNoticeText.text = this.defaultBattleNotice();
+          this.updateBattleHud();
+          // 추정: 조작할 유닛이 모두 행동을 마치면 확인 없이 아군 차례를 끝낸다.
+          if (session.controllableUnits().length === 0) break;
+          continue;
+        }
+        if (ui.endRequested) break;
+        await sleep(50);
+      }
+    } finally {
+      if (this.battlePhaseToken === token) this.battlePhaseToken += 1;
+      this.bp = null;
+      this.battleControls = null;
+      this.battleRangeGfx.clear();
+      this.closeBattleMenu();
+      this.closeBattleConfirm();
+      this.battleBanner.visible = false;
+      this.battleNoticeText.text = '';
+      this.updateBattleHud();
+    }
+  }
+
+  /**
+   * 우군(배너 없음)/적군("적군 차례" 배너) 페이즈. phase 1 은 AI 가 없어 session.finishAiUnits 로 행동 끝 표시만 하고
+   * 잠깐 보여 준 뒤 넘긴다.
+   */
+  async runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, controls: BattlePhaseControls): Promise<void> {
+    this.battleControls = controls;
+    try {
+      this.updateBattleHud();
+      const banner = phaseBanner(kind, session.turn, session.setup.turnLimit);
+      if (banner && this.battleViewVisible) await this.showBattleBanner(banner, controls);
+      session.finishAiUnits(kind);
+      if (this.battleViewVisible && !controls.ended && kind === 'enemy') await sleep(200);
+    } finally {
+      this.battleControls = null;
+    }
+  }
+
+  /** 디버그 훅: 진행 중인 전투 페이즈에 즉시 승리/패배를 건다(페이즈 밖이면 false). */
+  debugForceBattleOutcome(result: 'win' | 'lose'): boolean {
+    if (!this.battleControls) return false;
+    this.battleControls.forceOutcome(result);
+    return true;
+  }
+
+  /** 개발 전용 디버그 헬퍼(main.ts window.__ekd5, Playwright 확인용): 전투 화면 상태. */
+  debugBattleView(): { visible: boolean; scroll: { x: number; y: number }; mode: string | null; selected: number | null } {
+    return { visible: this.battleViewVisible, scroll: { ...this.battleScroll }, mode: this.bp?.mode ?? null, selected: this.bp?.slot ?? null };
+  }
+
+  /** 개발 전용: 칸 (x, y)의 화면(스테이지) 좌표 가운데. */
+  debugBattleCellToStage(x: number, y: number): { x: number; y: number } {
+    const p = cellToStage(x, y, this.battleScroll);
+    return { x: p.x + CELL_PX / 2, y: p.y + CELL_PX / 2 };
+  }
+
+  /** 개발 전용: 칸 (x, y)가 가운데 오도록 스크롤. */
+  debugBattleScrollTo(x: number, y: number): void {
+    const g = this.battleGrid();
+    if (g) this.battleScroll = scrollToCenter(x, y, g.w, g.h);
   }
 
   /** GAME_OVER(0x0e, BattleDefeatSignal): "재시작"(같은 전투 스텁을 다시 선택) 또는 "그만두기"(halt). */

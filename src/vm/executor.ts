@@ -1,7 +1,9 @@
 // EEX R-파일 실행기. ekd5-analysis.md 4.4(Eex_RunBlock)·ekd5-scene-notes.md 전체.
+import { BattleResult, type BattleSession } from '../battle/session.js';
 import { NAME, section, sections } from '../data/eex.js';
 import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
+import { execBattleOp, finalizeBattle, mapIndexFromFileName } from './battleOps.js';
 import { evalCond } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
@@ -19,6 +21,29 @@ export interface DebugHooks {
   onInstr?(instr: Instruction): void;
   /** 자유 행동 섹션 입력 대기 시작/종료(null = 종료). ekd5-rea-hashed-bubble 계획 2절 디버거 요구사항. */
   onFreeRoam?(info: FreeRoamWaitInfo | null): void;
+  /**
+   * 전투 루프 시작/종료(null = 종료). 시작 때 넘기는 controls 로 디버거가 "즉시 승리/패배"(forceOutcome)를 걸 수 있다.
+   * 시작 호출 시점 = 戦前処理가 끝나고 첫 트리거 검사 전(배치 직후 상태를 들여다보기 좋은 곳).
+   */
+  onBattle?(session: BattleSession | null, controls: BattlePhaseControls | null): void;
+  /** 전투 결과 확정(戦後処理 직전). */
+  onBattleEnd?(outcome: 'win' | 'lose'): void;
+}
+
+/**
+ * 전투 페이즈 동안 renderer 가 쓰는 조작 핸들(SceneRenderer.runBattlePlayerPhase / runBattleAiPhase 인자).
+ * 계약:
+ * - 플레이어가 유닛 하나의 행동(이동 + 대기 등)을 마칠 때마다 `session.markActionDone(slot)` 등으로 모델을 바꾼 뒤
+ *   `await unitActionDone()` 을 부른다(HP 0 유닛 퇴장 + 트리거 검사 — 대사·연출이 끝날 때까지 기다린다).
+ * - `unitActionDone()` 이 BattleDefeatSignal/GameEndSignal 을 던지면 잡지 말고 그대로 전파한다(패배 본문의 GAME_OVER).
+ * - `ended` 가 true 가 되면(트리거가 END_BATTLE/RETURN_TO_GAME 을 실행했거나 forceOutcome) 곧바로 페이즈를 끝내고 resolve 한다.
+ * - 플레이어 페이즈는 "턴 종료"를 누르면 resolve 한다.
+ */
+export interface BattlePhaseControls {
+  unitActionDone(): Promise<void>;
+  readonly ended: boolean;
+  /** 디버그 "즉시 승리/패배". 부른 뒤 renderer 는 페이즈를 끝내면 된다 — 루프가 예전 스텁과 같은 방식으로 마무리한다. */
+  forceOutcome(result: 'win' | 'lose'): void;
 }
 
 /** RETURN_TO_GAME(0x0d) 등이 실행 중 신호를 올리는 내부 상태. 외부 호출자는 생략 가능(런타임에 자동 생성). */
@@ -184,11 +209,6 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // FLAG_CLEAR_ALL — 확인된 범위(이벤트 플래그 0~255)만 지운다(state.ts clearEventFlags 주석, 10.0/10.5 [확인]).
       state.clearEventFlags();
       break;
-    case 0x44:
-      // PREBATTLE_44(`0x414600`, 10.0/10.5 [확인]): FLAG_CLEAR_ALL과 같은 범위(0~255)를 지운다.
-      // 장수 슬롯 초기화 등 전투 세팅 나머지는 M1/Track A 범위 밖이라 생략.
-      state.clearEventFlags();
-      break;
     case 0x3a: {
       // VAR_OP
       state.applyVarOp(a(0), a(1), a(2));
@@ -204,6 +224,13 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 원본: SCENE_SETUP → 0x40bfb0이 모드를 바꾸고 해석 루프를 빠져나가 0x42e7e3 모드 루프가 장면을 새로 그린다.
       // 모드 1은 0x4354b0 → 0x43541a가 띠 커서·첫 호출 플래그도 초기화한다. NARRATION 띠는 이때 사라진다.
       renderer.clearNarration();
+      if (mode === 3 && state.battleDeploy) {
+        // 전투 맵 장면: 배치 레코드를 이 시점에 세션으로 굳힌다(戦前処理 뒤쪽 연출이 이미 유닛을 퇴장·이동시키므로).
+        // 맵 번호 = tag21(58개 전투 모두 파일 번호와 같다, map 노트 2.2).
+        const k = a(4) === 0xffff ? 0 : a(4);
+        const session = finalizeBattle(state, k);
+        if (session) await renderer.beginBattle(session);
+      }
       await renderer.sceneSetup(mode, [a(1), a(2), a(3), a(4)]);
       break;
     }
@@ -218,6 +245,8 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       const x = a(3);
       const y = a(4);
       const dir = a(5);
+      // 전투 중이면 유닛 위치도 옮긴다. 추정: 태그 43 은 마을 액터 방향 체계라 전투 방향으로는 쓰지 않고, 이동 방향을 바라보게 한다.
+      state.battle?.moveUnitTo(person, x, y, null);
       renderer.movePerson(person, x, y, dir);
       break;
     }
@@ -342,6 +371,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 않고 "표시"만 남겨 같은 트리거 본문이 끝까지(그 두 명령 포함) 실행되게 한 뒤, runFile이 그 섹션
       // 실행 직후 이 표시를 보고 BattleDefeatSignal을 던진다 — 전후처리/다음 섹션은 원본처럼(10.4
       // "0x42e65c" 게임 오버 화면 전환) 실행되지 않는다. BattleDefeatSignal 클래스 주석 참고.
+      if (state.battle) state.battle.result = BattleResult.Lose;
       state.battleOverPending = true;
       break;
     case 0x0f:
@@ -377,6 +407,10 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 조건 전용 opcode가 본문에 단독으로 나오는 경우는 없어야 하지만, 안전하게 무시.
       break;
     default:
+      // 전투 설정/유닛 조작(0x44~0x54, battleOps.ts). 그 밖의 전투 연출 op(0x4d MAGIC_EFFECT, 0x4f, 0x50 UNIT_ANIM,
+      // 0x51 UNITS_AFTER_BATTLE?, 0x55, 0x58 MAP_OBJECT2, 0x5a~0x5d, 0x5f~0x66/0x68 일기토, 0x6a, 0x6b, 0x21 MAP_OBJECT)는
+      // 아직 모델/화면이 없어 이름과 함께 미구현 로그만 남긴다.
+      if (execBattleOp(op, args, state)) break;
       state.logUnimplemented(op, at);
       renderer.logUnimplemented(op, NAME[op] ?? `OP_${op.toString(16)}`, at);
       break;
@@ -389,7 +423,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
  * 매 프레임 다시 훑는 쪽이지만, 한 번의 선택·실행 단위로는 "조건 평가 → 마지막 참 고르기"가 핵심).
  * 고른 트리거가 있으면 본문을 실행하고 RETURN_TO_GAME(0x0d) 실행 여부를 돌려준다.
  */
-async function selectAndRun(triggers: Trigger[], ctx: ExecCtx): Promise<boolean> {
+export async function selectAndRun(triggers: Trigger[], ctx: ExecCtx): Promise<boolean> {
   let bestIdx = -1;
   for (let i = 0; i < triggers.length; i++) {
     let ok = true;
@@ -448,6 +482,8 @@ async function runFreeRoamSection(triggers: Trigger[], ctx: ExecCtx): Promise<vo
       ctx.renderer.restoreDir(personId);
     },
     async sortie() {
+      // 출진 확정 시점의 동료로 출진 목록을 다시 만든다(패널을 연 뒤 말 걸기로 합류한 동료 포함, 0x41aac4).
+      ctx.state.buildSortieList();
       ctx.state.sortieRequested = true;
       await selectAndRun(triggers, ctx);
     },
@@ -476,8 +512,133 @@ export async function runSection(triggers: Trigger[], ctx: ExecCtx): Promise<voi
   await selectAndRun(triggers, ctx);
 }
 
+// ---- 전투(S 파일 戦中処理) ----
+
 /**
- * R/S 파일(EEX) 전체를 섹션 순서대로 실행한다.
+ * 전투 중 트리거 검사(`0x44e658 Battle_RunTriggers`): 섹션의 트리거를 **처음부터 차례로** 평가해 조건이 참인 것을
+ * 모두 실행한다(map 노트 0.6 [확인]: `0x41a5f6` × 트리거 수). 장면 파일의 "마지막 참 하나"(selectAndRun)와 다르다 —
+ * 한 번만 실행되게 막는 건 스크립트 몫(본문 끝 FLAG_SET n + 조건 TEST_FLAGS 꺼짐 n)이다.
+ * 전투가 끝나면(END_BATTLE/RETURN_TO_GAME/강제 결과 — ended()) 남은 트리거는 건너뛴다.
+ */
+export async function checkBattleTriggers(triggers: Trigger[], ctx: ExecCtx, ended: () => boolean = () => false): Promise<void> {
+  for (const t of triggers) {
+    if (ended()) return;
+    let ok = true;
+    for (const c of t.conds) {
+      if (!(await evalCond(c, ctx.state, ctx.renderer))) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    ctx.debug?.onTrigger?.(t.label);
+    const flow = flowOf(ctx);
+    flow.triggerCount = triggers.length;
+    try {
+      await execStmts(precompileBody(t.body), ctx);
+    } catch (err) {
+      // RETURN_TO_GAME은 본문 어디서든 ReturnToGameEscape로 빠져나온다(10.1) — 전투는 flow.returnToGame으로 끝난다.
+      if (!(err instanceof ReturnToGameEscape)) throw err;
+    }
+  }
+}
+
+/**
+ * 디버그/테스트 강제 결과 마무리: 예전 M1 스텁(S 파일 실행 전에 승패를 고르고 섹션을 한 번 선택·실행)과 똑같이
+ * "마지막으로 참인 트리거 하나"만 실행한다. 이때 전투 조건(턴·유닛)은 전부 거짓으로 보도록 세션을 잠시 떼어 둔다 —
+ * 그래야 예전 스텁에 맞춰 둔 이야기 흐름(post-battle·reachable-scenarios 테스트)이 그대로 재현된다.
+ */
+async function resolveForcedOutcome(triggers: Trigger[], ctx: ExecCtx, session: BattleSession, outcome: 'win' | 'lose'): Promise<void> {
+  ctx.state.battleOutcome = outcome;
+  session.result = outcome === 'win' ? BattleResult.Win : BattleResult.Lose;
+  ctx.state.battle = null;
+  try {
+    await selectAndRun(triggers, ctx);
+  } finally {
+    ctx.state.battle = session;
+  }
+}
+
+/**
+ * 戦中処理 섹션 = 전투 턴 루프(`0x450f0b Battle_TurnLoop` / `0x450dd9 Battle_OneTurn`, map 노트 0.6):
+ *   턴마다: 제한 턴 초과면 아군 퇴각 → 패배. 아니면
+ *   페이즈 0(아군): 행동 끝 비트 해제 → 트리거 검사 → renderer.runBattlePlayerPhase(유닛 행동마다 트리거 검사)
+ *   페이즈 1(우군): 트리거 검사 → renderer.runBattleAiPhase('ally')
+ *   페이즈 2(적군): 트리거 검사 → renderer.runBattleAiPhase('enemy') → 턴 + 1
+ * 트리거 본문이 END_BATTLE(B.result=2)/RETURN_TO_GAME 을 실행하면 끝난다. GAME_OVER 는 BattleDefeatSignal 로 빠져나간다.
+ * state.battleOutcome 이 이미 있으면(테스트가 미리 채움) 또는 도중에 controls.forceOutcome 이 불리면 resolveForcedOutcome.
+ * 끝나면 결과를 state.battleOutcome 에 적고 돌려준다.
+ */
+export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, session: BattleSession): Promise<'win' | 'lose'> {
+  const { state, renderer } = ctx;
+  const flow = flowOf(ctx);
+  flow.returnToGame = false;
+  let forced: 'win' | 'lose' | null = state.battleOutcome;
+  const ended = (): boolean => forced !== null || flow.returnToGame || session.result !== BattleResult.Running;
+  const check = async (): Promise<void> => {
+    if (!ended()) await checkBattleTriggers(triggers, ctx, ended);
+  };
+  const controls: BattlePhaseControls = {
+    async unitActionDone() {
+      // 추정: AI 행동 뒤 순서(HP 0 유닛 퇴장 0x44ec5a → 트리거 검사, map 노트 0.6)를 플레이어 행동에도 똑같이 쓴다.
+      session.withdrawZeroHp();
+      await check();
+    },
+    get ended() {
+      return ended();
+    },
+    forceOutcome(result) {
+      forced = result;
+    },
+  };
+  ctx.debug?.onBattle?.(session, controls);
+  try {
+    while (!ended()) {
+      if (session.turn >= session.setup.turnLimit) {
+        // 제한 턴 초과(0x450f45): 메시지 → 아군 슬롯 0~34 퇴각 → 결과 3.
+        // 추정: 원작은 트리거 검사 없이 결과만 정하지만, 패배 본문(내레이션 + GAME_OVER)을 보여 주려고 한 번 검사한다.
+        await renderer.showMessage('전투를 오래 끌었으므로 퇴각하겠습니다.');
+        session.forceRetreatAllies();
+        await check();
+        session.result = BattleResult.Lose;
+        state.battleOutcome = 'lose';
+        throw new BattleDefeatSignal();
+      }
+      session.startPhase(0);
+      await check();
+      if (ended()) break;
+      await renderer.runBattlePlayerPhase(session, controls);
+      if (ended()) break;
+      session.startPhase(1);
+      await check();
+      if (ended()) break;
+      await renderer.runBattleAiPhase('ally', session, controls);
+      if (ended()) break;
+      session.startPhase(2);
+      await check();
+      if (ended()) break;
+      await renderer.runBattleAiPhase('enemy', session, controls);
+      if (ended()) break;
+      session.turn += 1;
+    }
+    if (forced !== null) await resolveForcedOutcome(triggers, ctx, session, forced);
+    const outcome: 'win' | 'lose' = forced ?? (session.result === BattleResult.Lose ? 'lose' : 'win');
+    // 추정: RETURN_TO_GAME 만 있고 END_BATTLE 이 없던 경우도 이야기가 이어지므로 승리로 본다.
+    if (session.result === BattleResult.Running) session.result = outcome === 'win' ? BattleResult.Win : BattleResult.Lose;
+    state.battleOutcome = outcome;
+    renderer.endBattle(outcome);
+    ctx.debug?.onBattleEnd?.(outcome);
+    return outcome;
+  } finally {
+    ctx.debug?.onBattle?.(null, null);
+  }
+}
+
+/**
+ * EEX 파일 전체를 섹션 순서대로 실행한다.
+ * S 파일(전투): 섹션 0(戦前処理)이 배치 op 로 BattleSession 을 만들면(SCENE_SETUP 모드 3, 없으면 섹션 끝), 그다음 섹션
+ * (戦中処理)은 runSection 대신 runBattleSection(턴 루프)으로 돌리고, 나머지(戦後処理)는 평소대로 실행한다.
+ * 전투 세션은 파일 하나 안에서만 산다 — 다음 runFile 이 시작할 때 비운다(끝난 뒤 들여다볼 수 있게 끝에서는 두고).
  * SET_NEXT_SCENARIO(0x11)가 FileEndSignal을 던지면(10.0/10.3) 남은 섹션을 모두 버리고 즉시 끝낸다
  * (예외로 밖에 새지 않고 여기서 조용히 멈춘다 — gameLoop 쪽에서는 평범한 완료와 구별할 필요가 없다).
  * GAME_OVER(0x0e)는 그 섹션이 끝난 직후 state.battleOverPending으로 확인해 BattleDefeatSignal을
@@ -485,13 +646,28 @@ export async function runSection(triggers: Trigger[], ctx: ExecCtx): Promise<voi
  */
 export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string): Promise<void> {
   if (fileName) ctx.debug?.onFile?.(fileName);
+  ctx.state.battle = null;
+  ctx.state.battleDeploy = null;
+  let battle: BattleSession | null = null;
+  let battleDone = false;
   const offs = sections(data);
   for (let i = 0; i < offs.length; i++) {
     ctx.debug?.onSection?.(i, offs.length);
     const end = i + 1 < offs.length ? offs[i + 1]! : data.length;
     const trigs = section(data, offs[i]!, end, true);
     try {
-      await runSection(trigs, ctx);
+      if (battle && !battleDone) {
+        battleDone = true;
+        await runBattleSection(trigs, ctx, battle);
+      } else {
+        await runSection(trigs, ctx);
+        if (!battle && ctx.state.battleDeploy) {
+          // SCENE_SETUP 모드 3 없이 섹션이 끝난 경우의 대체 경로.
+          const session = finalizeBattle(ctx.state, mapIndexFromFileName(fileName));
+          if (session) await ctx.renderer.beginBattle(session);
+        }
+        if (!battle && !battleDone && ctx.state.battle) battle = ctx.state.battle;
+      }
     } catch (err) {
       if (err instanceof FileEndSignal) break;
       throw err;

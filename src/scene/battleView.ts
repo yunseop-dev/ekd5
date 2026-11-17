@@ -1,0 +1,143 @@
+// 전투 화면(PixiRenderer 전투 부분)이 쓰는 순수 계산: 화면 좌표·스크롤·스프라이트 프레임·배너 문구·팔레트.
+// Pixi 의존 없음(테스트 가능). 근거: ekd5-battle-notes-map.md 0.1(화면)·0.6/3.1(배너·턴 표시)·0.8/4(스프라이트).
+import type { BattleUnit, Direction } from '../battle/types.js';
+import type { RGB } from '../data/gfx.js';
+
+/** 맵 뷰: 화면 (0, 56)에 640×400(`0x44f660` blit(0, 0x38, 0x280, 0x190)). */
+export const BATTLE_VIEW_X = 0;
+export const BATTLE_VIEW_Y = 56;
+export const BATTLE_VIEW_W = 640;
+export const BATTLE_VIEW_H = 400;
+/** 칸 한 변(px). HM 타일·UNIT_MOV 프레임 모두 48×48. */
+export const CELL_PX = 48;
+
+export interface SpriteFrame {
+  /** UNIT_MOV 프레임 번호 0~10. */
+  frame: number;
+  /** 좌우 반전(오른쪽을 볼 때 옆모습 4·5). */
+  flip: boolean;
+}
+
+/** 런타임 방향 → 프레임 쌍(`0x440685` 표 `0x4406d2`): 0 위 → 쌍 1, 1 오른쪽 → 쌍 2, 2 아래 → 쌍 0, 3 왼쪽 → 쌍 2. */
+export function dirPair(dir: Direction): 0 | 1 | 2 {
+  return dir === 0 ? 1 : dir === 2 ? 0 : 2;
+}
+
+/** 걷기/대기 프레임(쌍·2 + 0/1). 반전은 옆모습(쌍 2)이 오른쪽(방향 1)을 볼 때만. */
+function pairFrame(dir: Direction, alt: number): SpriteFrame {
+  const pair = dirPair(dir);
+  return { frame: pair * 2 + (alt & 1), flip: dir === 1 };
+}
+
+/**
+ * 맵 위 유닛의 현재 프레임(`0x4406e4`):
+ * - 기진(HP < 최대 HP/5) → 9
+ * - 행동 끝/이동 끝 → 6 + 쌍(정지 자세)
+ * - 그 밖 → 쌍·2 + (전투 틱 & 1) 대기 애니메이션
+ * 반전은 프레임 4·5에만 건다(map 노트 4: `0x441e95`가 캐시의 프레임 4·5만 0x1200B 단위로 뒤집는다) — 그래서 오른쪽을
+ * 보는 유닛도 정지 자세(8)는 왼쪽 옆모습이다. 원작 그대로 둔다.
+ */
+export function unitStillFrame(u: Pick<BattleUnit, 'dir' | 'hp' | 'maxHp' | 'actionDone' | 'moveDone'>, tick: number): SpriteFrame {
+  if (u.maxHp > 0 && u.hp * 5 < u.maxHp) return { frame: 9, flip: false };
+  if (u.actionDone || u.moveDone) return { frame: 6 + dirPair(u.dir), flip: false };
+  return pairFrame(u.dir, tick);
+}
+
+/** 걷기 애니메이션 프레임: 쌍·2 + (걸음 수/2 & 1). */
+export function unitWalkFrame(dir: Direction, step: number): SpriteFrame {
+  return pairFrame(dir, step >> 1);
+}
+
+/** 한 칸 이동 방향(이웃 칸 기준). 같은 칸이면 null. */
+export function stepDirection(fx: number, fy: number, tx: number, ty: number): Direction | null {
+  if (tx > fx) return 1;
+  if (tx < fx) return 3;
+  if (ty > fy) return 2;
+  if (ty < fy) return 0;
+  return null;
+}
+
+/** 스크롤 값(px)을 맵 안으로 묶는다. 맵이 뷰보다 작으면 0. */
+export function clampScroll(x: number, y: number, gridW: number, gridH: number): { x: number; y: number } {
+  const maxX = Math.max(0, gridW * CELL_PX - BATTLE_VIEW_W);
+  const maxY = Math.max(0, gridH * CELL_PX - BATTLE_VIEW_H);
+  return { x: Math.round(Math.min(Math.max(0, x), maxX)), y: Math.round(Math.min(Math.max(0, y), maxY)) };
+}
+
+/** 칸 (cx, cy)가 화면 가운데 오도록 하는 스크롤 값(맵 안으로 묶음). */
+export function scrollToCenter(cx: number, cy: number, gridW: number, gridH: number): { x: number; y: number } {
+  return clampScroll(cx * CELL_PX + CELL_PX / 2 - BATTLE_VIEW_W / 2, cy * CELL_PX + CELL_PX / 2 - BATTLE_VIEW_H / 2, gridW, gridH);
+}
+
+/** 칸이 뷰 안에 (margin 칸 여유를 두고) 보이는가. */
+export function cellVisible(cx: number, cy: number, scroll: { x: number; y: number }, margin = 0): boolean {
+  const px = cx * CELL_PX - scroll.x;
+  const py = cy * CELL_PX - scroll.y;
+  const m = margin * CELL_PX;
+  return px >= m && py >= m && px + CELL_PX <= BATTLE_VIEW_W - m && py + CELL_PX <= BATTLE_VIEW_H - m;
+}
+
+/** 화면(스테이지) 좌표 → 맵 칸. 맵 뷰 밖이거나 맵 밖이면 null. */
+export function stageToCell(
+  sx: number,
+  sy: number,
+  scroll: { x: number; y: number },
+  gridW: number,
+  gridH: number,
+): { x: number; y: number } | null {
+  if (sx < BATTLE_VIEW_X || sx >= BATTLE_VIEW_X + BATTLE_VIEW_W || sy < BATTLE_VIEW_Y || sy >= BATTLE_VIEW_Y + BATTLE_VIEW_H) return null;
+  const x = Math.floor((sx - BATTLE_VIEW_X + scroll.x) / CELL_PX);
+  const y = Math.floor((sy - BATTLE_VIEW_Y + scroll.y) / CELL_PX);
+  if (x < 0 || y < 0 || x >= gridW || y >= gridH) return null;
+  return { x, y };
+}
+
+/** 맵 칸 → 화면(스테이지) 좌표(칸 왼쪽 위). */
+export function cellToStage(cx: number, cy: number, scroll: { x: number; y: number }): { x: number; y: number } {
+  return { x: BATTLE_VIEW_X + cx * CELL_PX - scroll.x, y: BATTLE_VIEW_Y + cy * CELL_PX - scroll.y };
+}
+
+/** 턴 표시 "턴 수%3d/%2d"(`0x47850d`, 턴은 0부터라 +1). */
+export function turnCounterText(turn: number, limit: number): string {
+  return `턴 수 ${turn + 1}/${limit}`;
+}
+
+/**
+ * 페이즈 배너(`0x44cc86`): 아군 = "아군 차례" + "제%2u턴"(마지막 턴이면 "마지막 차례"), 적군 = "적군 차례".
+ * 우군 페이즈는 배너가 없다(null). 마지막 턴 = 화면 턴(turn+1) ≥ 제한(map 노트 3.2: 제한 20이면 20턴째가 마지막 차례).
+ */
+export function phaseBanner(kind: 'player' | 'ally' | 'enemy', turn: number, limit: number): { title: string; sub: string } | null {
+  if (kind === 'ally') return null;
+  if (kind === 'enemy') return { title: '적군 차례', sub: '' };
+  return { title: '아군 차례', sub: turn + 1 >= limit ? '마지막 차례' : `제${turn + 1}턴` };
+}
+
+/**
+ * 전투 팔레트: PMPALET[0](기본 256색) 위에 SPALET[k]를 덮어쓴다(246색 파일이면 0~245번만).
+ * 추정: 원작은 "나머지 10색은 이전 팔레트 유지"(map 노트 0.1 [추정]) — 이전 팔레트로 PMPALET[0]을 쓴다(렌더 참고 스크립트와 같음).
+ * 두 엔트리 모두 3바이트 B,R,G 순서(gfx.ts palette()와 같은 재배열).
+ */
+export function battlePalette(baseEntry: Uint8Array, spaletEntry: Uint8Array): RGB[] {
+  const bytes = new Uint8Array(768);
+  bytes.set(baseEntry.subarray(0, Math.min(768, baseEntry.length)));
+  bytes.set(spaletEntry.subarray(0, Math.min(768, spaletEntry.length)));
+  const out: RGB[] = [];
+  for (let i = 0; i < 256; i++) out.push([bytes[i * 3 + 1]!, bytes[i * 3 + 2]!, bytes[i * 3]!]);
+  return out;
+}
+
+/** 스크립트 이동(PERSON_MOVE)용 단순 경로: 가로 먼저, 그다음 세로(양 끝 포함). 추정: 원작 전투 스크립트 이동의 경로 규칙은 미확인. */
+export function lPath(fx: number, fy: number, tx: number, ty: number): { x: number; y: number }[] {
+  const out = [{ x: fx, y: fy }];
+  let x = fx;
+  let y = fy;
+  while (x !== tx) {
+    x += Math.sign(tx - x);
+    out.push({ x, y });
+  }
+  while (y !== ty) {
+    y += Math.sign(ty - y);
+    out.push({ x, y });
+  }
+  return out;
+}

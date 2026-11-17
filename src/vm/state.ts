@@ -1,5 +1,8 @@
 // VM 실행 상태. ekd5-analysis.md 3.8(간웅도)·4.7(VAR_OP 대상)·scene-notes.md 참고.
-import type { Person } from '../data/master.js';
+import type { BattleSession } from '../battle/session.js';
+import type { BattleSetup, DeployRecord } from '../battle/types.js';
+import type { BattleGrid } from '../data/battleMap.js';
+import type { Class, MoveRow, Person } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
 
@@ -12,6 +15,15 @@ export interface UnimplementedLogEntry {
   op: number;
   at: number;
   count: number;
+}
+
+/**
+ * 戦前処理 동안 op 0x44~0x4e 가 채우는 배치 레코드 빌더(스크립트 상태 +0x2044 의 115칸 + BATTLE_SETUP).
+ * SCENE_SETUP(모드 3) 때(또는 섹션 0 이 끝날 때) BattleSession 으로 굳는다(executor.ts finalizeBattle).
+ */
+export interface BattleDeployBuilder {
+  records: DeployRecord[];
+  setup: BattleSetup;
 }
 
 export interface PersonEquip {
@@ -60,10 +72,31 @@ export class GameState {
   endingNumber: number | null = null;
 
   /**
-   * 전투 결과(M1 스텁의 승리/패배 선택). S 파일을 실행하기 전에 gameLoop이 채워 넣는다.
-   * COND_VICTORY(0x42)/COND_DEFEAT(0x43, cond.ts)가 이 값을 읽는다. null = 전투 밖(R 파일 실행 중).
+   * 전투 결과 "강제 지정"(디버그 즉시 승리/패배 버튼, 또는 테스트가 미리 채움). null = 강제 없음.
+   * 값이 있으면 COND_VICTORY(0x42)/COND_DEFEAT(0x43, cond.ts)가 전투 모델 대신 이 값을 읽고, 전투 루프
+   * (executor.ts runBattleSection)는 예전 스텁과 똑같이 "마지막 참 트리거 하나"만 실행하고 전투를 끝낸다.
+   * 전투가 자연스럽게 끝나도 루프가 결과를 여기 적어 둔다(gameLoop 이 S 파일 뒤에 null 로 되돌린다).
    */
   battleOutcome: 'win' | 'lose' | null = null;
+
+  /**
+   * 진행 중인 전투 세션. 戦前処理의 SCENE_SETUP(모드 3)에서 만들어지고, runFile 이 다음 파일을 시작할 때 비운다
+   * (파일 하나 안에서만 산다 — 끝난 뒤에도 테스트·디버거가 들여다볼 수 있게 runFile 끝에서는 지우지 않는다).
+   * null = 전투 밖. cond.ts 의 전투 조건(0x25/0x26/0x2e/0x36/0x3f/0x40/0x41)이 이것을 읽는다.
+   */
+  battle: BattleSession | null = null;
+  /** 戦前処理 중 배치 레코드 빌더(BATTLE_INIT 0x44 가 만든다). 세션으로 굳으면 null. */
+  battleDeploy: BattleDeployBuilder | null = null;
+  /**
+   * 출진 목록(`0x495498`, 슬롯 0부터 채울 장수 ID). SORTIE_DLG(0x06, 표시)·SORTIE_LIST(0x4a)·출진 확정 때
+   * buildSortieList()가 만든다. BATTLE_INIT(0x44)이 이 순서대로 슬롯 0~14 에 넣는다.
+   */
+  sortieList: number[] = [];
+  /** DATA.E5 병과/이동 표(전투 HP·이동 범위용). 비어 있으면 전투 세션이 자리표시 값을 쓴다. */
+  classes: Class[] = [];
+  moveTable: MoveRow[] = [];
+  /** HEXZMAP.E5 지형 격자(전투 58개). null = 아직 안 읽음. */
+  battleGrids: BattleGrid[] | null = null;
 
   /** 말 걸기 상태 플래그([0x4baee8].w & 0x20, `0x41a737 Eex_RunTalkTo`). COND_TALK_TO(0x2d) 평가 중에만 true. */
   talkFlag = false;
@@ -95,6 +128,13 @@ export class GameState {
     persons.forEach((p, id) => {
       if (p.name && !this.personsByName.has(p.name)) this.personsByName.set(p.name, id);
     });
+  }
+
+  /** 전투용 마스터(병과·이동 표)와 지형 격자. gameLoop/PixiRenderer 가 한 번 채운다. */
+  loadBattleData(classes: Class[], moveTable: MoveRow[], grids: BattleGrid[] | null): void {
+    this.classes = classes;
+    this.moveTable = moveTable;
+    if (grids) this.battleGrids = grids;
   }
 
   findPersonByName(name: string): number | undefined {
@@ -142,6 +182,29 @@ export class GameState {
     this.sortieMaxCount = maxCount === 0 ? 1 : maxCount;
     this.sortieForced = forced;
     this.sortieExcluded = excluded;
+    // 0x417f55 가 표시 모드에서 0x41aac4 를 부른다(map 노트 0.3). 숨김 모드(0, 최대 0, 전부 0xFFFF)는 목록을 건드리지 않는다
+    // — 출진 확정 직후 패널을 닫는 호출이라 여기서 다시 만들면 조조 혼자만 남는다.
+    if (visible) this.buildSortieList();
+  }
+
+  /**
+   * 출진 목록 만들기(`0x41aac4 Sortie_BuildList`, map 노트 0.3): 조조(0)가 제외 목록에 없으면 맨 앞,
+   * 강제 5명 중 0·0xFFFF 가 아니고 동료인 사람, 그래도 최대 수보다 적으면 "출진 대화상자"로 나머지를 고른다.
+   * 추정: 출진 선택 UI 가 아직 없어 대화상자 대신 합류 순서대로(partyMembers 삽입 순) 제외 목록에 없는 동료를 채운다.
+   * 제외 목록의 0 은 "조조 제외"라는 뜻이다(R_25/R_30 등) — 빈칸은 0xFFFF.
+   */
+  buildSortieList(maxCount = this.sortieMaxCount, forced = this.sortieForced, excluded = this.sortieExcluded): number[] {
+    const max = Math.max(1, Math.min(maxCount === 0 ? 1 : maxCount, 15));
+    const ex = new Set(excluded.filter((v) => v !== 0xffff));
+    const list: number[] = [];
+    const push = (id: number) => {
+      if (list.length < max && !list.includes(id) && !ex.has(id)) list.push(id);
+    };
+    if (!ex.has(0)) push(0);
+    for (const id of forced) if (id !== 0 && id !== 0xffff && this.partyMembers.has(id)) push(id);
+    for (const id of this.partyMembers) push(id);
+    this.sortieList = list;
+    return list;
   }
 
   /**

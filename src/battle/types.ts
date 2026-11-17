@@ -1,0 +1,148 @@
+// 전투 모델 공통 타입(Pixi·EEX 의존 없음). 근거: ekd5-battle-notes-map.md 0.3/0.4, formula-notes 0.2/0.11.
+// 조립 힌트: 스크립트 통합 단계가 op 0x44~0x4b 인자로 DeployRecord[115] 를 채우고, stats.ts 의 initUnit() 으로
+// BattleUnit[] 을 만든 뒤 move.ts(이동)·attackRange.ts(공격 표시)·victory.ts(승패)를 그 배열 위에서 부른다.
+
+/** 유닛 슬롯 수. 0~14 아군 출진, 15~34 우군 NPC(op 0x46), 35~114 적/제3세력(op 0x47). */
+export const SLOT_COUNT = 115;
+export const SORTIE_SLOT_END = 15; // 슬롯 0~14
+export const ALLY_NPC_SLOT_END = 35; // 슬롯 15~34
+/** 빈 슬롯의 장수 ID. */
+export const NO_PERSON = 0xffff;
+/** 점유 격자에서 빈 칸. */
+export const NO_UNIT = 0xff;
+
+/** 아군측 그룹(아군+우군) 여부. Unit_IsAlly(0x406a90) = 슬롯 < 35. */
+export function isAllySide(slot: number): boolean {
+  return slot < ALLY_NPC_SLOT_END;
+}
+
+/** 진영(런타임 +5). */
+export const Faction = {
+  Player: 0, // 아군(빨강)
+  Ally: 1, // 우군(주황)
+  Enemy: 2, // 적군(파랑)
+  Third: 3, // 제3세력(파랑)
+} as const;
+export type Faction = (typeof Faction)[keyof typeof Faction];
+
+/** 유닛 상태(런타임 +0xc). */
+export const UnitStatus = {
+  Empty: 0, // 슬롯 미사용(모델 편의값)
+  Waiting: 1, // 대기/숨김(아직 맵에 없음)
+  OnMap: 2,
+  Retreated: 3,
+  Dead: 4,
+} as const;
+export type UnitStatus = (typeof UnitStatus)[keyof typeof UnitStatus];
+
+/** 상태이상 비트(런타임 +0x1e). 이름은 formula-notes 0.2. */
+export const Ailment = {
+  Immobile: 0x02, // 부동(이동력 0)
+  Silence: 0x04, // 금책
+  Confusion: 0x08, // 혼란
+  Poison: 0x10, // 독
+} as const;
+
+/** 런타임 방향: 0 위, 1 오른쪽, 2 아래, 3 왼쪽. */
+export type Direction = 0 | 1 | 2 | 3;
+/** 4방향 이웃 오프셋(방향 번호 순). 표 0x498778. */
+export const DIR_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+];
+/** 스크립트 방향(태그 43, 0~3) → 런타임 방향. 0→오른쪽, 1→왼쪽, 2→위, 3→아래(0x44bca7). */
+export function scriptDirToRuntime(d: number): Direction {
+  return ([1, 3, 0, 2] as const)[d & 3]!;
+}
+
+/** 내부 AI 모드 값 중 "플레이어가 조작". */
+export const AI_PLAYER = 7;
+/** 스크립트 AI 모드(0~6) → 내부 모드(표 0x498bf8). 목표는 3·5 = 유닛, 4·6 = 좌표. */
+export const SCRIPT_AI_TO_INTERNAL: readonly number[] = [3, 1, 2, 0, 0, 4, 4];
+export function scriptAiToInternal(mode: number): number {
+  return SCRIPT_AI_TO_INTERNAL[mode] ?? 1;
+}
+export type AiTargetKind = 'none' | 'unit' | 'pos';
+export function scriptAiTargetKind(mode: number): AiTargetKind {
+  return mode === 3 || mode === 5 ? 'unit' : mode === 4 || mode === 6 ? 'pos' : 'none';
+}
+
+/** 배치 레코드(스크립트 상태 +0x2044 + i·64). op 0x44/0x46/0x47/0x4b/0x48/0x4e 가 채운다. */
+export interface DeployRecord {
+  personId: number; // NO_PERSON = 빈 슬롯
+  x: number;
+  y: number;
+  faction: Faction;
+  hidden: boolean; // 처음엔 맵에 없음(op 0x4c 로 등장)
+  scriptDir: number; // 태그 43 원본값(0~3). 런타임 방향은 scriptDirToRuntime()
+  aiMode: number; // 스크립트 AI 모드(0~6). 아군 출진 슬롯은 플레이어 조작
+  aiTargetPerson: number; // 모드 3·5
+  aiTargetX: number; // 모드 4·6
+  aiTargetY: number;
+  classStageMode: number; // 태그 69(기본 2). stats.ts classForStageMode()
+  relLevel: number; // 태그 62 상대 레벨 v(≤50:+v, >50:−(v−50)). 아군 출진 슬롯은 쓰지 않음
+  equip: [number, number, number] | null; // op 0x48 무기/방어구/보조구 ID(null = 마스터 기본)
+  equipLevel: [number, number] | null;
+}
+
+export function emptyDeployRecord(): DeployRecord {
+  return {
+    personId: NO_PERSON,
+    x: 0,
+    y: 0,
+    faction: Faction.Player,
+    hidden: false,
+    scriptDir: 0,
+    aiMode: 1, // +0xc 기본 1
+    aiTargetPerson: NO_PERSON,
+    aiTargetX: 0,
+    aiTargetY: 0,
+    classStageMode: 2,
+    relLevel: 0,
+    equip: null,
+    equipLevel: null,
+  };
+}
+
+/** 능력 증감 단계 6종: 공격·방어·정신·순발·사기·이동. 3 = 보통. */
+export type BuffLevels = [number, number, number, number, number, number];
+
+/** 런타임 전투 유닛(0x4bd3c8 + i·0x24). */
+export interface BattleUnit {
+  slot: number;
+  personId: number;
+  classId: number;
+  level: number;
+  faction: Faction;
+  x: number;
+  y: number;
+  dir: Direction;
+  status: UnitStatus;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  actionDone: boolean; // +0xd 0x02
+  moveDone: boolean; // +0xd 0x04
+  buffs: BuffLevels;
+  ailments: number; // Ailment 비트 합
+  aiMode: number; // 내부 모드(0~4, 7 = 플레이어)
+  aiTargetPerson: number;
+  aiTargetX: number;
+  aiTargetY: number;
+  /** 장비 효과 플러그(phase 2에서 장비 표로 채움). 기본 꺼짐. */
+  chargeMove: boolean; // 0x21 돌격 이동(적토마): ZOC 무시
+  roughMove: boolean; // 0x22 험로 이동(적로): 통과 가능한 칸 비용 1
+}
+
+/** 전투 전체 설정(op 0x45 BATTLE_SETUP). */
+export interface BattleSetup {
+  turnLimit: number;
+  levelOffsetTag: number; // 태그 62 원본값 c
+  enemyLeader: number | null; // 장수 ID
+  allyLeader: number | null;
+  climate: number; // 0~4
+  weatherStage: number; // 1~4
+}
