@@ -89,6 +89,11 @@ describe.skipIf(!hasDataDir)('S_00 실전투(강제 승리 아님) → R_01 진�
   it('조조의 실제 공격 + 실제 AI(우군·적군)만으로 제한 턴(20) 안에 이기고, 경험치가 영속화되며, 다음 장면(R_01)으로 이어진다', async () => {
     const state = new GameState();
     state.scenarioN = 1; // S_00
+    // 명시적 시드(state.ts nextBattleSeed) — 기본값(Date.now() 기반)은 실행마다 달라져 공격 명중/피해가
+    // 바뀌고, 드물게(8번에 1번 안팎, 혼란 상태라 명중은 항상 100%지만 필살/피해 분산은 그대로 남는다)
+    // 20턴 안에 못 끝나거나 조조가 한 번도 공격하지 못하는 조합이 나왔다(플레이키 원인). 시드를 고정해
+    // 이 테스트 하나는 결정적으로 돈다 — 프로덕션 기본값(비결정적)은 그대로 둔다(아래 20회 반복 주석 참고).
+    state.nextBattleSeed = 0xc0ffee;
     const turnsSeen: number[] = [];
     const strikesLogged: { hit: boolean; damage: number }[] = [];
     const renderer = new FakeRenderer({
