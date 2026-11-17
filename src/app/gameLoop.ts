@@ -12,6 +12,22 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+/**
+ * 파일 하나가 끝난 뒤 다음에 실행할 시나리오 번호를 정한다(ekd5-scene-notes.md 10.0 "반환 4" 처리처
+ * [확인]): SET_NEXT_SCENARIO(0x11)가 이 파일 안에서 호출됐든 안 했든 **항상 scenarioN+1**이 다음
+ * 번호다(자연 진행 n+1도 같은 증가라서 한 규칙으로 묶인다). `state.forceScenarioN`(디버그 점프)은
+ * 예외: 이 파일이 스스로 SET_NEXT_SCENARIO를 부르지 않았을 때만 그 값을 그대로(+1 없이) 쓴다 — 파일이
+ * 스스로 분기했으면 그 값이 우선한다(main.ts jumpTo 주석).
+ */
+function advanceScenario(state: GameState): void {
+  if (state.forceScenarioN !== null && !state.nextScenarioSet) {
+    state.scenarioN = state.forceScenarioN;
+  } else {
+    state.scenarioN = state.scenarioN + 1;
+  }
+  state.forceScenarioN = null;
+}
+
 export interface GameLoopHooks extends DebugHooks {
   onScenario?(n: number, fileName: string): void;
   onHalt?(reason: string): void;
@@ -47,9 +63,8 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
         hooks.onHalt?.(`${name} 실행 중 오류`);
         return;
       }
-      // RETURN_TO_GAME(0x0d) → 마지막 섹션 뒤 진행 번호(상태+7) +1 → 다음 EEX(ekd5-scene-notes.md 9.1).
-      // SET_NEXT_SCENARIO(0x11)가 호출됐으면(특정 분기 점프) 그 값이 우선한다.
-      if (!state.nextScenarioSet) state.scenarioN = n + 1;
+      // RETURN_TO_GAME(0x0d) → 마지막 섹션 뒤 진행 번호(상태+7) +1 → 다음 EEX(ekd5-scene-notes.md 9.1/10.0).
+      advanceScenario(state);
     } else {
       const idx = Math.floor(n / 2);
       const name = `S_${pad2(idx)}.EEX`;
@@ -65,6 +80,7 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
         hooks.onError?.(err);
         if (result === 'win') {
           state.scenarioN = n + 1;
+          state.forceScenarioN = null;
           continue;
         }
         const choice = await renderer.showGameOver();
@@ -87,7 +103,11 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
           return;
         }
         if (err instanceof BattleDefeatSignal) {
-          // GAME_OVER(0x0e): 원작은 대부분 여기서 게임 오버다. 같은 전투를 다시 고를 수 있게 해준다.
+          // GAME_OVER(0x0e, ekd5-scene-notes.md 10.4 [확인]): 원작은 진행 번호를 0으로 되돌리고
+          // LOGO.E5를 보여준 뒤 "한번 더 플레이하시겠습니까?" → 예: 시작 메뉴(불러오기 등)부터,
+          // 아니오: 게임 종료다. 이 재구현에는 타이틀/불러오기 화면이 없어(M1 범위 밖) 그 전체 흐름을
+          // 그대로 옮기지 않았다 — 대신 "같은 전투를 다시 고른다"는 재시작을 원작에 없는 편의 기능으로
+          // 추가해 뒀다(과제 지시, 둘 다 showGameOver()가 묻는다).
           const choice = await renderer.showGameOver();
           if (choice === 'retry') continue;
           hooks.onHalt?.(`패배 — 게임 오버(${name})`);
@@ -98,8 +118,8 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
         return;
       }
       state.battleOutcome = null;
-      // RETURN_TO_GAME 뒤 전후처리가 SET_NEXT_SCENARIO를 부르지 않았으면 자연 진행(n+1).
-      if (!state.nextScenarioSet) state.scenarioN = n + 1;
+      // RETURN_TO_GAME 뒤 전후처리가 끝난 다음 다음 시나리오를 정한다(10.0, advanceScenario 참고).
+      advanceScenario(state);
     }
   }
 }

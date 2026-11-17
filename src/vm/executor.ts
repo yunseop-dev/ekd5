@@ -23,8 +23,10 @@ export interface DebugHooks {
 
 /** RETURN_TO_GAME(0x0d) 등이 실행 중 신호를 올리는 내부 상태. 외부 호출자는 생략 가능(런타임에 자동 생성). */
 export interface FlowSignals {
-  /** 0x0d RETURN_TO_GAME이 실행됐는지(섹션 넘김 표시, ekd5-scene-notes.md 9.1). */
+  /** 0x0d RETURN_TO_GAME이 실행됐는지(섹션 넘김 표시, ekd5-scene-notes.md 9.1/10.1). */
   returnToGame: boolean;
+  /** 지금 실행 중인 트리거가 속한 섹션의 트리거 총 개수(10.0 "트리거가 여러 개인 섹션" 판정용). */
+  triggerCount: number;
 }
 
 export interface ExecCtx {
@@ -36,9 +38,25 @@ export interface ExecCtx {
 }
 
 function flowOf(ctx: ExecCtx): FlowSignals {
-  if (!ctx.flow) ctx.flow = { returnToGame: false };
+  if (!ctx.flow) ctx.flow = { returnToGame: false, triggerCount: 1 };
   return ctx.flow;
 }
+
+/**
+ * RETURN_TO_GAME(0x0d)이 블록(IF 본문) 안에서 실행됐을 때 쓰는 내부 탈출 신호(10.1 "반환 7").
+ * execStmts의 재귀 호출을 그대로 통과해 selectAndRun 경계까지만 올라간다(바깥으로 새지 않는다) —
+ * 그 블록을 닫는 END에서 섹션이 넘어가고 바깥 본문의 나머지는 실행되지 않는 것과 같은 효과다
+ * (10.6 "RETURN_TO_GAME이 IF 안", S 파일 33곳. 예: S_10 0x254a 뒤 FLAG_SET(31,1)).
+ */
+class ReturnToGameEscape {}
+
+/**
+ * SET_NEXT_SCENARIO(0x11)가 블록 깊이>0이거나 섹션 트리거가 여러 개일 때 쓰는 내부 탈출 신호
+ * (10.0/10.3 "반환 9"). runFile 경계까지만 올라가 남은 트리거 본문·남은 섹션을 모두 버리고 파일을
+ * 즉시 끝낸다. 깊이 0이면서 트리거 1개인 섹션에서는 이 신호를 아예 던지지 않는다(신호 무시 = 자연
+ * 진행, scenario 값만 k로 남는다).
+ */
+class FileEndSignal {}
 
 /** GAME_END(0x0f) 신호. 실행 스택을 곧바로 빠져나가 runGameLoop까지 전파된다(ekd5-scene-notes.md 9.0). */
 export class GameEndSignal {
@@ -50,9 +68,11 @@ export class GameEndSignal {
 
 /**
  * GAME_OVER(0x0e) 신호. S 파일 COND_DEFEAT 본문에서 END_BATTLE? 바로 뒤에만 나온다(ekd5-analysis.md 4.7
- * "0x0e GAME_OVER?: 패배 본문에서만 END_BATTLE 뒤 [P]"). 패배 본문 뒤쪽 FLAG_SET/RETURN_TO_GAME이
- * 실제로도 실행되는지(계속 진행)까지는 정적 분석만으로 확정하지 못했다 — "대부분의 전투에서 패배 = 게임
- * 오버"라는 원작 통념(과제 지시)에 맞춰, GameEndSignal과 같은 방식으로 실행 스택을 즉시 빠져나가게 했다.
+ * "0x0e GAME_OVER?: 패배 본문에서만 END_BATTLE 뒤 [P]"). 원본은 1(계속)을 반환하므로 뒤쪽
+ * FLAG_SET(1,1)/RETURN_TO_GAME은 실제로 실행된다(ekd5-scene-notes.md 10.4 [확인]) — 그래서 0x0e
+ * 핸들러는 더 이상 여기서 즉시 던지지 않고(state.battleOverPending만 세움), 그 트리거 본문이 끝까지
+ * 실행된 뒤 runFile이 섹션 루프에서 이 신호를 던진다. 던지는 시점 자체(그 섹션 이후 — 전후처리/다음
+ * 섹션은 실행되지 않음)는 "대부분의 전투에서 패배 = 게임 오버"라는 원작 동작과 같다(10.4 "0x42e65c").
  * GameEndSignal(진짜 엔딩, 스태프롤)과는 분리해 gameLoop이 "재시작" 선택지를 줄 수 있게 한다.
  */
 export class BattleDefeatSignal {}
@@ -83,8 +103,11 @@ function tagStr(a: Arg): string {
  * PERSON_MOVE(0x32) 뒤 대기(ekd5-scene-notes.md 9.0 미해결1): 연속된 0x32는 동시에 출발하고,
  * 다음 명령이 0x32가 아니면 그 자리에서 걷기가 끝날 때까지 기다린다(0x1e와 같은 메커니즘).
  * 반환값은 "이 블록이 0x32로 끝나서 대기가 아직 안 걸렸는지"이며, 중첩된 IF 블록을 타고 위로 전파된다.
+ * depth는 `0x412978 Eex_RunBlock`의 깊이와 같다(10.1) — 트리거 본문 최상위가 0, IF 블록에 들어갈
+ * 때마다 +1. RETURN_TO_GAME(ReturnToGameEscape)·SET_NEXT_SCENARIO(FileEndSignal)는 이 함수가
+ * 직접 잡지 않고 그대로 위로 던져(여기서 catch하지 않음) selectAndRun/runFile 경계까지 unwind한다.
  */
-export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<boolean> {
+export async function execStmts(stmts: Stmt[], ctx: ExecCtx, depth = 0): Promise<boolean> {
   let pendingMove = false;
   for (const s of stmts) {
     const isBareMove = s.kind === 'stmt' && s.instr[1] === 0x32;
@@ -94,7 +117,7 @@ export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<boolean> {
     }
     if (s.kind === 'stmt') {
       ctx.debug?.onInstr?.(s.instr);
-      await execInstr(s.instr, ctx);
+      await execInstr(s.instr, ctx, depth);
       pendingMove = s.instr[1] === 0x32;
       continue;
     }
@@ -102,12 +125,12 @@ export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<boolean> {
     let branchPending = false;
     for (const br of s.branches) {
       if (br.cond === null) {
-        if (prevFalse) branchPending = await execStmts(br.body, ctx);
+        if (prevFalse) branchPending = await execStmts(br.body, ctx, depth + 1);
         break;
       }
       const result = await evalCond(br.cond, ctx.state, ctx.renderer);
       if (result) {
-        branchPending = await execStmts(br.body, ctx);
+        branchPending = await execStmts(br.body, ctx, depth + 1);
         break;
       }
       prevFalse = true;
@@ -117,7 +140,7 @@ export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<boolean> {
   return pendingMove;
 }
 
-async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
+async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promise<void> {
   const [at, op, args] = instr;
   const { state, renderer } = ctx;
   const a = (i: number) => tagVal(args[i]!);
@@ -158,7 +181,12 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       break;
     }
     case 0x0a:
-      // FLAG_CLEAR_ALL — 확인된 범위(이벤트 플래그 256개)만 지운다(state.ts clearEventFlags 주석 참고).
+      // FLAG_CLEAR_ALL — 확인된 범위(이벤트 플래그 0~255)만 지운다(state.ts clearEventFlags 주석, 10.0/10.5 [확인]).
+      state.clearEventFlags();
+      break;
+    case 0x44:
+      // PREBATTLE_44(`0x414600`, 10.0/10.5 [확인]): FLAG_CLEAR_ALL과 같은 범위(0~255)를 지운다.
+      // 장수 슬롯 초기화 등 전투 세팅 나머지는 M1/Track A 범위 밖이라 생략.
       state.clearEventFlags();
       break;
     case 0x3a: {
@@ -215,20 +243,27 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
     case 0x2f:
       renderer.clearActors();
       break;
-    case 0x11:
-      // SET_NEXT_SCENARIO
+    case 0x11: {
+      // SET_NEXT_SCENARIO(10.0/10.3 "반환 9"): 상태는 항상 먼저 쓴다(scenario=k). 블록 깊이>0이거나
+      // 섹션 트리거가 여러 개면 남은 본문·남은 섹션을 버리고 파일을 즉시 끝낸다(FileEndSignal).
+      // 깊이 0 + 트리거 1개 섹션이면 신호를 무시하고 그대로 진행한다(scenario 값은 k로 남는다).
+      // 어느 경우든 gameLoop이 파일이 끝날 때 scenario+1을 로드한다(10.0 "반환 4" 처리처, [확인]).
       state.scenarioN = a(0);
       state.nextScenarioSet = true;
+      if (depth > 0 || flowOf(ctx).triggerCount > 1) throw new FileEndSignal();
       break;
+    }
     case 0x08:
       // SET_GAME_MODE
       state.gameMode = a(0);
       break;
     case 0x0d:
-      // RETURN_TO_GAME(`0x4167ad`) — 반환 7("섹션 넘김" 표시): 트리거 1개짜리 섹션이든 아니든 항상 섹션을 넘긴다(9.1).
+      // RETURN_TO_GAME(`0x4167ad`) — 반환 7("섹션 넘김" 표시): 트리거 1개짜리 섹션이든 아니든 항상 섹션을
+      // 넘긴다(9.1). IF 블록 안에서 실행됐으면 그 블록을 닫는 END에서 바로 섹션이 넘어가고 바깥 본문의
+      // 나머지는 실행되지 않는다(10.1/10.6) — ReturnToGameEscape로 즉시 탈출해 selectAndRun까지 unwind한다.
       state.gameMode = 0;
       flowOf(ctx).returnToGame = true;
-      break;
+      throw new ReturnToGameEscape();
     case 0x20:
       // FACE_VARIANT_FLAGS(전역 단일 바이트) — 상위 비트 유지, 하위 4비트 교체(0xFF는 0x10 끄기)
       state.applyFaceVariantFlags(a(0));
@@ -302,8 +337,13 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       break;
     }
     case 0x0e:
-      // GAME_OVER(COND_DEFEAT 본문, BattleDefeatSignal 주석 참고): 실행 스택을 곧바로 빠져나간다.
-      throw new BattleDefeatSignal();
+      // GAME_OVER(`0x417ca7`, COND_DEFEAT 본문 전용, 10.4 [확인]): 원본은 1(계속)을 반환해 스크립트를
+      // 멈추지 않는다 — 뒤따르는 FLAG_SET(1,1)/RETURN_TO_GAME이 실제로 실행된다. 여기서도 즉시 던지지
+      // 않고 "표시"만 남겨 같은 트리거 본문이 끝까지(그 두 명령 포함) 실행되게 한 뒤, runFile이 그 섹션
+      // 실행 직후 이 표시를 보고 BattleDefeatSignal을 던진다 — 전후처리/다음 섹션은 원본처럼(10.4
+      // "0x42e65c" 게임 오버 화면 전환) 실행되지 않는다. BattleDefeatSignal 클래스 주석 참고.
+      state.battleOverPending = true;
+      break;
     case 0x0f:
       // GAME_END(n, `0x417cc6`): 엔딩 n — 실행 스택을 곧바로 빠져나간다.
       state.gameEnded = true;
@@ -365,8 +405,15 @@ async function selectAndRun(triggers: Trigger[], ctx: ExecCtx): Promise<boolean>
   ctx.debug?.onTrigger?.(triggers[bestIdx]!.label);
   const flow = flowOf(ctx);
   flow.returnToGame = false;
+  flow.triggerCount = triggers.length;
   const stmts = precompileBody(triggers[bestIdx]!.body);
-  await execStmts(stmts, ctx);
+  try {
+    await execStmts(stmts, ctx);
+  } catch (err) {
+    // RETURN_TO_GAME이 블록 안에서 실행됐을 때만 여기서 멈춘다(10.1/10.6) — 그 밖의 신호
+    // (FileEndSignal·GameEndSignal·BattleDefeatSignal)는 더 바깥(runFile 이상)까지 전파돼야 한다.
+    if (!(err instanceof ReturnToGameEscape)) throw err;
+  }
   return flow.returnToGame;
 }
 
@@ -429,7 +476,13 @@ export async function runSection(triggers: Trigger[], ctx: ExecCtx): Promise<voi
   await selectAndRun(triggers, ctx);
 }
 
-/** R 파일(EEX) 전체를 섹션 순서대로 실행한다. */
+/**
+ * R/S 파일(EEX) 전체를 섹션 순서대로 실행한다.
+ * SET_NEXT_SCENARIO(0x11)가 FileEndSignal을 던지면(10.0/10.3) 남은 섹션을 모두 버리고 즉시 끝낸다
+ * (예외로 밖에 새지 않고 여기서 조용히 멈춘다 — gameLoop 쪽에서는 평범한 완료와 구별할 필요가 없다).
+ * GAME_OVER(0x0e)는 그 섹션이 끝난 직후 state.battleOverPending으로 확인해 BattleDefeatSignal을
+ * 던진다(10.4 [확인] — 뒤이은 FLAG_SET/RETURN_TO_GAME은 이미 실행된 뒤라 전후처리/다음 섹션만 버려진다).
+ */
 export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string): Promise<void> {
   if (fileName) ctx.debug?.onFile?.(fileName);
   const offs = sections(data);
@@ -437,7 +490,16 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
     ctx.debug?.onSection?.(i, offs.length);
     const end = i + 1 < offs.length ? offs[i + 1]! : data.length;
     const trigs = section(data, offs[i]!, end, true);
-    await runSection(trigs, ctx);
+    try {
+      await runSection(trigs, ctx);
+    } catch (err) {
+      if (err instanceof FileEndSignal) break;
+      throw err;
+    }
+    if (ctx.state.battleOverPending) {
+      ctx.state.battleOverPending = false;
+      throw new BattleDefeatSignal();
+    }
   }
   // 파일이 띠를 남긴 채 끝나는 경우(R_25: NARRATION 뒤 바로 END). 원본은 다음 장면이 화면을 새로 그린다 [추정].
   ctx.renderer.clearNarration();

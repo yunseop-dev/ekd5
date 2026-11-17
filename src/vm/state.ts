@@ -35,8 +35,17 @@ export class GameState {
   state6 = 0;
   /** 다음에 로드할 시나리오 번호. SET_NEXT_SCENARIO(0x11)가 바꾼다. */
   scenarioN = 0;
-  /** RETURN_TO_GAME(0x0d) 등으로 SET_NEXT_SCENARIO 가 호출됐는지. 호출 전으로 리셋해서 추적한다. */
+  /** SET_NEXT_SCENARIO(0x11)가 이 파일 실행 중 호출됐는지(파일 시작 전 false로 리셋). gameLoop은
+   * 파일이 끝나면 이 값과 무관하게 항상 scenarioN+1을 다음 번호로 쓴다(ekd5-scene-notes.md 10.0 "반환 4"
+   * 처리처 [확인]) — 이 플래그는 추적/디버깅용으로만 남아 있다. */
   nextScenarioSet = false;
+  /** 디버그 점프(main.ts jumpTo)·미리보기 전용: 다음에 "그대로"(scenarioN+1 증가 없이) 로드할 시나리오
+   * 번호. 지금 실행 중인 파일이 자기 스스로 SET_NEXT_SCENARIO를 부르면(nextScenarioSet=true) 그 값이
+   * 우선하고 이 값은 버려진다. null = 대기 중인 점프 없음. */
+  forceScenarioN: number | null = null;
+  /** GAME_OVER(0x0e)가 세우는 표시(10.4 [확인]): 그 트리거 본문이 끝까지 실행된 뒤 runFile이 섹션 루프
+   * 에서 이 값을 보고 BattleDefeatSignal을 던진다(전후처리/다음 섹션은 실행되지 않는다). */
+  battleOverPending = false;
   /** SET_GAME_MODE(0x08). 0 = 일반 상호작용, 1 = 출진 대화상자 직전 등. */
   gameMode = 0;
   /** FACE_VARIANT_FLAGS(0x20). 상태+0x11, 단일 전역 바이트. gfx.ts faceIndexFor가 읽는다. */
@@ -168,15 +177,14 @@ export class GameState {
   }
 
   /**
-   * FLAG_CLEAR_ALL(0x0a): 확인된 범위는 "이벤트 플래그 256개"(ekd5-analysis.md 4.5)뿐이다.
-   * `flags` 배열에는 706/707/727/606/607/627/645/835 등 256을 훌쩍 넘는 스토리 플래그도 같은 배열에
-   * 저장해 쓰고 있어서(R_58 엔딩 테스트의 flags[645] 등), 길이 제한 없는 `fill(false)`를 쓰면 JS 배열이
-   * 이미 늘어난 길이(가장 큰 인덱스+1)까지 전부 비워 버려 높은 번호의 스토리 플래그까지 같이 지워진다.
-   * S_06/S_07이 전투 승리 시 706/707을 세팅하고 R_07/R_08이 그 값을 트리거 조건으로 읽는 흐름(Track A 2번)이
-   * FLAG_CLEAR_ALL 뒤에도 살아남아야 하므로, 256개(0~255)로만 범위를 한정한다.
-   * [미확인] 원작이 실제로 256개만 지우는 하나의 배열인지, 아니면 "지역 이벤트 플래그(작은 범위)"와
-   * "스토리 플래그(큰 범위)"가 애초에 별도 저장소인지는 바이너리 동적 검증 없이는 확정할 수 없다 — 여기서는
-   * 후자로 보고 256개만 지우도록 구현했다(그래야 706/707 분기가 실제로 동작한다).
+   * FLAG_CLEAR_ALL(0x0a)/PREBATTLE_44(0x44): 원본은 플래그 저장소가 **배열 하나**다 — EEX 컨텍스트
+   * `0x49d708`+0x38부터 dword×2048(ekd5-scene-notes.md 10.0/10.5 [확인], get/set `0x41aa0c`/`0x41aa2b`,
+   * 범위 검사 없음). 두 핸들러 모두 그중 **0~255만** 0으로 지운다(`0x417ee7` `cmp i, 0x100`로 확인).
+   * 256 이상(606/706/707/727/635/735/645/835 …)은 그대로 남는다 — S_06/S_07이 전투 승리 시
+   * 706/707을 세팅하고 R_07/R_08이 그 값을 트리거 조건으로 읽는 흐름(Track A 2번)이 FLAG_CLEAR_ALL
+   * 뒤에도 살아남아야 하는 이유이기도 하다. `flags` 배열은 2048개를 다 쓰지 않고 실제로 쓰이는 번호
+   * (최대 835)까지만 늘어나 있을 뿐, 256개로 범위를 한정하는 것 자체는 재구현의 편의가 아니라 원작과
+   * 같은 동작이다.
    */
   clearEventFlags(): void {
     for (let i = 0; i < NUM_FLAGS; i++) this.flags[i] = false;
