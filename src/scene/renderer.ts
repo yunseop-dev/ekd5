@@ -1,5 +1,6 @@
 // VM이 기대하는 장면 렌더러 인터페이스. 실제 구현은 PixiRenderer(src/scene/pixiRenderer.ts),
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
+import type { DuelCommand } from '../battle/duel.js';
 import type { BattleSession } from '../battle/session.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 
@@ -91,6 +92,11 @@ export interface SceneRenderer {
   battleSummonPlay(x: number, y: number): Promise<void>;
   /** 유닛 강조 켜기/끄기(0x5c 깜빡임, slot null = 끄기). */
   battleHighlight(slot: number | null): void;
+  /**
+   * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
+   * 모델(경험치)은 VM 이 이미 바꿨다 — 'end' 의 exp 는 표시용.
+   */
+  duel(cmd: DuelCommand): Promise<void>;
 
   /** GAME_OVER(0x0e, BattleDefeatSignal) 처리: 원작은 대부분의 전투에서 패배 = 게임 오버다(ekd5-analysis.md 4.7).
    * 세이브/타이틀 복귀 대신 같은 전투를 다시 선택할 수 있게 "재시작"을 고를 수 있다. */

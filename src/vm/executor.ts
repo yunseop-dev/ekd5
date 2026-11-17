@@ -5,6 +5,7 @@ import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName } from './battleOps.js';
+import { execDuelOp } from './duelOps.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
@@ -431,11 +432,12 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 그 밖의 조건 전용 opcode가 본문에 단독으로 나오는 경우는 실제 데이터에 없다 — 안전하게 무시.
       break;
     default:
-      // 전투 설정/유닛 조작(0x44~0x54, battleOps.ts), 전투 연출(0x4f·0x50·0x21·0x4d·0x6b·0x5c, battleFx.ts).
-      // 그 밖(0x51 UNITS_AFTER_BATTLE?, 0x55, 0x58 MAP_OBJECT2, 0x5a/0x5b/0x5d, 0x5f~0x66/0x68 일기토, 0x6a)은
+      // 전투 설정/유닛 조작(0x44~0x54, battleOps.ts), 전투 연출(0x4f·0x50·0x21·0x4d·0x6b·0x5c, battleFx.ts),
+      // 일기토(0x5f~0x66·0x68, duelOps.ts). 그 밖(0x51 UNITS_AFTER_BATTLE?, 0x55, 0x58 MAP_OBJECT2, 0x5a/0x5b/0x5d, 0x6a)은
       // 아직 모델/화면이 없어 이름과 함께 미구현 로그만 남긴다.
       if (execBattleOp(op, args, state)) break;
       if (await execBattleFxOp(op, args, state, renderer)) break;
+      if (await execDuelOp(op, args, state, renderer)) break;
       state.logUnimplemented(op, at);
       renderer.logUnimplemented(op, NAME[op] ?? `OP_${op.toString(16)}`, at);
       break;

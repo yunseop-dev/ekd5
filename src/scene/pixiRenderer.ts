@@ -50,6 +50,7 @@ import {
   unitWalkFrame,
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
+import { DuelView } from './duelView.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { shouldShowHoverTip } from './hoverTip.js';
@@ -57,6 +58,7 @@ import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
 import type { BattleSession } from '../battle/session.js';
+import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
 
@@ -258,6 +260,17 @@ export class PixiRenderer implements SceneRenderer {
       sleep,
       playSe: (id, mode) => this.playSe(id, mode),
       log: (msg) => this.logUnimplemented(0x27, msg, -1),
+    });
+    this.duelView = new DuelView(files, {
+      sleep,
+      playSe: (id, mode) => this.playSe(id, mode),
+      playBgm: (track) => this.playBgm(track),
+      currentBgm: () => this.bgmTrackNo,
+      faceEntry: (personId) => this.faceEntries?.[this.faceIndexForPerson(personId)],
+      personName: (personId) => this.state.personName(personId),
+      clickSeq: () => this.clickSeq,
+      messageSpeed: () => 1,
+      log: (msg) => this.logUnimplemented(0x68, msg, -1),
     });
   }
 
@@ -1600,6 +1613,8 @@ export class PixiRenderer implements SceneRenderer {
   private bp: PlayerPhaseUi | null = null;
   /** 전투 연출(맵 오브젝트·상태 아이콘·UNIT_ANIM·MEFF/MCALL 효과). */
   private readonly battleFx: BattleFxView;
+  /** 일기토 화면(op 0x68·0x60~0x66·0x5f, duelView.ts). */
+  private readonly duelView: DuelView;
   private battleScrollToken = 0;
   /** 데미지/회복/명중 안내 글자(phase 2b). 지형·유닛보다 위, 범위 칸보다는 위(battleMapLayer 맨 끝에 둔다). */
   private battleFloatLayer = new Container();
@@ -2795,6 +2810,23 @@ export class PixiRenderer implements SceneRenderer {
 
   battleHighlight(slot: number | null): void {
     this.battleFx.setHighlight(slot);
+  }
+
+  async duel(cmd: DuelCommand): Promise<void> {
+    // 일기토 틀은 맵 뷰 위(전투 HUD 띠보다 아래)에 그린다.
+    if (!this.duelView.layer.parent) this.battleLayer.addChildAt(this.duelView.layer, this.battleLayer.getChildIndex(this.battleView) + 1);
+    await this.duelView.run(cmd, this.battlePal);
+    if (cmd.kind === 'end' && cmd.exp) {
+      // `0x452964` 경험치 표시 → `0x408d42` 경험치 쓰기(모델은 VM 이 이미 바꿈).
+      const u = this.battleViewSession?.units[cmd.exp.slot];
+      if (u) this.spawnBattleFloatText(u.x, u.y, `EXP+${cmd.exp.exp}`, 0x9effa0);
+      if (cmd.exp.levelUps > 0) await this.showMessage(`${this.state.personName(cmd.exp.personId)}의 레벨이 올랐습니다!`);
+    }
+  }
+
+  /** 개발 전용(Playwright 확인용): 일기토 화면이 떠 있는지. */
+  debugDuelVisible(): boolean {
+    return this.duelView.visible;
   }
 
   /** 디버그 훅: 진행 중인 전투 페이즈에 즉시 승리/패배를 건다(페이즈 밖이면 false). */
