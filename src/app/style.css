@@ -139,3 +139,40 @@ body {
   width: 960px;
   height: 720px;
 }
+
+/* 저장 패널(saveUI.ts) */
+.ekd5-save-panel {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 500;
+  font-size: 12px;
+}
+.ekd5-save-toggle {
+  cursor: pointer;
+}
+.ekd5-save-body {
+  margin-top: 4px;
+  padding: 8px;
+  background: #0b0b10;
+  border: 1px solid #333;
+  width: 420px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.ekd5-save-status {
+  margin-bottom: 6px;
+  color: #ffe08a;
+}
+.ekd5-save-slot {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  border-bottom: 1px solid #222;
+}
+.ekd5-save-slot-label {
+  flex: 1;
+  min-width: 100%;
+}
