@@ -376,6 +376,7 @@ export class PixiRenderer implements SceneRenderer {
     this.captionText.anchor.set(0.5);
     this.captionText.position.set(CANVAS_W / 2, 160);
     this.captionBg.visible = false;
+    this.captionText.visible = false;
   }
 
   private async showCaptionText(text: string): Promise<void> {
@@ -383,8 +384,10 @@ export class PixiRenderer implements SceneRenderer {
     this.captionText.text = text;
     this.captionBg.clear().rect(CANVAS_W / 2 - 120, 136, 240, 48).fill({ color: 0x000000, alpha: 0.7 });
     this.captionBg.visible = true;
+    this.captionText.visible = true;
     await sleep(1000);
     this.captionBg.visible = false;
+    this.captionText.visible = false;
   }
 
   async placeCaption(text: string): Promise<void> {

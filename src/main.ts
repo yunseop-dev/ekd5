@@ -54,6 +54,9 @@ async function main(): Promise<void> {
   }
   panel.onJump((n) => {
     state.scenarioN = n;
+    // 실행 중인 파일이 있으면 그 파일이 끝날 때까지 기다렸다가 이 번호로 이어간다(강제 중단은 하지 않음).
+    // 단, 그 파일이 스스로 SET_NEXT_SCENARIO를 호출하면 그 값이 우선한다.
+    state.nextScenarioSet = true;
     void startLoop();
   });
   void startLoop();
