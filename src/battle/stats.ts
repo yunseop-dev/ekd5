@@ -7,6 +7,7 @@ import {
   AI_PLAYER,
   type BattleUnit,
   type DeployRecord,
+  type EquipState,
   Faction,
   NO_PERSON,
   SORTIE_SLOT_END,
@@ -145,16 +146,22 @@ export interface InitUnitArgs {
   classes: readonly Class[];
   level: number;
   items?: readonly Item[];
+  /** 아군 출진 장수의 현재 병과(영속화된 클래스 업). 없으면 마스터 병과. */
+  classIdOverride?: number;
+  /** 아군 출진 장수의 현재 장비(GameState.personEquip). 있으면 resolveEquip 대신 그대로 쓴다. */
+  equipOverride?: EquipState;
 }
 
 /** 배치 레코드 → 런타임 유닛(HP·MP 최대로 시작). 빈 슬롯이면 status Empty. */
-export function initUnit({ slot, rec, person, classes, level, items }: InitUnitArgs): BattleUnit {
+export function initUnit({ slot, rec, person, classes, level, items, classIdOverride, equipOverride }: InitUnitArgs): BattleUnit {
   const playerSlot = slot < SORTIE_SLOT_END;
   // 추정: 아군 출진 장수는 클래스 단계 모드를 적용하지 않고 마스터(=현재) 병과를 쓴다(클래스 업 상태 저장소가 아직 없음).
-  const classId = playerSlot ? person.classId : classForStageMode(person.classId, level, rec.classStageMode);
+  const classId = playerSlot ? (classIdOverride ?? person.classId) : classForStageMode(person.classId, level, rec.classStageMode);
   const s = statsAtLevel(person, classes, classId, level);
   const empty = rec.personId === NO_PERSON;
-  const equip = items
+  const equip = equipOverride
+    ? { ...equipOverride }
+    : items
     ? resolveEquip(person.weaponId, person.armorId, classId, level, rec.equip, rec.equipLevel, classes, items)
     : emptyEquipState();
   // maxHP = HP기본 + equip(5), maxMP = MP기본 + equip(6)(formula-notes 0.3). 장비가 없으면(items 생략) 보정 0.

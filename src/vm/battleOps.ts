@@ -7,6 +7,7 @@ import {
   ALLY_NPC_SLOT_END,
   type BattleSetup,
   type DeployRecord,
+  type EquipState,
   Faction,
   NO_PERSON,
   SLOT_COUNT,
@@ -14,8 +15,9 @@ import {
   UnitStatus,
   emptyDeployRecord,
 } from '../battle/types.js';
+import { itemCategory, scriptEquipToItemId } from '../battle/items.js';
 import type { Arg } from '../data/eex.js';
-import type { GameState } from './state.js';
+import type { GameState, PersonEquip } from './state.js';
 
 const NONE = 0xffff;
 
@@ -75,6 +77,51 @@ export function mapIndexFromFileName(name: string | undefined): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** 출진 슬롯 장수들의 현재 장비(state.currentEquip, -1 = 미장착) → 전투용 EquipState(null = 미장착). */
+function sortieEquip(state: GameState, records: readonly DeployRecord[]): Map<number, EquipState> {
+  const out = new Map<number, EquipState>();
+  for (let i = 0; i < SORTIE_SLOT_END; i++) {
+    const r = records[i];
+    if (!r || r.personId === NO_PERSON || r.faction !== Faction.Player) continue;
+    out.set(r.personId, personEquipToEquipState(state.currentEquip(r.personId)));
+  }
+  return out;
+}
+
+export function personEquipToEquipState(e: PersonEquip): EquipState {
+  const id = (v: number) => (v >= 0 && v !== 255 && v !== 0xffff ? v : null);
+  return {
+    weaponId: id(e.weaponId),
+    weaponLevel: Math.max(1, e.weaponLevel),
+    weaponExp: e.weaponExp ?? 0,
+    armorId: id(e.armorId),
+    armorLevel: Math.max(1, e.armorLevel),
+    armorExp: e.armorExp ?? 0,
+    accessoryId: id(e.accessoryId),
+  };
+}
+
+/**
+ * 전투가 끝난 뒤 아군 출진 슬롯 장수의 무기·방어구 레벨/경험치를 personEquip 에 되돌린다(장수 런타임 +0x2f/+0x30,
+ * +0x32/+0x33 — 원작은 전투 유닛이 장수 구조체를 직접 쓰므로 따로 저장할 필요가 없다). 예전에는 전투 중 오른
+ * 아이템 레벨이 다음 전투에서 사라졌다.
+ */
+export function persistBattleEquip(state: GameState, session: BattleSession): void {
+  for (const u of session.units) {
+    if (u.slot >= SORTIE_SLOT_END || u.personId === NO_PERSON || u.status === UnitStatus.Empty) continue;
+    const cur = state.currentEquip(u.personId);
+    state.personEquip.set(u.personId, {
+      ...cur,
+      weaponId: u.equip.weaponId ?? -1,
+      weaponLevel: u.equip.weaponId === null ? 0 : u.equip.weaponLevel,
+      weaponExp: u.equip.weaponExp,
+      armorId: u.equip.armorId ?? -1,
+      armorLevel: u.equip.armorId === null ? 0 : u.equip.armorLevel,
+      armorExp: u.equip.armorExp,
+    });
+  }
+}
+
 /** 배치 빌더 → BattleSession. 빌더가 없으면 null. */
 export function finalizeBattle(state: GameState, mapIndex: number): BattleSession | null {
   const b = state.battleDeploy;
@@ -90,6 +137,7 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
     items: state.items,
     tactics: state.tactics,
     progress: state.personProgress,
+    playerEquip: sortieEquip(state, b.records),
     // 파티 공용 창고를 참조로 넘긴다 — 전투 중 도구 소비가 state.itemBag 에 그대로 반영된다(소지품 영속화).
     partyBag: state.itemBag,
     // 테스트 전용 결정적 시드 훅(state.ts nextBattleSeed 주석). null이면 BattleSession 기본값(비결정적)을 쓴다.
@@ -195,12 +243,24 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
     }
     case 0x48: {
       // UNIT_EQUIP(장수, 무기, 무기Lv, 방어구, 방어구Lv, 보조구): 배치 레코드 +0x14~ 에 적는다 [추정, map 노트 0.3].
-      // 이번 단계는 장비가 능력치에 반영되지 않는다(phase 2) — 값만 보관.
+      // 스크립트 장비 ID 는 "카테고리 안 순번 + 2"다(0x4081dc: 무기 −2 / 방어구 +0x24 / 보조구 +0x33, 분석 노트
+      // 3.3 [확인]) — 여기서 아이템 인덱스로 풀어 둔다. 예전에는 원값(예: 여포 무기 29)을 그대로 아이템 번호로
+      // 써서 방천화극(27) 대신 이광궁(29)을, 적토마(62) 대신 철곤봉(11)을 보조구로 달았고, 생략 레벨(0xFFFF)을
+      // 아이템 레벨 65535 로 읽어 위력이 상한 255 까지 붙었다(적장 공격력 폭증 — 균형 조사 2026-11).
+      // 레벨 0/생략은 유닛 레벨로 자동(items.ts scriptEquipLevel). 카테고리가 슬롯과 다르면 무시(0x408246).
       const b = state.battleDeploy;
       const rec = b?.records.find((r) => r.personId === a(0));
       if (rec) {
-        rec.equip = [a(1), a(3), a(5)];
-        rec.equipLevel = [a(2), a(4)];
+        const decode = (slot: 0 | 1 | 2, v: number): number => {
+          const id = scriptEquipToItemId(slot, v);
+          if (id === null) return NONE;
+          const it = state.items[id];
+          if (state.items.length > 0 && (!it || itemCategory(it.type) !== slot)) return NONE;
+          return id;
+        };
+        const lv = (v: number): number => (v === NONE ? 0 : v);
+        rec.equip = [decode(0, a(1)), decode(1, a(3)), decode(2, a(5))];
+        rec.equipLevel = [lv(a(2)), lv(a(4))];
       }
       return true;
     }

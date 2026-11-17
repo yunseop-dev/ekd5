@@ -1,7 +1,7 @@
 // 적 AI(이동·공격·책략 계획). 근거: formula-notes 0.11, §5 근거, map 노트 0.6/2.6.
 // 조립 힌트: 전투 루프가 AI 페이즈마다 행동 순번(+0xb)대로 planAiAction() 을 불러 결과를 그대로
 // session.applyMove()/combat.resolveAttack()/tactics.resolveTactic() 에 넘긴다(여기서는 상태를 바꾸지 않는다).
-import { attackCells } from './attackRange.js';
+import { attackCells, effectAreaOffsets } from './attackRange.js';
 import { physDamage } from './combat.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { familyOf, isMageFamily } from './family.js';
@@ -16,6 +16,8 @@ import {
   mpCost,
   tacticDamage,
   tacticHitChance,
+  terrainAllowsTarget,
+  weatherKindOf,
 } from './tactics.js';
 import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from './types.js';
 
@@ -39,6 +41,8 @@ export interface AiPlan {
   action: 'attack' | 'tactic' | 'wait';
   targetSlot: number | null;
   tacticId?: number;
+  /** 책략 효과 범위의 중심 칸(사정 범위 안). action === 'tactic' 일 때만. */
+  tacticCenter?: Cell;
 }
 
 function enemiesOf(session: BattleSession, unit: BattleUnit): BattleUnit[] {
@@ -57,11 +61,14 @@ function attackPatternOf(session: BattleSession, unit: BattleUnit, stats: Combat
   return session.getClasses()[unit.classId]?.attackRange ?? 11;
 }
 
-/** Ai_AttackScore(0x43abc0) 근사: 예상 피해(랜덤 없이 PhysDamage) 기반 점수 + 보정. */
-function attackScoreAgainst(session: BattleSession, mode: number, attacker: BattleUnit, target: BattleUnit, enemyLeaderPerson: number | null): number {
+/**
+ * Ai_AttackScore(0x43abc0) 근사: 예상 피해(랜덤 없이 PhysDamage) 기반 점수 + 보정. from = 공격할 칸(후보 칸).
+ * 지형 효과와 "대상이 그 칸에 반격할 수 있으면 −1" 은 후보 칸 기준이다(formula-notes 0.11 "그 칸") — 예전에는 현재 칸을 썼다.
+ */
+function attackScoreAgainst(session: BattleSession, mode: number, attacker: BattleUnit, target: BattleUnit, enemyLeaderPerson: number | null, from: Cell = attacker): number {
   const aStats = statsOf(session, attacker);
   const tStats = statsOf(session, target);
-  const terrainA = session.terrainAt(attacker.x, attacker.y);
+  const terrainA = session.terrainAt(from.x, from.y);
   const terrainT = session.terrainAt(target.x, target.y);
   const effA = terrainA === null ? 10 : terrainEffect(attacker.classId, terrainA, session.getMoveTable());
   const effT = terrainT === null ? 10 : terrainEffect(target.classId, terrainT, session.getMoveTable());
@@ -90,7 +97,7 @@ function attackScoreAgainst(session: BattleSession, mode: number, attacker: Batt
   // 대상이 이 칸에 반격할 수 있으면 -1(간단화: 사정거리만 확인, 사망·혼란 등은 보지 않는다 [추정: 세부 생략]).
   const pattern = attackPatternOf(session, target, tStats);
   const g = session.grid;
-  if (g && attackCells(pattern, target.x, target.y, g.w, g.h).some((c) => c.x === attacker.x && c.y === attacker.y)) {
+  if (g && attackCells(pattern, target.x, target.y, g.w, g.h).some((c) => c.x === from.x && c.y === from.y)) {
     score -= 1;
   }
   return score;
@@ -122,7 +129,7 @@ function bestAttackFromCells(session: BattleSession, mode: number, unit: BattleU
     const inRange = attackCells(pattern, cell.x, cell.y, g.w, g.h);
     for (const target of enemies) {
       if (!inRange.some((c) => c.x === target.x && c.y === target.y)) continue;
-      const atk = attackScoreAgainst(session, mode, unit, target, leaderPerson);
+      const atk = attackScoreAgainst(session, mode, unit, target, leaderPerson, cell);
       const terrain = terrainScoreAt(session, unit, cell);
       const total = Math.min(atk + terrain, 255);
       if (atk > 0 && (!best || total > best.score)) best = { cell, score: total, target };
@@ -167,9 +174,10 @@ function planChaseNoAttack(session: BattleSession, unit: BattleUnit): AiPlan {
 }
 
 /**
- * planAiAction(session, unit, rng): 내부 AI 모드(0~4)에 따라 이동·공격을 계획한다. 상태를 바꾸지 않는다
- * (호출부가 session.applyMove()/combat.resolveAttack() 으로 실행). 혼란 상태면 AI 루틴을 건너뛴다(0.11).
- * rng 는 책략 점수 비교처럼 동점 처리가 필요한 확장을 위해 받아 두지만, 현재 구현은 결정적이다(사용 안 함).
+ * planAiAction(session, unit, rng): 내부 AI 모드(0~4)에 따라 이동·공격·책략을 계획한다. 상태를 바꾸지 않는다
+ * (호출부가 session.applyMove()/combat.resolveAttack()/battleActions.resolveTacticCast() 로 실행). 혼란 상태면
+ * AI 루틴을 건너뛴다(0.11). 칸 점수 = max(공격 점수, 책략 점수) + 지형 점수, 책략 점수가 더 크면 책략(0x43c619).
+ * 예전에는 책략을 아예 계획하지 않아 책사 계열(공격 점수 75 미만이면 0)은 공격도 책략도 하지 않았다.
  */
 export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng): AiPlan {
   const unit = session.units[unitSlot];
@@ -185,20 +193,18 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
 
   const moveRange = mode === AiMode.StationaryAttackOnly ? null : session.moveRangeOf(unitSlot);
   const cells: Cell[] = moveRange ? moveRange.reachable : [{ x: unit.x, y: unit.y }];
-  const best = bestAttackFromCells(session, mode, unit, cells, enemies);
+  const best = bestActionFromCells(session, mode, unit, cells, enemies);
 
-  if (mode === AiMode.StayAndAttackIfReachable) return best ? finalize(unit, best) : waitPlan;
-  if (mode === AiMode.StationaryAttackOnly) return best ? finalize(unit, best) : waitPlan;
+  if (best) return best.plan;
+  if (mode === AiMode.StayAndAttackIfReachable || mode === AiMode.StationaryAttackOnly) return waitPlan;
 
   if (mode === AiMode.Aggressive) {
-    if (best) return finalize(unit, best);
     if (!moveRange) return waitPlan;
     const cell = moveTowardNearest(moveRange, unit, enemies);
     return cell ? { moveTo: cell, action: 'wait', targetSlot: null } : waitPlan;
   }
 
   if (mode === AiMode.ChaseUnit) {
-    if (best) return finalize(unit, best);
     if (!moveRange) return waitPlan;
     const target = unit.aiTargetPerson !== NO_PERSON ? session.unitOfPerson(unit.aiTargetPerson) : null;
     const goals = target && target.status === UnitStatus.OnMap ? [{ x: target.x, y: target.y }] : enemies;
@@ -207,6 +213,161 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
   }
 
   return waitPlan;
+}
+
+/** 공격·책략 중 칸 점수가 가장 높은 계획(0x43c619 비교). 아무것도 못 하면 null. */
+export function bestActionFromCells(
+  session: BattleSession,
+  mode: number,
+  unit: BattleUnit,
+  cells: readonly Cell[],
+  enemies: readonly BattleUnit[],
+): { plan: AiPlan; score: number } | null {
+  const atk = bestAttackFromCells(session, mode, unit, cells, enemies);
+  const tac = bestTacticFromCells(session, unit, cells);
+  if (tac && (!atk || tac.score > atk.score)) {
+    const moveTo = tac.cell.x === unit.x && tac.cell.y === unit.y ? null : tac.cell;
+    return { plan: { moveTo, action: 'tactic', targetSlot: tac.targetSlot, tacticId: tac.tacticId, tacticCenter: tac.center }, score: tac.score };
+  }
+  if (atk) return { plan: finalize(unit, atk), score: atk.score };
+  return null;
+}
+
+// ---- AI 책략 평가(Ai_TacticScore 0x43b74e 근사) ----
+
+/** AI 가 쓰지 않는 책략: 날씨(58~60, 대상 없음)·회귀(57, 대상 조건이 까다로움)·명상(62, HP→MP 변환 미분석) [단순화]. */
+const AI_SKIP_TACTICS = new Set([57, 58, 59, 60, 62]);
+
+/** 이 유닛이 지금 쓸 수 있는 책략 id(습득 레벨 ≤ Lv, MP ≥ 소비, 날씨·보옥 조건). */
+export function usableTacticsOf(session: BattleSession, unit: BattleUnit): number[] {
+  const tactics = session.getTactics();
+  if (tactics.length === 0 || (unit.ailments & Ailment.Silence) !== 0) return [];
+  const ctx = { classes: session.getClasses(), items: session.getItems(), moveTable: session.getMoveTable(), tactics };
+  const kind = weatherKindOf(session.setup.climate, session.setup.weatherStage);
+  const out: number[] = [];
+  for (let id = 0; id < tactics.length; id++) {
+    if (AI_SKIP_TACTICS.has(id)) continue;
+    const t = tactics[id]!;
+    if ((t.learnLevel[unit.classId] ?? 0) === 0) continue;
+    if (canCast(id, unit, t, ctx, kind).ok) out.push(id);
+  }
+  return out;
+}
+
+const HEAL_IDS = new Set([38, 39, 40, 41, 42, 43, 66, 67]);
+const DEBUFF_IDS = new Set([23, 24, 25, 26, 27, 28, 29, 30]);
+const BUFF_IDS = new Set([48, 49, 50, 51, 52, 53, 54, 55, 56, 61, 63]);
+const AILMENT_IDS: ReadonlyMap<number, number> = new Map([
+  [31, Ailment.Confusion],
+  [32, Ailment.Confusion],
+  [33, Ailment.Poison],
+  [34, Ailment.Poison],
+  [35, Ailment.Immobile],
+  [36, Ailment.Immobile],
+  [37, Ailment.Silence],
+]);
+
+/**
+ * 대상 하나에 대한 책략 점수(0 = 쓸 이유 없음). formula-notes 0.5 의 "AI 낭비 방지" 규칙(사람 조작이 아닐 때만
+ * 거르는 조건)을 먼저 적용하고, 나머지는 tacticScore(0x43b74e 상수: 처치 76, ≥30% 30, ≥10% 10, 상태이상 15,
+ * 회복 50, MP 회복 20/12)를 쓴다. 회복·MP 회복의 세부 분기는 [추정].
+ */
+function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: BattleUnit, id: number, rng: Rng): number {
+  const t = session.getTactics()[id];
+  if (!t) return 0;
+  if (id === 20 && caster.hp >= caster.maxHp) return 0;
+  if (id === 22 && caster.mp >= caster.maxMp) return 0;
+  if (DEBUFF_IDS.has(id)) {
+    const idx = id <= 24 ? 3 : id <= 26 ? 4 : id <= 28 ? 0 : 1;
+    if ((target.buffs[idx] ?? 3) <= 2) return 0;
+  }
+  if (BUFF_IDS.has(id) && id !== 61 && id !== 63) {
+    const idx = id === 48 ? 5 : id <= 50 ? 3 : id <= 52 ? 4 : id <= 54 ? 0 : 1;
+    if ((target.buffs[idx] ?? 3) >= 4) return 0;
+  }
+  if (id === 61 && (caster.buffs[0] ?? 3) >= 4) return 0;
+  const ail = AILMENT_IDS.get(id);
+  if (ail !== undefined && (target.ailments & ail) !== 0 && id !== 33 && id !== 34 && id !== 35 && id !== 36) return 0;
+  if (HEAL_IDS.has(id) && id !== 66 && id !== 67 && target.hp >= target.maxHp) return 0;
+  if ((id === 44 || id === 45) && target.mp >= target.maxMp) return 0;
+  if ((id === 46 || id === 47) && target.ailments === 0) return 0;
+  if (HEAL_IDS.has(id)) return target.hp >= target.maxHp ? 0 : 50;
+  if (id === 44 || id === 45) return id === 44 ? 20 : 12;
+  if (id === 46 || id === 47) return 15;
+  if (BUFF_IDS.has(id)) return 10; // [추정]
+  return tacticScore(session, caster, target, id, rng);
+}
+
+interface TacticChoice {
+  cell: Cell;
+  center: Cell;
+  tacticId: number;
+  targetSlot: number;
+  score: number;
+}
+
+/** 이동 가능한 칸마다 책략(사정 범위 안 중심 × 효과 범위 합산) 최고 점수. 책략이 없으면 null. */
+export function bestTacticFromCells(session: BattleSession, unit: BattleUnit, cells: readonly Cell[]): TacticChoice | null {
+  const g = session.grid;
+  if (!g) return null;
+  const ids = usableTacticsOf(session, unit);
+  if (ids.length === 0) return null;
+  const tactics = session.getTactics();
+  const dummyRng = { below: () => 0, percent: () => true, rand15: () => 0, getSeed: () => 0, setSeed: () => {} } as unknown as Rng;
+  const selfAlly = isAllySide(unit.slot);
+  const onMap = session.units.filter((u) => u.status === UnitStatus.OnMap && u.slot !== unit.slot);
+  let best: TacticChoice | null = null;
+  for (const id of ids) {
+    const t = tactics[id]!;
+    const wantAlly = t.targetFaction === 1;
+    // 대상별 점수 격자(캐스터 위치와 무관한 부분). 자기 자신(아군 대상 책략)은 칸마다 따로 더한다.
+    const score = new Float32Array(g.w * g.h);
+    const slotAt = new Int16Array(g.w * g.h).fill(-1);
+    let any = false;
+    for (const u of onMap) {
+      if (isAllySide(u.slot) !== (wantAlly ? selfAlly : !selfAlly)) continue;
+      const terr = session.terrainAt(u.x, u.y);
+      if (t.effectType <= 3 && terr !== null && !terrainAllowsTarget(t.effectType, terr)) continue;
+      const v = tacticTargetScore(session, unit, u, id, dummyRng);
+      if (v <= 0) continue;
+      score[u.y * g.w + u.x] = v;
+      slotAt[u.y * g.w + u.x] = u.slot;
+      any = true;
+    }
+    const selfScore = wantAlly ? tacticTargetScore(session, unit, unit, id, dummyRng) : 0;
+    if (!any && selfScore <= 0) continue;
+    const area = effectAreaOffsets(t.areaPattern);
+    for (const cell of cells) {
+      const centers = t.rangePattern === 11 ? [{ x: cell.x, y: cell.y }] : attackCells(t.rangePattern, cell.x, cell.y, g.w, g.h);
+      if (wantAlly && t.rangePattern !== 11 && t.rangePattern !== 10) centers.push({ x: cell.x, y: cell.y }); // 자기 칸도 대상(아군 책략) [추정]
+      for (const c of centers) {
+        let total = 0;
+        let firstSlot = -1;
+        for (const [dx, dy] of area) {
+          const x = c.x + dx;
+          const y = c.y + dy;
+          if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+          if (x === unit.x && y === unit.y && (x !== cell.x || y !== cell.y)) continue; // 비운 원래 칸
+          if (x === cell.x && y === cell.y) {
+            if (selfScore > 0) {
+              total += selfScore;
+              if (firstSlot < 0) firstSlot = unit.slot;
+            }
+            continue;
+          }
+          const v = score[y * g.w + x]!;
+          if (v > 0) {
+            total += v;
+            if (firstSlot < 0) firstSlot = slotAt[y * g.w + x]!;
+          }
+        }
+        if (total <= 0) continue;
+        const sc = Math.min(total + terrainScoreAt(session, unit, cell), 255);
+        if (!best || sc > best.score) best = { cell, center: c, tacticId: id, targetSlot: firstSlot, score: sc };
+      }
+    }
+  }
+  return best;
 }
 
 /**

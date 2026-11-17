@@ -4,7 +4,8 @@ import { NAME, section, sections } from '../data/eex.js';
 import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
-import { execBattleOp, finalizeBattle, mapIndexFromFileName } from './battleOps.js';
+import { runTurnStart } from '../battle/turnStart.js';
+import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
@@ -320,10 +321,15 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       renderer.playSe(a(0), a(1));
       break;
     case 0x3b: {
-      // JOIN_PARTY
+      // JOIN_PARTY(장수, 모드 tag14: 0 합류 / 0xFF 이탈, 상대 레벨 tag62) — 레벨·장비 규칙은 state.joinParty(0x40c70f).
       const person = a(0);
-      state.partyMembers.add(person);
-      await renderer.showMessage(`${state.personName(person)}이(가) 참가했습니다.`);
+      const wasMember = state.partyMembers.has(person);
+      const opt = (i: number, dflt: number) => {
+        const x = args[i];
+        return x === undefined ? dflt : Array.isArray(x) && x[0] === 'omit' ? 0xffff : a(i);
+      };
+      state.joinParty(person, opt(1, 0), opt(2, 0));
+      if (!wasMember && state.partyMembers.has(person)) await renderer.showMessage(`${state.personName(person)}이(가) 참가했습니다.`);
       break;
     }
     case 0x3d: {
@@ -337,10 +343,30 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       await renderer.showMessage(name ? `${name}을(를) 손에 넣었습니다!` : '아이템을 손에 넣었습니다!');
       break;
     }
-    case 0x39:
-      // LEVEL_UP
-      await renderer.showMessage(`${state.personName(a(0))} 레벨 ${a(1)}이(가) 되었다!`);
+    case 0x39: {
+      // LEVEL_UP(장수, n)(`0x416e0e` → Person_LevelUp `0x407758`): 장수 레벨 += n(상한 50). 전투 중이면 그 장수의
+      // 전투 유닛(같은 장수 ID 를 쓰는 유닛 전부 — 원작은 장수 구조체 하나를 공유한다)의 최대 HP 를 다시 계산하고,
+      // 가득이었으면 새 최대치로 채운다(`0x417014~0x417074`) [확인]. 실제 사용은 S_04 의 황건적 무리 +1 뿐이다.
+      // 예전 구현은 메시지만 띄우고 레벨을 바꾸지 않았다.
+      const person = a(0);
+      const n = a(1) === 0xffff ? 0 : a(1);
+      let shown = state.personLevel(person);
+      if (state.battle) {
+        for (const u of state.battle.units) {
+          if (u.personId !== person || u.status === 0) continue;
+          u.level = Math.min(u.level + n, 50);
+          state.battle.refreshMaxHpMp(u);
+          shown = u.level;
+        }
+      }
+      if (person <= 25 && !state.battle) {
+        const cur = state.personProgress.get(person) ?? { level: state.personLevel(person), exp: 0 };
+        state.personProgress.set(person, { ...cur, level: Math.min(cur.level + n, 50) });
+        shown = Math.min(cur.level + n, 50);
+      }
+      await renderer.showMessage(`${state.personName(person)} 레벨 ${shown}이(가) 되었다!`);
       break;
+    }
     case 0x06: {
       // SORTIE_DLG/TOWN_PANEL(`0x417f55`): tag46 표시 여부, tag4 최대 출진 수, tag56×5 강제, tag57×5 제외.
       const show = a(0) !== 0;
@@ -635,6 +661,8 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       session.startPhase(0);
       await check();
       if (ended()) break;
+      // 아군 페이즈 시작: 슬롯 0~34 턴 시작 처리(상태 회복·증감 감쇠·독·지형 회복, map 노트 0.6 / formula 0.7).
+      runTurnStart(session, 'ally');
       await renderer.runBattlePlayerPhase(session, controls);
       if (ended()) break;
       session.startPhase(1);
@@ -645,6 +673,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       session.startPhase(2);
       await check();
       if (ended()) break;
+      runTurnStart(session, 'enemy'); // 적군 페이즈 시작: 슬롯 35~114 턴 시작 처리
       await renderer.runBattleAiPhase('enemy', session, controls);
       if (ended()) break;
       session.turn += 1;
@@ -665,6 +694,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
 /** 전투 세션의 장수(≤25) 레벨/경험치를 GameState 에 영속화한다(phase 2b, runFile 참고). */
 function persistBattleProgress(ctx: ExecCtx, battle: BattleSession): void {
   ctx.state.applyPersonProgress(battle.progressSnapshot());
+  persistBattleEquip(ctx.state, battle);
 }
 
 /**
@@ -681,6 +711,9 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
   if (fileName) ctx.debug?.onFile?.(fileName);
   ctx.state.battle = null;
   ctx.state.battleDeploy = null;
+  // 앞 파일이 제한 턴 초과(runBattleSection 이 패배 본문의 GAME_OVER 로 표시를 세운 채 곧바로 던짐) 등으로 끝났으면
+  // 표시가 남아 있다 — 지우지 않으면 "다시 하기" 뒤 첫 섹션이 끝나자마자 엉뚱하게 게임 오버가 된다.
+  ctx.state.battleOverPending = false;
   let battle: BattleSession | null = null;
   let battleDone = false;
   const offs = sections(data);

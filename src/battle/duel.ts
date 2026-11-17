@@ -126,5 +126,6 @@ export function finishDuel(session: BattleSession, duel: DuelState): DuelExpResu
   const right = session.units[duel.sides[1].slot];
   if (!right || right.faction !== Faction.Player || duel.exp <= 0) return null;
   const levelUps = addExp(right, duel.exp);
+  if (levelUps > 0) session.refreshMaxHpMp(right);
   return { slot: right.slot, personId: right.personId, exp: duel.exp, levelUps };
 }

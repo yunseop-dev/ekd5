@@ -201,6 +201,50 @@ export function autoEquipArmor(cls: Class, level: number, items: readonly Item[]
 }
 
 /**
+ * 자동 장비(0x4083d7)의 "한 단계 낮춤" 인자(JOIN_PARTY 0x40c70f 가 1로 부른다): 아이템 레벨 = sat(레벨−1),
+ * 그 결과가 1 미만이면 등급이 0이면 레벨 1·등급 0, 아니면 레벨 3·등급 −1 [확인 `0x4084b5`~`0x408503`].
+ */
+export function autoEquipHandicap(tier: number, itemLevel: number): { tier: number; level: number } {
+  const lv = Math.max(itemLevel - 1, 0);
+  if (lv >= 1) return { tier, level: lv };
+  if (tier < 1) return { tier: 0, level: 1 };
+  return { tier: tier - 1, level: 3 };
+}
+
+/** 자동 장비(무기 또는 방어구) + 낮춤 인자. 합류 시점(JOIN_PARTY) 전용. */
+export function autoEquipFor(slot: 'weapon' | 'armor', cls: Class, level: number, items: readonly Item[], handicap: boolean): AutoEquipResult | null {
+  const base = slot === 'weapon' ? autoEquipWeapon(cls, level, items) : autoEquipArmor(cls, level, items);
+  if (!base || !handicap) return base;
+  const tier = autoEquipTier(level);
+  const h = autoEquipHandicap(tier, base.level);
+  return { id: base.id - tier + h.tier, level: h.level };
+}
+
+/**
+ * 스크립트 장비 ID(op 0x48 UNIT_EQUIP / 0x3e PERSON_EQUIP) → 아이템 인덱스. 슬롯 값 = 카테고리 안 순번 + 2
+ * (`0x4081dc`: 무기 −2, 방어구 +0x24, 보조구 +0x33 — 카테고리 시작 0/38/53, ekd5-analysis.md 3.3 [확인]).
+ * 0·1·0xFFFF(생략)·0xFF 는 특수값(0 = 그대로/자동, 1 = 해제)이라 null.
+ */
+export const SCRIPT_EQUIP_BASE = [0, 38, 53] as const;
+export function scriptEquipToItemId(slot: 0 | 1 | 2, v: number): number | null {
+  if (v === 0 || v === 1 || v >= 0xff) return null;
+  return v - 2 + SCRIPT_EQUIP_BASE[slot];
+}
+
+/**
+ * 스크립트 장비의 아이템 레벨(`0x4081dc`): 지정값 0(생략 0xFFFF → 0)이면 장수 레벨로 자동 —
+ * 고유(종류 홀수) min(Lv/4+1, 9), 일반 Lv≥36 ? 3 : (Lv%12 >> 2)+1. 그 밖엔 min(지정값, 최대 레벨 9/3) [확인].
+ */
+export function scriptEquipLevel(item: Item, unitLevel: number, requested: number): number {
+  const max = isUniqueType(item.type) ? 9 : 3;
+  if (requested === 0 || requested === 0xffff) {
+    if (isUniqueType(item.type)) return Math.min(Math.floor(unitLevel / 4) + 1, 9);
+    return autoEquipItemLevel(unitLevel);
+  }
+  return Math.min(requested, max);
+}
+
+/**
  * 배치/마스터 장비 지정 → EquipState. rec 가 특정 슬롯을 지정하지 않았거나(null/NONE) 마스터 ID 가
  * 255(없음)이면 자동 장비로 채운다. accessory 는 자동 장비 대상이 아니다(노트에 근거 없음).
  */
@@ -222,8 +266,12 @@ export function resolveEquip(
     auto: (c: Class, lv: number, it: readonly Item[]) => AutoEquipResult | null,
     recLevel: number | undefined,
   ): { id: number | null; level: number } => {
-    if (recId !== undefined && recId !== NONE) return { id: recId, level: recLevel ?? 1 };
-    if (masterId !== NO_ITEM) return { id: masterId, level: recLevel ?? 1 };
+    // op 0x48 이 이미 아이템 인덱스로 풀어 둔 값(battleOps.ts). 레벨 0/생략이면 유닛 레벨로 자동(scriptEquipLevel).
+    if (recId !== undefined && recId !== NONE) {
+      const it = items[recId];
+      return { id: recId, level: it ? scriptEquipLevel(it, level, recLevel ?? 0) : (recLevel ?? 1) };
+    }
+    if (masterId !== NO_ITEM) return { id: masterId, level: recLevel || 1 };
     const a = cls ? auto(cls, level, items) : null;
     return a ? { id: a.id, level: a.level } : { id: null, level: 1 };
   };

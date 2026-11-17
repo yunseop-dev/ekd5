@@ -6,7 +6,7 @@ import { familyOf, isMageFamily } from './family.js';
 import { planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { applyTacticExp, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
@@ -85,14 +85,12 @@ export function resolveTacticCast(
     return result;
   }
 
+  // 책략 경험치는 대상별로 구한 값 중 최댓값 하나만 준다(formula-notes 0.6 "대상별 최댓값", `0x423593`).
+  // 예전에는 대상마다 addExp 를 불러 범위 책략이 대상 수만큼 경험치를 겹쳐 받았다.
+  let bestExp = 0;
   const gainExp = (target: BattleUnit, kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other'): void => {
     const isEnemyLeader = session.setup.enemyLeader !== null && target.personId === session.setup.enemyLeader;
-    const gained = applyTacticExp(caster, target, kind, isEnemyLeader, casterStats);
-    if (gained > 0) {
-      result.casterExpGained += gained;
-      // addExp()는 applyTacticExp 안에서 이미 호출됐다 — 레벨업 수는 exp.ts addExp 반환값을 다시 셀 수 없으므로
-      // (applyTacticExp 가 호출부에 돌려주지 않는다) 레벨 변화만 비교해 추정한다.
-    }
+    bestExp = Math.max(bestExp, tacticExpFor(caster, target, kind, isEnemyLeader, casterStats));
   };
 
   let firstHit = true; // 20 유혹(HP 흡수)·22 첩보(MP 흡수)는 "첫 대상"만 흡수한다.
@@ -100,6 +98,12 @@ export function resolveTacticCast(
   for (const cell of targetCells) {
     const target = session.unitAt(cell.x, cell.y);
     if (!target) continue;
+    // 대상 칸 지형 검사(0x422aba): 불·물·바람·땅 계열(효과 종류 0~3)은 허용 지형에서만 효과가 난다(0.5).
+    const terr = session.terrainAt(cell.x, cell.y);
+    if (tactic.effectType <= 3 && terr !== null && !terrainAllowsTarget(tactic.effectType, terr)) {
+      result.targets.push(emptyEffect(target.slot));
+      continue;
+    }
     const targetStats = computeCombatStats(target, classes, items);
     const swapToAlly = isAllySide(caster.slot) === isAllySide(target.slot);
     const eff = emptyEffect(target.slot);
@@ -192,6 +196,10 @@ export function resolveTacticCast(
     firstHit = false;
     result.targets.push(eff);
   }
+  if (bestExp > 0) {
+    result.casterExpGained = bestExp;
+    if (addExp(caster, bestExp) > 0) session.refreshMaxHpMp(caster);
+  }
   result.casterLevelUps = Math.max(0, caster.level - levelBefore);
   return result;
 }
@@ -202,7 +210,8 @@ export function canUseTactic(session: BattleSession, casterSlot: number, tacticI
   const tactic = session.getTactics()[tacticId];
   if (!caster || !tactic) return false;
   const ctx = { classes: session.getClasses(), items: session.getItems(), moveTable: session.getMoveTable(), tactics: session.getTactics() };
-  const weatherKind = session.setup.weatherStage; // 간이: 기후 조견표 없이 weatherStage 를 그대로 "종류"로 쓴다[추정 단순화]
+  // 날씨 종류 = climate[기후][날씨 단계](formula-notes 0.9). 예전에는 단계 번호를 그대로 종류로 써서 맑은 날에도 불 책략이 막혔다.
+  const weatherKind = weatherKindOf(session.setup.climate, session.setup.weatherStage);
   return canCastTactic(tacticId, caster, tactic, ctx, weatherKind).ok;
 }
 
@@ -252,10 +261,20 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
   if (eff.grantExp && target.personId <= EXP_ELIGIBLE_MAX_ID) {
     res.grantedExp = eff.grantExp;
     res.levelUps = addExp(target, eff.grantExp);
+    if (res.levelUps > 0) session.refreshMaxHpMp(target);
   }
   // statAptitudeIndex(자질 열매)·classUp(인수)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중
   // 쓰임이 드물고, 이번 단계(phase 2b)는 전투 화면 안 즉시 효과(회복·상태 해제)만 다룬다].
   return res;
+}
+
+/** 중심 칸 기준 효과 범위를 펼쳐 책략을 시전한다(AI·자동 플레이 공용). 책략이 없으면 null. */
+export function castAt(session: BattleSession, casterSlot: number, tacticId: number, center: { x: number; y: number }): TacticCastResult | null {
+  const tactic = session.getTactics()[tacticId];
+  const g = session.grid;
+  if (!tactic || !g) return null;
+  const cells = tacticAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h);
+  return resolveTacticCast(session, casterSlot, tacticId, cells, session.rng);
 }
 
 // ---- AI 페이즈 실행 ----
@@ -265,6 +284,8 @@ export interface AiHooks {
   onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
   /** 공격 실행 결과(애니메이션·대미지 표시용). */
   onAttack?(result: AttackResult): Promise<void> | void;
+  /** 책략 실행 결과(AI 가 책략을 골랐을 때). */
+  onTactic?(result: TacticCastResult): Promise<void> | void;
   /** 유닛 하나의 행동이 끝났다 — executor.ts BattlePhaseControls.unitActionDone() 과 연결해 트리거를 돌린다. */
   onUnitActed?(slot: number): Promise<void> | void;
 }
@@ -295,9 +316,10 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
     if (plan.action === 'attack' && plan.targetSlot !== null) {
       const result = resolveAttack(session, slot, plan.targetSlot, session.rng);
       await hooks.onAttack?.(result);
+    } else if (plan.action === 'tactic' && plan.tacticId !== undefined && plan.tacticCenter) {
+      const result = castAt(session, slot, plan.tacticId, plan.tacticCenter);
+      if (result) await hooks.onTactic?.(result);
     }
-    // plan.action === 'tactic' 은 ai.ts planAiAction 이 아직 내놓지 않는다(tacticScore 는 있지만 계획에
-    // 반영되지 않음) — AI 책략 사용은 이번 단계 범위 밖[미구현]. 공격/이동/대기만 한다.
     session.markActionDone(slot);
     await hooks.onUnitActed?.(slot);
   }
