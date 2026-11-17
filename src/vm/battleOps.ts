@@ -118,6 +118,13 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
       state.battle = null;
       state.battleDeploy = null;
       const b = builder(state);
+      if (!state.sortieListBuilt) {
+        // 마을 SORTIE_DLG(0x06)·SORTIE_LIST(0x4a) 어느 쪽도 거치지 않고 BATTLE_INIT에 닿았다(새 게임을
+        // 시나리오 중간부터 직접 시작하는 등, map 노트 0.3 "출진 대화상자" 단계가 아예 없는 경우). 원작은
+        // 대화상자로 나머지를 고르지만, 여기서는 대화상자 없이 규칙만으로 채운다: 조조(제외 없음) + 강제
+        // 출전(알 수 없어 생략) + 합류 순 동료를 최대 출진 수(15칸)까지 [추정].
+        state.buildSortieList(SORTIE_SLOT_END, [], []);
+      }
       state.sortieList.slice(0, SORTIE_SLOT_END).forEach((id, i) => {
         const rec = b.records[i]!;
         rec.personId = id;

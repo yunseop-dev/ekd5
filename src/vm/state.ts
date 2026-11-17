@@ -66,6 +66,13 @@ export class GameState {
   ageStage = 0;
   /** JOIN_PARTY(0x3b)로 참가한 장수 ID 집합. */
   readonly partyMembers = new Set<number>();
+  /**
+   * buildSortieList()가 한 번이라도 불렸는지(SORTIE_DLG 0x06 표시 또는 SORTIE_LIST 0x4a). BATTLE_INIT
+   * (0x44, battleOps.ts)이 "마을 출진 절차를 거치지 않고 BATTLE_INIT에 닿았다"(새 게임 직접 시작·시나리오
+   * 점프로 S 파일부터 시작 등, map 노트 0.3)를 구분하는 데 쓴다 — 그 경우에만 조조 + 동료로 출진 목록을
+   * 다시 만든다. restoreStateForScenarioJump가 점프할 때마다 false로 되돌린다.
+   */
+  sortieListBuilt = false;
   /** 게임 오버/엔딩 등을 알리는 플래그(0x0f GAME_END). */
   gameEnded = false;
   /** GAME_END(0x0f)의 엔딩 번호. */
@@ -204,6 +211,7 @@ export class GameState {
     for (const id of forced) if (id !== 0 && id !== 0xffff && this.partyMembers.has(id)) push(id);
     for (const id of this.partyMembers) push(id);
     this.sortieList = list;
+    this.sortieListBuilt = true;
     return list;
   }
 
