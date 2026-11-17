@@ -214,6 +214,24 @@ export class FakeRenderer implements SceneRenderer {
     this.log('runBattleAiPhase', [kind, session.turn]);
     session.finishAiUnits(kind);
   }
+  async battleScrollTo(x: number, y: number): Promise<void> {
+    this.log('battleScrollTo', [x, y]);
+  }
+  async battleUnitAnim(slot: number, anim: number): Promise<void> {
+    this.log('battleUnitAnim', [slot, anim]);
+  }
+  async battleEffect(id: number, x: number, y: number): Promise<void> {
+    this.log('battleEffect', [id, x, y]);
+  }
+  async battleSummonLoad(n: number): Promise<void> {
+    this.log('battleSummonLoad', [n]);
+  }
+  async battleSummonPlay(x: number, y: number): Promise<void> {
+    this.log('battleSummonPlay', [x, y]);
+  }
+  battleHighlight(slot: number | null): void {
+    this.log('battleHighlight', [slot]);
+  }
   async showGameOver(): Promise<'retry' | 'quit'> {
     this.log('showGameOver', []);
     const answer = this.gameOverAnswers[this.gameOverIdx] ?? 'quit';

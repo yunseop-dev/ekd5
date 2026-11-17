@@ -73,6 +73,25 @@ export interface SceneRenderer {
    * session.finishAiUnits(kind) 로 즉시 행동 끝 표시만 하고 resolve 하면 된다(AI 가 생기면 유닛 행동마다 unitActionDone).
    */
   runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, controls: BattlePhaseControls): Promise<void>;
+  // ---- 전투 연출(src/vm/battleFx.ts, ekd5-battle-notes-map.md 「전투 연출 op」) ----
+  // 모델(방향·상태이상·맵 오브젝트)은 VM 이 바꾸고 화면은 매 프레임 session 을 읽어 그린다. 아래는 그 밖의 "시간이 드는" 연출.
+
+  /** 칸 (x, y)를 화면 가운데로(칸 단위, `0x45701f`). 원작 연출 op 대부분이 그리기 전에 부른다. */
+  battleScrollTo(x: number, y: number): Promise<void>;
+  /**
+   * UNIT_ANIM(0x50) 연출 재생(unitAnim.ts unitAnimPlan: UNIT_SPC/MOV/ATK 프레임 + 효과음). 끝날 때까지 기다린다.
+   * 0 = 평소 모습으로 되돌림. 되돌리지 않는 연출은 마지막 장면이 다음 UNIT_ANIM 까지 남는다.
+   */
+  battleUnitAnim(slot: number, anim: number): Promise<void>;
+  /** MEFF.E5[id] 효과를 칸 (x, y) 가운데에 재생(효과음 SE_M_xx 포함). 끝날 때까지 기다린다. */
+  battleEffect(id: number, x: number, y: number): Promise<void>;
+  /** 소환 연출 MCALL{n}.E5 를 읽어 둔다(0x6b 번호 100~108). */
+  battleSummonLoad(n: number): Promise<void>;
+  /** 읽어 둔 소환 연출을 칸 (x, y) 가운데에 재생(0x6b 번호 109). 끝날 때까지 기다린다. */
+  battleSummonPlay(x: number, y: number): Promise<void>;
+  /** 유닛 강조 켜기/끄기(0x5c 깜빡임, slot null = 끄기). */
+  battleHighlight(slot: number | null): void;
+
   /** GAME_OVER(0x0e, BattleDefeatSignal) 처리: 원작은 대부분의 전투에서 패배 = 게임 오버다(ekd5-analysis.md 4.7).
    * 세이브/타이틀 복귀 대신 같은 전투를 다시 선택할 수 있게 "재시작"을 고를 수 있다. */
   showGameOver(): Promise<'retry' | 'quit'>;

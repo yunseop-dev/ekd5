@@ -13,12 +13,16 @@ import {
   type DeployRecord,
   type Direction,
   Faction,
+  type MapObject,
   NO_PERSON,
   SLOT_COUNT,
   SORTIE_SLOT_END,
+  TERRAIN_FIRE,
+  TERRAIN_SHIP,
   UnitStatus,
   isAllySide,
   scriptAiToInternal,
+  scriptDirToRuntime,
 } from './types.js';
 import { type Rect, countUnits, forceRetreatAllies, isDefeat, isVictory } from './victory.js';
 
@@ -92,6 +96,11 @@ export class BattleSession {
   result: BattleResult = BattleResult.Running;
   /** 출진 장수 레벨 절사 평균 + 보정(L0). 디버그 표시용. */
   readonly baseLevel: number;
+  /**
+   * 맵 오브젝트(op 0x21 MAP_OBJECT, 표 `0x4be499`). 칸 하나에 하나. 놓는 순서대로 쌓인다(화면은 이 목록을 매 프레임 읽어
+   * 불 애니메이션을 그린다). grid.terrain 도 함께 바뀌므로 이동 비용(지형 26 불)이 저절로 따라온다.
+   */
+  readonly mapObjects: MapObject[] = [];
   private readonly classes: readonly Class[];
   private readonly moveTable: readonly MoveRow[];
 
@@ -99,7 +108,8 @@ export class BattleSession {
     this.units = units;
     this.setup = init.setup;
     this.mapIndex = init.mapIndex;
-    this.grid = init.grid;
+    // 세션마다 지형 사본을 쓴다(MAP_OBJECT 가 지형을 바꾼다 — HEXZMAP 원본 배열을 건드리면 다음 전투에 남는다).
+    this.grid = init.grid ? { w: init.grid.w, h: init.grid.h, terrain: Uint8Array.from(init.grid.terrain) } : null;
     this.classes = init.classes;
     this.moveTable = init.moveTable;
     this.baseLevel = L0;
@@ -154,6 +164,7 @@ export class BattleSession {
           faction: playerSlot ? Faction.Player : rec.faction,
           x: rec.x,
           y: rec.y,
+          dir: scriptDirToRuntime(rec.scriptDir),
           status: rec.hidden ? UnitStatus.Waiting : UnitStatus.OnMap,
           hp: PLACEHOLDER_HP,
           maxHp: PLACEHOLDER_HP,
@@ -429,5 +440,96 @@ export class BattleSession {
   /** 사각형 일괄 선택(UNIT_SET_AI/UNIT_WITHDRAW 선택모드 ≠ 0): 맵 위 + 진영 필터 + 사각형. */
   unitsInRect(rect: Rect, factionFilter: number): BattleUnit[] {
     return this.units.filter((u) => u.status === UnitStatus.OnMap && factionMatches(factionFilter, u.faction) && inRect(u.x, u.y, rect));
+  }
+
+  // ---- 전투 연출 op(0x4f·0x4d·0x21, src/vm/battleFx.ts) ----
+
+  /** 맵 위(상태 2) 유닛 중 그 장수의 첫 슬롯(`0x459408`·`0x45976f` 가 0~114 를 앞에서부터 훑는 방식과 같다). */
+  unitOnMapOfPerson(personId: number): BattleUnit | null {
+    const u = this.units.find((v) => this.present(v) && v.personId === personId);
+    return u && u.status === UnitStatus.OnMap ? u : null;
+  }
+
+  /** 방향만 바꾼다(op 0x4f, `0x4069f0` = +0xf 쓰기). */
+  setDir(slot: number, dir: Direction): void {
+    const u = this.units[slot];
+    if (u) u.dir = dir;
+  }
+
+  /** 지형 값(칸 밖이면 null). */
+  terrainAt(x: number, y: number): number | null {
+    const g = this.grid;
+    if (!g || x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
+    return g.terrain[y * g.w + x]!;
+  }
+
+  mapObjectAt(x: number, y: number): MapObject | null {
+    return this.mapObjects.find((o) => o.x === x && o.y === y) ?? null;
+  }
+
+  /**
+   * 맵 오브젝트 놓기(`0x458120`, op 0x21 종류 0). kind 0 → 지형 26(불), 1·2 → 27(배), 그 밖은 지형을 그대로 둔다.
+   * 같은 칸에 이미 있으면 그 자리를 덮어쓴다(원작도 표에서 같은 칸을 먼저 찾는다). 이전 지형은 "놓는 순간의" 지형이다.
+   * 맵이 없으면(헤드리스 일부) 목록만 쌓는다.
+   */
+  placeMapObject(x: number, y: number, kind: number): MapObject {
+    const cur = this.terrainAt(x, y);
+    const next = kind === 0 ? TERRAIN_FIRE : kind <= 2 ? TERRAIN_SHIP : cur;
+    let o = this.mapObjectAt(x, y);
+    if (o) {
+      o.kind = kind;
+      o.prevTerrain = cur ?? o.prevTerrain;
+    } else {
+      o = { x, y, kind, prevTerrain: cur ?? 0 };
+      this.mapObjects.push(o);
+    }
+    const g = this.grid;
+    if (g && cur !== null && next !== null) g.terrain[y * g.w + x] = next;
+    return o;
+  }
+
+  /** 맵 오브젝트 치우기(`0x4587a1`, op 0x21 종류 1): (x, y, 종류)가 같은 것만. 지형을 되돌린다. 없으면 false. */
+  removeMapObject(x: number, y: number, kind: number): boolean {
+    const i = this.mapObjects.findIndex((o) => o.x === x && o.y === y && o.kind === kind);
+    if (i < 0) return false;
+    const [o] = this.mapObjects.splice(i, 1);
+    const g = this.grid;
+    if (g && this.terrainAt(x, y) !== null) g.terrain[y * g.w + x] = o!.prevTerrain;
+    return true;
+  }
+
+  /**
+   * 상태이상 비트 바꾸기(`0x45ca55` k=6). value 의 0x80 비트가 켜져 있으면 value 비트를 끄고(`0x41b2d0`), 아니면 켠다
+   * (`0x406a40`). 비트 뜻은 types.ts Ailment(2 부동, 4 금책, 8 혼란, 0x10 독).
+   */
+  applyAilment(slot: number, value: number): void {
+    const u = this.units[slot];
+    if (!u) return;
+    u.ailments = value & 0x80 ? u.ailments & ~value & 0xff : (u.ailments | value) & 0xff;
+  }
+
+  hasAilment(slot: number, bit: number): boolean {
+    return ((this.units[slot]?.ailments ?? 0) & bit) !== 0;
+  }
+
+  /**
+   * 죽지 않는 피해(`0x45ca55` k=7/8): 새 값 = max(현재 − min(현재, v), 1), 최댓값으로 자른다(`0x44182e`).
+   * 원작 그대로 현재 값이 0 이어도 1 이 된다.
+   */
+  damageNonLethal(slot: number, v: number, which: 'hp' | 'mp'): void {
+    const u = this.units[slot];
+    if (!u) return;
+    const cur = which === 'hp' ? u.hp : u.mp;
+    const max = which === 'hp' ? u.maxHp : u.maxMp;
+    const next = Math.min(Math.max(cur - Math.min(cur, v), 1), Math.max(max, 1));
+    if (which === 'hp') u.hp = next;
+    else u.mp = next;
+  }
+
+  /** 능력 증감 단계 설정(`0x45ca55` k=0~5 → `0x45d850`~`0x45d8f0`). */
+  setBuff(slot: number, k: number, level: number): void {
+    const u = this.units[slot];
+    if (!u || k < 0 || k > 5) return;
+    u.buffs[k] = level;
   }
 }

@@ -43,6 +43,30 @@ export const Ailment = {
   Poison: 0x10, // 독
 } as const;
 
+/** 상태이상 비트 이름(UI·로그용). 4비트만 쓴다. */
+export const AILMENT_NAMES: readonly [number, string][] = [
+  [Ailment.Confusion, '혼란'],
+  [Ailment.Poison, '독'],
+  [Ailment.Immobile, '부동'],
+  [Ailment.Silence, '금책'],
+];
+
+/** 지형 번호 26 = 불(MAP_OBJECT 0x21 이 칸 지형을 이것으로 바꾼다, `0x458120`). 27 = 배(같은 루틴 모드 1·2). */
+export const TERRAIN_FIRE = 26;
+export const TERRAIN_SHIP = 27;
+
+/**
+ * 맵 오브젝트(op 0x21, 전투 상태 표 `0x4be499` 5바이트 × 250: x, y, 새 지형, 이전 지형, 종류).
+ * kind = 오브젝트 층(버퍼 `0x4b92b0`+0x1f40, 칸마다 1바이트, 0xFF = 없음)에 적히는 값. 0 = 불(MARK.E5 4프레임 애니메이션).
+ */
+export interface MapObject {
+  x: number;
+  y: number;
+  kind: number;
+  /** 놓기 직전 칸 지형(치우면 되돌린다, `0x4587a1`). */
+  prevTerrain: number;
+}
+
 /** 런타임 방향: 0 위, 1 오른쪽, 2 아래, 3 왼쪽. */
 export type Direction = 0 | 1 | 2 | 3;
 /** 4방향 이웃 오프셋(방향 번호 순). 표 0x498778. */
