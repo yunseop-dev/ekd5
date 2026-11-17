@@ -7,7 +7,7 @@ import { planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
 import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
-import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
+import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
@@ -233,15 +233,23 @@ export interface ItemUseResult {
   clearedAilments: number;
   grantedExp: number;
   levelUps: number;
+  /** 인수(0x4C) 사용 결과: 클래스 업한 새 병과 id(조건 미충족·대상 아님이면 null). formula-notes 0.6/9.1 "인수" 조건. */
+  classUpTo: number | null;
 }
 
-/** 주머니에서 소모품 하나를 써서 targetSlot 에 적용한다. 재고가 없거나 아이템을 못 찾으면 null. */
+/**
+ * 주머니에서 소모품 하나를 써서 targetSlot 에 적용한다. 재고가 없거나 아이템을 못 찾으면 null.
+ * 인수(0x4C, classUp)는 canClassUp()(exp.ts, 병과 ≤38·단계≠2·Lv≥(단계+1)×15)을 만족할 때만 다음 단계로
+ * 올리고 refreshMaxHpMp 로 HP/MP 상한을 다시 계산한다 — 다른 효과와 마찬가지로 아이템은 조건과 무관하게
+ * 소비된다[추정: 원작 "사용 가능 검사"(0x41ea39)가 UI 쪽에서 미리 거르는지, 실패해도 소비되는지는 미확인].
+ * 새 classId 는 session.units[].classId 에 남아 progressSnapshot() 이 그대로 영속화한다(session.ts 0.38).
+ */
 export function resolveItemUse(session: BattleSession, itemId: number, targetSlot: number): ItemUseResult | null {
   const item = session.getItems()[itemId];
   if (!item) return null;
   if (!session.useBagItem(itemId)) return null;
   const target = session.units[targetSlot];
-  const res: ItemUseResult = { itemId, targetSlot, healedHp: 0, healedMp: 0, clearedAilments: 0, grantedExp: 0, levelUps: 0 };
+  const res: ItemUseResult = { itemId, targetSlot, healedHp: 0, healedMp: 0, clearedAilments: 0, grantedExp: 0, levelUps: 0, classUpTo: null };
   if (!target) return res;
   const eff = resolveConsumable(item);
   if (eff.healHp !== undefined || eff.healAllHp) {
@@ -263,8 +271,15 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
     res.levelUps = addExp(target, eff.grantExp);
     if (res.levelUps > 0) session.refreshMaxHpMp(target);
   }
-  // statAptitudeIndex(자질 열매)·classUp(인수)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중
-  // 쓰임이 드물고, 이번 단계(phase 2b)는 전투 화면 안 즉시 효과(회복·상태 해제)만 다룬다].
+  if (eff.classUp && canClassUp(target.classId, target.level)) {
+    const next = classUp(target.classId);
+    if (session.getClasses()[next]) {
+      target.classId = next;
+      session.refreshMaxHpMp(target);
+      res.classUpTo = next;
+    }
+  }
+  // statAptitudeIndex(자질 열매)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중 쓰임이 드물다].
   return res;
 }
 
@@ -284,8 +299,8 @@ export interface AiHooks {
   onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
   /** 공격 실행 결과(애니메이션·대미지 표시용). */
   onAttack?(result: AttackResult): Promise<void> | void;
-  /** 책략 실행 결과(AI 가 책략을 골랐을 때). */
-  onTactic?(result: TacticCastResult): Promise<void> | void;
+  /** 책략 실행 결과(AI 가 책략을 골랐을 때). center = 효과 범위 중심 칸(화면이 바라보기·범위 연출에 쓴다). */
+  onTactic?(result: TacticCastResult, center: { x: number; y: number }): Promise<void> | void;
   /** 유닛 하나의 행동이 끝났다 — executor.ts BattlePhaseControls.unitActionDone() 과 연결해 트리거를 돌린다. */
   onUnitActed?(slot: number): Promise<void> | void;
 }
@@ -318,7 +333,7 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
       await hooks.onAttack?.(result);
     } else if (plan.action === 'tactic' && plan.tacticId !== undefined && plan.tacticCenter) {
       const result = castAt(session, slot, plan.tacticId, plan.tacticCenter);
-      if (result) await hooks.onTactic?.(result);
+      if (result) await hooks.onTactic?.(result, plan.tacticCenter);
     }
     session.markActionDone(slot);
     await hooks.onUnitActed?.(slot);
