@@ -119,6 +119,16 @@ async function main(): Promise<void> {
       battleScrollTo: (x: number, y: number) => renderer.debugBattleScrollTo(x, y),
       /** 진행 중인 전투 페이즈에 즉시 승리/패배(디버그 패널 버튼과 같은 경로). */
       battleForce: (result: 'win' | 'lose') => renderer.debugForceBattleOutcome(result),
+      /** 지금 클릭 가능한 전투 메뉴/확인창 히트 영역(Playwright 로 메뉴 버튼을 좌표로 클릭할 때). */
+      battleHits: () => renderer.debugBattleHits(),
+      /** 공격/책략/도구 대상 선택 중 고를 수 있는 칸 목록(Playwright 로 유효한 대상 칸을 찾을 때). */
+      battleActionCells: () => renderer.debugBattleActionCells(),
+      /** 지금 열려 있는 행동 메뉴 버튼의 라벨 + 좌표(Playwright 로 "공격"/"도구" 등을 라벨로 찾아 클릭할 때). */
+      battleMenuButtons: () => renderer.debugBattleMenuButtons(),
+      /** 지금 아래 띠 안내 문구(선택 실패 사유 확인용). */
+      battleNotice: () => renderer.debugBattleNotice(),
+      /** state.battle 과 렌더러가 실제로 쓰는 세션이 같은 객체인지(진단용). */
+      battleSessionsMatch: () => renderer.debugBattleSessionsMatch(),
       /** Playwright 등에서 저장/안전 여부를 UI 클릭 없이 바로 확인할 때. */
       saveAvailable: () => saveAvailability.safe,
       saveToSlot: (i: number) => saveSlot(i, createSaveSlot(state)),

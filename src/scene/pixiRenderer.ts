@@ -1,5 +1,5 @@
 // PixiJS v8 기반 SceneRenderer 구현. ekd5-scene-notes.md 전체(좌표·대사창·시간 상수).
-import { Application, BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
+import { Application, BufferImageSource, Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import type { GameFiles } from '../data/fs.js';
 import { attackCells, effectAreaCells } from '../battle/attackRange.js';
 import { runAiPhase, resolveItemUse, resolveTacticCast, usableTacticIds, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
@@ -557,10 +557,16 @@ export class PixiRenderer implements SceneRenderer {
     }
     this.dialogName.text = speakerName;
     this.dialogBox.visible = true;
-    await this.typeInto(this.dialogBody, body);
-    await this.waitAdvance();
-    this.dialogBox.visible = false;
-    this.closeModal();
+    try {
+      await this.typeInto(this.dialogBody, body);
+      await this.waitAdvance();
+    } finally {
+      // try/finally: 도중에 예외(BattleDefeatSignal 등)가 나도 modalDepth 가 영원히 남지 않게 한다 —
+      // 그러면 handleBattlePointerDown(modalDepth>0 가드)이 이후 모든 클릭을 조용히 막아 "조조가 조작 불가"
+      // 처럼 보이는 결함으로 이어진다(S_01 조사, integ 병합).
+      this.dialogBox.visible = false;
+      this.closeModal();
+    }
   }
 
   /** 개발 전용 디버그 헬퍼(main.ts window.__ekd5)용: 현재 대사창 텍스트. */
@@ -582,10 +588,13 @@ export class PixiRenderer implements SceneRenderer {
     this.dialogName.text = '';
     this.dialogBody.position.set(20, 20);
     this.dialogBox.visible = true;
-    await this.typeInto(this.dialogBody, body);
-    await this.waitAdvance();
-    this.dialogBox.visible = false;
-    this.closeModal();
+    try {
+      await this.typeInto(this.dialogBody, body);
+      await this.waitAdvance();
+    } finally {
+      this.dialogBox.visible = false;
+      this.closeModal();
+    }
   }
 
   private narrationText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 24 }) });
@@ -760,14 +769,19 @@ export class PixiRenderer implements SceneRenderer {
       label.position.set(112, 30 + i * 20);
       label.eventMode = 'static';
       label.cursor = 'pointer';
+      // 글자 폭만큼만 히트 영역을 두면(기본값) 글자 사이·끝 여백을 클릭했을 때 아무 반응이 없어 "멈췄다"처럼
+      // 보인다 — 줄 전체 폭(choiceBox 안쪽)으로 히트 영역을 넓힌다.
+      label.hitArea = new Rectangle(-8, -2, 432 - 112 - 8, 20);
       label.on('pointerdown', () => resolveChoice(i));
       this.choiceBox.addChild(label);
       this.choiceLabels.push(label);
     });
-    const idx = await result;
-    this.choiceBox.visible = false;
-    this.closeModal();
-    return idx;
+    try {
+      return await result;
+    } finally {
+      this.choiceBox.visible = false;
+      this.closeModal();
+    }
   }
 
   async showMessage(text: string): Promise<void> {
@@ -2798,6 +2812,40 @@ export class PixiRenderer implements SceneRenderer {
   /** 개발 전용 디버그 헬퍼(main.ts window.__ekd5, Playwright 확인용): 전투 화면 상태. */
   debugBattleView(): { visible: boolean; scroll: { x: number; y: number }; mode: string | null; selected: number | null } {
     return { visible: this.battleViewVisible, scroll: { ...this.battleScroll }, mode: this.bp?.mode ?? null, selected: this.bp?.slot ?? null };
+  }
+
+  /** 개발 전용(Playwright 확인용): 지금 클릭 가능한 전투 메뉴/확인창 히트 영역(스테이지 좌표, onClick 제외). */
+  debugBattleHits(): { x: number; y: number; w: number; h: number }[] {
+    return this.battleHits.map((h) => ({ x: h.x, y: h.y, w: h.w, h: h.h }));
+  }
+
+  /** 개발 전용(Playwright 확인용): 지금 열려 있는 행동 메뉴 버튼의 라벨 + 클릭 좌표(battleMenu 가 안 보이면 []). */
+  debugBattleMenuButtons(): { label: string; x: number; y: number; w: number; h: number }[] {
+    if (!this.battleMenu.visible) return [];
+    const out: { label: string; x: number; y: number; w: number; h: number }[] = [];
+    for (const child of this.battleMenu.children) {
+      const onClick = (child as Container & { onClick?: () => void }).onClick;
+      if (!onClick) continue;
+      const w = (child as Container & { menuW?: number }).menuW ?? 72;
+      const label = (child.children[1] as Text | undefined)?.text ?? '';
+      out.push({ label, x: this.battleMenu.x + child.x, y: this.battleMenu.y + child.y, w, h: 26 });
+    }
+    return out;
+  }
+
+  /** 개발 전용(Playwright 확인용): 공격/책략/도구 대상 선택 중일 때 지금 고를 수 있는 칸 목록(없으면 null). */
+  debugBattleActionCells(): { x: number; y: number }[] | null {
+    return this.bp?.actionCells ?? null;
+  }
+
+  /** 개발 전용(Playwright 확인용): 지금 아래 띠에 보이는 안내 문구(선택 실패 사유 등 확인용). */
+  debugBattleNotice(): string {
+    return this.battleNoticeText.text;
+  }
+
+  /** 개발 전용(Playwright 확인용): state.battle 과 렌더러가 실제로 쓰는 세션이 같은 객체인지(진단용). */
+  debugBattleSessionsMatch(): boolean {
+    return this.battleSession === this.state.battle && this.battleViewSession === this.state.battle;
   }
 
   /** 개발 전용: 칸 (x, y)의 화면(스테이지) 좌표 가운데. */
