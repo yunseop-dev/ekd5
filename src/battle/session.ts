@@ -132,12 +132,6 @@ export class BattleSession {
   getMoveTable(): readonly MoveRow[] {
     return this.moveTable;
   }
-  /** (x, y) 칸의 지형 번호. 맵이 없거나 범위 밖이면 null. */
-  terrainAt(x: number, y: number): number | null {
-    const g = this.grid;
-    if (!g || x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
-    return g.terrain[y * g.w + x] ?? null;
-  }
 
   /**
    * 배치 레코드 115개 → 런타임 유닛(0x44ecdc). 진영 비트 0(아군) 레코드는 런타임 슬롯 0부터, 우군은 15부터,
