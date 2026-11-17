@@ -1,0 +1,205 @@
+// 그 밖의 전투 op(0x5a·0x5b·0x5d·0x6a·0x51·0x55·0x58). 근거: ekd5-battle-notes-map.md 9장 「날씨·기타 op」.
+// 모델은 BattleSession(공유 파일)을 고치지 않으려고 여기 WeakMap(목표 지역)과 기존 세션 API 로만 바꾼다.
+import type { BattleSession } from '../battle/session.js';
+import { UnitStatus, scriptDirToRuntime, type BattleUnit } from '../battle/types.js';
+import type { Arg } from '../data/eex.js';
+import type { SceneRenderer } from '../scene/renderer.js';
+import type { GameState } from './state.js';
+
+const NONE = 0xffff;
+
+function val(a: Arg | undefined): number {
+  if (Array.isArray(a) && a.length === 2 && typeof a[0] === 'number' && typeof a[1] === 'number') return a[1];
+  if (typeof a === 'number') return a;
+  return NONE;
+}
+
+/** 목표 지역(전투 상태 B+0xc..+0xf = x1,y1,x2,y2, B+8 = 계속 표시 여부). */
+export interface TargetArea {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** B+8: 태그 38 인자가 0xFFFF/0 이면 1(계속 깜빡임), 그 밖이면 0(한 번만 보여 줌) [추정: 0x45c0c7 인자 의미]. */
+  persistent: boolean;
+}
+
+const targetAreas = new WeakMap<BattleSession, TargetArea>();
+
+/** 지금 표시 중인 목표 지역(없으면 null). 좌표는 맵 크기 − 1 로 자르고 x1≤x2·y1≤y2 로 정렬한 값. */
+export function targetAreaOf(s: BattleSession): TargetArea | null {
+  return targetAreas.get(s) ?? null;
+}
+
+/**
+ * SET_TURN_LIMIT(0x5d, NAME 표의 SHOW_TURNS, 핸들러 `0x41946e`): (모드 tag52, n).
+ * 모드 0xFFFF·2 → 아무것도 안 함. 모드 0 → turn+1 < n 일 때만 제한 턴 = n. 모드 1 → 제한 턴 += n. 그 뒤 턴 표시 갱신(`0x44c03b`).
+ */
+export function setTurnLimit(s: BattleSession, mode: number, n: number): boolean {
+  if (mode === NONE || mode === 2) return false;
+  if (mode === 0) {
+    if (s.turn + 1 >= (n & 0xff)) return false;
+    s.setup.turnLimit = n & 0xff;
+    return true;
+  }
+  if (mode === 1) {
+    s.setup.turnLimit = (s.setup.turnLimit + n) & 0xff;
+    return true;
+  }
+  // 모드 3 이상: 원작은 값을 바꾸지 않고 턴 표시만 다시 그린다.
+  return true;
+}
+
+/** SHOW_TARGET_AREA(0x5b, `0x4190c1`): (x1, y1, x2, y2, 플래그 tag38). */
+export function showTargetArea(s: BattleSession, x1: number, y1: number, x2: number, y2: number, flagArg: number): TargetArea {
+  const flagV = flagArg === NONE ? 0 : flagArg;
+  const w = s.grid?.w ?? 0xff;
+  const h = s.grid?.h ?? 0xff;
+  const cx = (v: number) => Math.min(v & 0xff, w - 1);
+  const cy = (v: number) => Math.min(v & 0xff, h - 1);
+  const ax = cx(x1), bx = cx(x2), ay = cy(y1), by = cy(y2);
+  const area: TargetArea = {
+    x1: Math.min(ax, bx),
+    y1: Math.min(ay, by),
+    x2: Math.max(ax, bx),
+    y2: Math.max(ay, by),
+    persistent: flagV === 0,
+  };
+  targetAreas.set(s, area);
+  return area;
+}
+
+/** CLEAR_TARGET_AREA(0x6a, `0x419200`): B+8 = 0 → 표시 지움. */
+export function clearTargetArea(s: BattleSession): void {
+  targetAreas.delete(s);
+}
+
+/**
+ * UNITS_AFTER_BATTLE(0x51, `0x41867a`): 맵 위(상태 2) 115칸 전부 — 행동·이동 끝 비트 해제(+0xd &= ~6), 상태이상 0x1e(부동·금책·
+ * 혼란·독) 해제, HP = 최대. MP·능력 단계·퇴장 유닛은 그대로. 승리 트리거 직후·전후 대화 앞에서 쓴다. 바뀐 유닛 수를 돌려준다.
+ * HP 상한은 원작 HP 기준값(0x4075bb, 장비 보정 포함 여부 미확인)이다 — 여기서는 maxHp[추정].
+ */
+export function refreshUnitsAfterBattle(s: BattleSession): number {
+  let n = 0;
+  for (const u of s.units) {
+    if (u.status !== UnitStatus.OnMap) continue;
+    u.actionDone = false;
+    u.moveDone = false;
+    u.ailments &= ~0x1e & 0xff;
+    u.hp = u.maxHp;
+    n++;
+  }
+  return n;
+}
+
+/**
+ * 퇴각 유닛 재등장(0x55, NAME 표의 BATTLE_UNIT_55, `0x417d2c` → `0x45b181`): (모드 tag64, 장수, 슬롯, x, y, 방향 tag43).
+ * 모드 0(0xFFFF 포함) = 장수로, 1 = 출진 슬롯(< 15)으로 찾는다. 대상이 퇴각(상태 3)일 때만: 새로 생성하듯(`0x4448a1`)
+ * HP·MP 최대, 능력 단계 3, 상태이상 0, 행동 비트 0, (x, y)(차 있으면 가장 가까운 빈칸)·방향을 놓고 맵 위로 올린다.
+ * 대상이 없으면 null.
+ */
+export function reenterRetreatedUnit(s: BattleSession, mode: number, person: number, slot: number, x: number, y: number, scriptDir: number): BattleUnit | null {
+  const m = mode === NONE ? 0 : mode;
+  let u: BattleUnit | undefined;
+  if (m === 0) {
+    if (person >= 0x200) return null;
+    u = s.units.find((v) => v.personId === person && v.status === UnitStatus.Retreated);
+  } else if (m === 1) {
+    if (slot >= 15) return null;
+    u = s.units[slot];
+  } else {
+    return null;
+  }
+  if (!u || u.status !== UnitStatus.Retreated) return null;
+  u.dir = scriptDirToRuntime(scriptDir === NONE ? 2 : scriptDir);
+  u.hp = u.maxHp;
+  u.mp = u.maxMp;
+  for (let k = 0; k < u.buffs.length; k++) u.buffs[k] = 3;
+  u.ailments = 0;
+  u.actionDone = false;
+  u.moveDone = false;
+  u.x = x & 0xff;
+  u.y = y & 0xff;
+  const cell = s.nearestFreeCell(u.x, u.y, u.slot);
+  u.x = cell.x;
+  u.y = cell.y;
+  u.status = UnitStatus.OnMap;
+  return u;
+}
+
+/**
+ * MAP_OBJECT2(0x58, `0x418af1`): (종류 tag66, 동작 tag67 0 놓기/그 밖 치우기, 지형 tag68, x, y, 화면맞춤 s4, 조용히 s5).
+ * 놓기 = `0x458120`(x, y, 지형, 종류, s4, s5): 종류 0 → 지형 26, 1·2 → 27, **그 밖(성문 4~)은 인자 지형**을 적는다.
+ * 치우기 = `0x4587a1`(x, y, 종류, s4): 같은 칸·종류만 지우고 지형을 되돌린다. 0x21 MAP_OBJECT 는 이 op 의 종류 0 판.
+ */
+export function mapObject2(s: BattleSession, kind: number, action: number, terrain: number, x: number, y: number): boolean {
+  if (action === 0) {
+    s.placeMapObject(x, y, kind);
+    // session.placeMapObject 는 종류 > 2 에서 지형을 두므로 인자 지형을 여기서 적는다(0x4581c4~0x458209).
+    const g = s.grid;
+    if (kind > 2 && g && x >= 0 && y >= 0 && x < g.w && y < g.h && terrain !== NONE) g.terrain[y * g.w + x] = terrain & 0xff;
+    return true;
+  }
+  return s.removeMapObject(x, y, kind);
+}
+
+/**
+ * 기타 전투 op 하나. 처리했으면 true. 전투 세션이 없으면(`0x40bd02` 거짓) 원작처럼 아무것도 하지 않는다.
+ */
+export async function execBattleMiscOp(op: number, args: Arg[], state: GameState, r: SceneRenderer): Promise<boolean> {
+  const a = (i: number) => val(args[i]);
+  const handled = [0x51, 0x55, 0x58, 0x5a, 0x5b, 0x5d, 0x6a];
+  if (!handled.includes(op)) return false;
+  const s = state.battle;
+  switch (op) {
+    case 0x5a:
+      // BATTLE_START_BANNER(`0x44db19`): 맵 뷰(0x4be9c8)를 훑어 보이며 전투 시작 연출. 모델 변화 없음.
+      await r.battleStartBanner?.();
+      return true;
+    case 0x5b: {
+      if (!s) return true;
+      const area = showTargetArea(s, a(0), a(1), a(2), a(3), a(4));
+      r.battleTargetArea?.(area);
+      return true;
+    }
+    case 0x6a:
+      if (!s) return true;
+      clearTargetArea(s);
+      r.battleTargetArea?.(null);
+      return true;
+    case 0x5d:
+      if (!s) return true;
+      setTurnLimit(s, a(0), a(1));
+      return true;
+    case 0x51:
+      if (!s) return true;
+      refreshUnitsAfterBattle(s);
+      return true;
+    case 0x55: {
+      if (!s) return true;
+      const u = reenterRetreatedUnit(s, a(0), a(1), a(2), a(3), a(4), a(5));
+      // 등장 연출(`0x4593a1` 참일 때 화면맞춤 + SE42 + 48×48 4프레임) — 효과 조건은 미확인이라 늘 화면맞춤 + SE42 만.
+      if (u) {
+        await r.battleScrollTo(u.x, u.y);
+        r.playSe(42, 1);
+        await r.wait(50);
+      }
+      return true;
+    }
+    case 0x58: {
+      if (!s) return true;
+      const kind = a(0), action = a(1) === NONE ? 0 : a(1), terrain = a(2), x = a(3), y = a(4);
+      const scroll = a(5) !== NONE && a(5) !== 0;
+      const quiet = a(6) !== NONE && a(6) !== 0;
+      if (action !== 0 && !s.mapObjectAt(x, y)) return true;
+      if (scroll && !quiet) await r.battleScrollTo(x, y);
+      mapObject2(s, kind, action, terrain, x, y);
+      if (action === 0 && !quiet && (kind === 0 || kind === 2)) {
+        r.playSe(19, 1);
+        await r.wait(50);
+      }
+      return true;
+    }
+  }
+  return false;
+}

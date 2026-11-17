@@ -2,6 +2,8 @@
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattleSession } from '../battle/session.js';
+import type { WeatherChange } from '../battle/weather.js';
+import type { TargetArea } from '../vm/battleMiscOps.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 
 export interface SceneRenderer {
@@ -92,6 +94,15 @@ export interface SceneRenderer {
   battleSummonPlay(x: number, y: number): Promise<void>;
   /** 유닛 강조 켜기/끄기(0x5c 깜빡임, slot null = 끄기). */
   battleHighlight(slot: number | null): void;
+  /**
+   * 날씨 종류가 바뀌었다(턴 시작 자연 변화 0x44c102 또는 날씨 책략, battle/weather.ts). 원작은 MEFF.E5[종류+0x34] 연출 뒤
+   * 날씨 그림(WEATHER.E5)을 다시 그린다. 모델(session.setup.weatherStage)은 이미 바뀌었다. 선택 구현.
+   */
+  battleWeatherChanged?(change: WeatherChange): Promise<void>;
+  /** 목표 지역 표시(0x5b SHOW_TARGET_AREA)/지우기(0x6a, area=null). 모델은 session.targetArea(battleMiscOps.ts). 선택 구현. */
+  battleTargetArea?(area: TargetArea | null): void;
+  /** 전투 시작 배너(0x5a BATTLE_START_BANNER, 0x44db19). 선택 구현. */
+  battleStartBanner?(): Promise<void>;
   /**
    * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
    * 모델(경험치)은 VM 이 이미 바꿨다 — 'end' 의 exp 는 표시용.

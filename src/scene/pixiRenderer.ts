@@ -2,7 +2,7 @@
 import { Application, BufferImageSource, Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import type { GameFiles } from '../data/fs.js';
 import { attackCells, effectAreaCells } from '../battle/attackRange.js';
-import { runAiPhase, resolveItemUse, resolveTacticCast, usableTacticIds, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
+import { runAiPhase, resolveItemUse, resolveTacticCast, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
 import { type AttackResult, resolveAttack } from '../battle/combat.js';
 import { computeCombatStats, terrainEffect } from '../battle/combatStats.js';
 import { facingToward } from '../battle/facing.js';
@@ -51,6 +51,9 @@ import {
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
 import { DuelView } from './duelView.js';
+import { WeatherView } from './weatherView.js';
+import { currentWeatherKind, usableTacticIdsByWeather, weatherName, type WeatherChange } from '../battle/weather.js';
+import { targetAreaOf } from '../vm/battleMiscOps.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
@@ -1650,6 +1653,8 @@ export class PixiRenderer implements SceneRenderer {
   private readonly battleFx: BattleFxView;
   /** 일기토 화면(op 0x68·0x60~0x66·0x5f, duelView.ts). */
   private readonly duelView: DuelView;
+  /** 날씨 그림(WEATHER.E5)·목표 지역(0x5b) 표시(weatherView.ts). */
+  private readonly weatherView = new WeatherView();
   private battleScrollToken = 0;
   /** 데미지/회복/명중 안내 글자(phase 2b). 지형·유닛보다 위, 범위 칸보다는 위(battleMapLayer 맨 끝에 둔다). */
   private battleFloatLayer = new Container();
@@ -1669,6 +1674,7 @@ export class PixiRenderer implements SceneRenderer {
       this.battleMapSprite,
       this.battleFx.objectLayer,
       this.battleRangeGfx,
+      this.weatherView.areaGfx,
       this.battleUnitLayer,
       this.battleHpBarGfx,
       this.battleFx.overlayLayer,
@@ -1694,6 +1700,7 @@ export class PixiRenderer implements SceneRenderer {
     btnText.position.set(46, 17);
     this.battleTurnEndBtn.addChild(btnBg, btnText);
     this.battleTurnEndBtn.position.set(CANVAS_W - 104, 11);
+    this.weatherView.container.position.set(CANVAS_W - 104 - 12 - 216, 3);
     this.battleBannerTitle.anchor.set(0.5);
     this.battleBannerSub.anchor.set(0.5);
     this.battleBanner.addChild(this.battleBannerBg, this.battleBannerTitle, this.battleBannerSub);
@@ -1707,6 +1714,7 @@ export class PixiRenderer implements SceneRenderer {
       this.battlePhaseText,
       this.battleInfoText,
       this.battleNoticeText,
+      this.weatherView.container,
       this.battleTurnEndBtn,
       this.battleMenu,
       this.battleConfirm,
@@ -1724,6 +1732,7 @@ export class PixiRenderer implements SceneRenderer {
       const spal = this.spaletEntries[k];
       const base = this.pmpaletEntries?.[0];
       this.battlePal = base && spal ? battlePalette(base, spal) : spal ? battlePalette(new Uint8Array(768), spal) : DEFAULT_PAL;
+      if (!this.weatherView.loaded) this.weatherView.loadFromBytes(await this.files.read('WEATHER.E5'), this.battlePal);
     } catch (err) {
       this.logUnimplemented(0x27, `전투 그래픽 읽기 실패: ${String(err)}`, -1);
       this.battlePal = DEFAULT_PAL;
@@ -1930,6 +1939,9 @@ export class PixiRenderer implements SceneRenderer {
     const tick = Math.floor(performance.now() / (TOWN_FRAME_MS * 6));
     this.battleFx.syncMapObjects(s, tick);
     this.battleFx.syncHighlight(s, tick);
+    this.weatherView.setKind(currentWeatherKind(s.setup));
+    this.weatherView.tick(deltaMs);
+    this.weatherView.drawArea(targetAreaOf(s), CELL_PX, tick);
     this.drawBattleHpBars(s, tick);
     for (const u of s.units) {
       let v = this.battleUnitVisuals.get(u.slot);
@@ -2106,7 +2118,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleNoticeText.text = '행동을 고르십시오(우클릭/Esc: 이동 취소).';
     this.battleNoticeUntil = 0;
     if (ui && s && ui.slot !== null) {
-      const canTactic = s.getTactics().length > 0 && usableTacticIds(s, ui.slot).length > 0;
+      const canTactic = s.getTactics().length > 0 && usableTacticIdsByWeather(s, ui.slot).length > 0;
       const canItem = [...s.itemBag.values()].some((n) => n > 0);
       this.addMenuButton('공격', 72, true, () => this.onBattleMenuAttack());
       this.addMenuButton('책략', 72, canTactic, canTactic ? () => this.onBattleMenuMagic() : null);
@@ -2430,7 +2442,7 @@ export class PixiRenderer implements SceneRenderer {
     const s = this.battleSession;
     if (!ui || !s || ui.slot === null) return;
     this.closeBattleMenu();
-    const ids = usableTacticIds(s, ui.slot);
+    const ids = usableTacticIdsByWeather(s, ui.slot); // 날씨 종류(기후 표)로 거른다(battle/weather.ts)
     const tactics = s.getTactics();
     const items = s.getItems();
     const caster = s.units[ui.slot]!;
@@ -2620,7 +2632,7 @@ export class PixiRenderer implements SceneRenderer {
       for (const bc of t.buffChanges) this.spawnBattleFloatText(u.x, u.y, bc.newLevel >= 3 ? '상승!' : '하강!', bc.newLevel >= 3 ? 0x9effa0 : 0xff9e9e);
     }
     s.withdrawZeroHp();
-    if (result.weatherChangedTo !== null) this.setBattleNotice('날씨가 바뀌었습니다.');
+    if (result.weatherChangedTo !== null) this.setBattleNotice(`날씨가 ${weatherName(currentWeatherKind(s.setup))}(으)로 바뀌었습니다.`);
   }
 
   /** result(반격 포함, 재귀) 에서 레벨업한 공격자가 있으면 "OO의 레벨이 올랐습니다!" 안내(Person_LevelUp 근사). */
@@ -2845,6 +2857,29 @@ export class PixiRenderer implements SceneRenderer {
 
   battleHighlight(slot: number | null): void {
     this.battleFx.setHighlight(slot);
+  }
+
+  /** 전투 시작 배너(0x5a, `0x44db19`): 원작은 맵을 훑은 뒤 배너 그림 2장 + 글자를 20틱 보인다. 여기서는 글자 배너 1초로 근사. */
+  async battleStartBanner(): Promise<void> {
+    if (!this.battleViewVisible) return;
+    const w = 300;
+    const h = 70;
+    this.battleBannerBg.clear().rect(0, 0, w, h).fill({ color: 0x000000, alpha: 0.8 }).stroke({ color: 0xffe08a, width: 2 });
+    this.battleBannerTitle.text = '전투 개시';
+    this.battleBannerTitle.position.set(w / 2, h / 2);
+    this.battleBannerSub.text = '';
+    this.battleBanner.position.set(CANVAS_W / 2 - w / 2, BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - h / 2);
+    this.battleBanner.visible = true;
+    await sleep(1000 / devTimeScale);
+    this.battleBanner.visible = false;
+  }
+
+  /** 턴 시작 날씨 변화(0x44c102). 원작 MEFF[종류+0x34] 연출(날씨 창 가운데)은 생략하고 안내 + 짧은 대기로 대신한다. */
+  async battleWeatherChanged(change: WeatherChange): Promise<void> {
+    if (!this.battleViewVisible) return;
+    this.weatherView.setKind(change.toKind);
+    this.setBattleNotice(`날씨가 ${weatherName(change.toKind)}(으)로 바뀌었습니다.`);
+    await this.wait(600);
   }
 
   async duel(cmd: DuelCommand): Promise<void> {
