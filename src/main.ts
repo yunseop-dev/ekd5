@@ -1,7 +1,9 @@
 // Milestone 1: 장면(드라마 파트) 플레이어. 시작 화면 -> 데이터 로드 -> VM 실행 -> 디버거.
+// Milestone 2: ?editor 쿼리로 들어오면 모드/스크립트 편집기(app/editor.ts)를 대신 띄운다.
 import { Application } from 'pixi.js';
 import './app/style.css';
 import { mountDebugPanel } from './app/debugPanel.js';
+import { mountEditor } from './app/editor.js';
 import { runGameLoop } from './app/gameLoop.js';
 import { mountStartScreen } from './app/startScreen.js';
 import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
@@ -16,6 +18,10 @@ async function main(): Promise<void> {
   if (import.meta.env.DEV) {
     const fast = Number(new URLSearchParams(location.search).get('fast'));
     if (fast > 1) setDevTimeScale(fast);
+  }
+  if (new URLSearchParams(location.search).has('editor')) {
+    mountEditor(app);
+    return;
   }
 
   const { files, scenarioN } = await mountStartScreen(app);

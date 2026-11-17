@@ -46,6 +46,49 @@ export function decodeCp949(bytes: Uint8Array, mode: 'strict' | 'replace' = 'str
   return decodeTable(bytes, cp949Table as CodecTable, mode);
 }
 
+/** 인코드 방향(쓰기 전용 기능, M2). 코드포인트 -> 바이트 역방향 테이블을 한 번만 만든다.
+ * cp949 는 코드포인트마다 바이트열이 유일(중복 없음, tools/ 로 확인됨)해서 역방향이 결정적이다.
+ * cp932 는 일부 코드포인트가 여러 바이트열에 대응해서(미확인 사유로 중복 396개) 먼저 나온 것을 쓴다 —
+ * 라벨처럼 원본 바이트를 모르는 새 문자열에만 해당, 기존 문자열은 원본 바이트를 그대로 보존해 쓴다. */
+function buildReverse(table: CodecTable): Map<number, number[]> {
+  const rev = new Map<number, number[]>();
+  table.singleByte.forEach((cp, b) => {
+    if (cp !== -1 && cp !== undefined && !rev.has(cp)) rev.set(cp, [b]);
+  });
+  for (const [b1, row] of Object.entries(table.doubleByte)) {
+    for (const [b2, cp] of Object.entries(row)) {
+      if (!rev.has(cp)) rev.set(cp, [Number(b1), Number(b2)]);
+    }
+  }
+  return rev;
+}
+
+let revCp949: Map<number, number[]> | null = null;
+let revCp932: Map<number, number[]> | null = null;
+
+export class EncodeError extends Error {}
+
+function encodeWith(rev: Map<number, number[]>, s: string): Uint8Array {
+  const out: number[] = [];
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    const b = rev.get(cp);
+    if (!b) throw new EncodeError(`문자를 인코드할 수 없음: ${ch} (U+${cp.toString(16)})`);
+    out.push(...b);
+  }
+  return Uint8Array.from(out);
+}
+
+export function encodeCp949(s: string): Uint8Array {
+  revCp949 ??= buildReverse(cp949Table as CodecTable);
+  return encodeWith(revCp949, s);
+}
+
+export function encodeCp932(s: string): Uint8Array {
+  revCp932 ??= buildReverse(cp932Table as CodecTable);
+  return encodeWith(revCp932, s);
+}
+
 const HALFWIDTH_KATAKANA = /[｡-ﾟ]/;
 const KANA_KANJI_FULLWIDTH = /[぀-ヿ一-鿿！-～]/;
 
@@ -63,4 +106,17 @@ export function txt(bytes: Uint8Array): string {
   } catch {
     return decodeCp949(bytes, 'replace');
   }
+}
+
+/** txt() 의 역방향(쓰기 전용, M2 신규): 가나/한자/전각이 있고 반각 가타카나가 없으면 CP932 로,
+ * 아니면 CP949 로 인코드한다. 어느 쪽으로도 인코드 못 하면 EncodeError. */
+export function txtEncode(s: string): Uint8Array {
+  if (!HALFWIDTH_KATAKANA.test(s) && KANA_KANJI_FULLWIDTH.test(s)) {
+    try {
+      return encodeCp932(s);
+    } catch {
+      // CP932 로 인코드 불가 → CP949 로
+    }
+  }
+  return encodeCp949(s);
 }

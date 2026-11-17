@@ -59,3 +59,83 @@ body {
 .ekd5-flag.on {
   background: #ffe08a;
 }
+
+/* 편집기(M2) */
+.ekd5-editor {
+  width: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.ekd5-editor-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ekd5-editor-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #333;
+}
+.ekd5-editor-spacer {
+  flex: 1;
+}
+.ekd5-ed-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+.ekd5-ed-table th,
+.ekd5-ed-table td {
+  border: 1px solid #333;
+  padding: 2px 4px;
+}
+.ekd5-ed-table input {
+  background: #1a1a20;
+  color: #eee;
+  border: 1px solid #444;
+}
+.ekd5-editor-error {
+  color: #ff6b6b;
+  white-space: pre-wrap;
+  min-height: 1em;
+}
+.ekd5-editor-note {
+  color: #999;
+  font-size: 12px;
+}
+.ekd5-ed-eex-controls,
+.ekd5-ed-eex-search {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+#ed-eex-text {
+  width: 100%;
+  background: #0b0b10;
+  color: #eee;
+  font-family: monospace;
+}
+.ekd5-preview-modal {
+  position: fixed;
+  inset: 0;
+  background: #000a;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 1000;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.ekd5-preview-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+#ed-prev-canvas-host canvas {
+  image-rendering: pixelated;
+  width: 960px;
+  height: 720px;
+}
