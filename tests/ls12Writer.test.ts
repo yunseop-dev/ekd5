@@ -119,7 +119,7 @@ describe('ls12Writer — unpack 직접 호출(압축 비트코드가 실제로 �
     const { csize, usize } = packed.stats[0]!;
     expect(csize).toBeLessThan(usize);
     const dic = packed.bytes.subarray(16, 0x110);
-    const comp = packed.bytes.subarray(0x110 + 24, 0x110 + 24 + csize);
+    const comp = packed.bytes.subarray(0x110 + 16, 0x110 + 16 + csize); // 1엔트리 테이블(12B)+종료표지(4B)
     const out = unpack(dic, comp, usize);
     expect(Buffer.from(out).equals(Buffer.from(dup))).toBe(true);
   });

@@ -11,6 +11,11 @@ export interface PackEntry {
   data: Uint8Array;
   /** false 면 압축 시도 없이 그대로 저장(csize===usize). */
   compress?: boolean;
+  /** 주어지면 압축/저장 로직을 전부 건너뛰고 이 바이트를 그대로 엔트리로 쓴다(csize=이 길이,
+   * usize=data.length). masterWriter 가 수정 안 된 블록을 원본 압축 바이트 그대로 재사용해
+   * 파일 전체 바이트를 원본과 똑같이 만들 때 쓴다(우리 압축기는 원작 인코더와 달라 같은
+   * 내용이라도 다시 압축하면 바이트가 달라지므로). */
+  literal?: Uint8Array;
 }
 
 function u32be(v: number): Uint8Array {
@@ -151,13 +156,20 @@ export interface PackedLs12 {
 
 /** 엔트리 목록을 Ls12 컨테이너 바이트로 묶는다. 압축이 원본보다 크거나 같으면 그냥 저장한다
  * (csize===usize, ls12.ts load() 가 압축 안 한 것으로 읽는 조건). */
-export function packLs12(entries: PackEntry[]): PackedLs12 {
-  const compressible = entries.filter((e) => e.compress !== false).map((e) => e.data);
-  const dic = buildDictionary(compressible.length > 0 ? compressible : entries.map((e) => e.data));
+/** dict 를 주면(원본 Ls12 파일에서 그대로 가져온 것 등) 그걸 쓰고, 없으면 압축 대상 엔트리들의
+ * 바이트 빈도로 새로 만든다 — literal 엔트리(원본 압축 바이트 그대로 재사용)가 하나라도 있으면
+ * 그 바이트가 참조하는 사전과 같아야 하므로 반드시 원본 dict 를 넘겨야 한다. */
+export function packLs12(entries: PackEntry[], dict?: Uint8Array): PackedLs12 {
+  const compressible = entries.filter((e) => e.compress !== false && !e.literal).map((e) => e.data);
+  const dic = dict ?? buildDictionary(compressible.length > 0 ? compressible : entries.map((e) => e.data));
 
   const packed: { csize: number; usize: number; bytes: Uint8Array }[] = [];
   for (const e of entries) {
     const usize = e.data.length;
+    if (e.literal) {
+      packed.push({ csize: e.literal.length, usize, bytes: e.literal });
+      continue;
+    }
     if (e.compress === false) {
       packed.push({ csize: usize, usize, bytes: e.data });
       continue;
@@ -172,7 +184,11 @@ export function packLs12(entries: PackEntry[]): PackedLs12 {
 
   const header = concat(new TextEncoder().encode('Ls12'), new Uint8Array(12).fill(0x20));
   const tableStart = 0x110;
-  const tableLen = 12 * (packed.length + 1);
+  // ls12.ts entries(): csize==0 이면 usize/offset 은 읽지도 않고 바로 멈춘다 — 그래서 종료
+  // 표지는 12바이트 행이 아니라 u32BE 4바이트 0 하나뿐이다(실제 DATA.E5 로 확인: 엔트리 6개
+  // 테이블(6*12=72B) 뒤 0 4바이트, 그 바로 다음부터 엔트리 데이터가 시작한다. 72+4+0x110=348
+  // = 첫 엔트리 offset 과 정확히 일치).
+  const tableLen = 12 * packed.length + 4;
   let offset = tableStart + tableLen;
   const tableRows: Uint8Array[] = [];
   const dataParts: Uint8Array[] = [];
@@ -181,7 +197,7 @@ export function packLs12(entries: PackEntry[]): PackedLs12 {
     dataParts.push(p.bytes);
     offset += p.bytes.length;
   }
-  tableRows.push(concat(u32be(0), u32be(0), u32be(0))); // 종료 행
+  tableRows.push(u32be(0)); // 종료 표지(4바이트)
 
   const bytes = concat(header, dic, ...tableRows, ...dataParts);
   return { bytes, stats: packed.map((p) => ({ csize: p.csize, usize: p.usize })) };
