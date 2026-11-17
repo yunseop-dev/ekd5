@@ -1,20 +1,38 @@
-// 헤드리스 자동 플레이용 "플레이어 AI"(과제 6, autoplay 브랜치). 전투 화면에 실제 사람이 없을 때
-// 아군 출진 슬롯(aiMode===7)을 대신 조작한다 — 강제 승패(controls.forceOutcome)를 쓰지 않고
-// 실제 combat.resolveAttack/ai.planAiAction 으로 전투를 진행시키는 것이 목적(과제 지시: "no forced outcomes").
+// 헤드리스 자동 플레이용 "플레이어 AI"(과제 6 → 균형 조사에서 다시 씀). 전투 화면에 사람이 없을 때 아군 출진
+// 슬롯(aiMode===7)을 대신 조작한다 — 강제 승패(controls.forceOutcome)는 안전망에서만 쓴다.
 //
-// 설계: ai.ts의 planAiAction()을 그대로 재사용한다(새 평가 로직을 만들지 않는다) — 조작 대상 유닛의
-// aiMode를 일시적으로 AiMode.Aggressive(1)로 바꿔 "이동 범위 안에서 가장 점수 높은 공격 대상을 찾고,
-// 없으면 가장 가까운 적으로 다가간다"는 실제 AI 평가를 그대로 받은 뒤 되돌린다. 유일한 예외는
-// "탈출 목표"(곽가 생존 등, 전투 승리 조건이 특정 구역 도달인 경우) — 이때는 공격 대신 그 구역으로
-// 다가가는 것을 우선한다(과제 지시 2번: "승리조건이 구역 도달이면 그 목표를 우선").
-import { attackCells } from '../../src/battle/attackRange.js';
-import { AiMode, planAiAction } from '../../src/battle/ai.js';
-import { resolveAttack } from '../../src/battle/combat.js';
-import { UNIT_REF_ANY_ENEMY, type BattleSession } from '../../src/battle/session.js';
+// 전략(목표 인식 + 위험 계산, tests/vm/battleScript.ts 가 S 파일 戦中処理 트리거에서 목표를 뽑는다):
+// 1. 목표: (a) 승리 트리거의 COND_UNIT_IN_AREA/AT → 그 유닛을 그 구역으로, (b) COND_ADJACENT → 두 유닛을 붙인다,
+//    (c) 적 총대장(BATTLE_SETUP)·승리 트리거의 "HP 0" 대상 → 집중 공격, (d) 패배 트리거의 "적이 이 칸에 들어오면"
+//    → 그 칸을 막는다.
+// 2. 위협 지도: 페이즈 시작(그리고 적이 쓰러질 때마다) 적마다 이동 범위 × 공격 범위로 "다음 적군 페이즈에 맞을 수
+//    있는 칸"을 만든다. 칸마다 예상 피해 합(명중률 반영)을 그 유닛의 HP 와 비교한다.
+// 3. 유닛 하나하나: 이동 가능한 칸 × (공격 / 책략 / 회복 도구 / 대기) 를 점수로 매긴다 —
+//    점수 = 행동 가치(예상 피해 비율 + 처치 가치, 목표 대상이면 가중) − 위험(예상 피해/HP, 죽을 수 있으면 큰 감점,
+//    조조·총대장·호위 대상은 사실상 금지) + 목표 쪽으로 다가가는 가치 + 지형 효과.
+//    매번 "지금 가장 점수가 높은 유닛"부터 움직인다(처치 가능한 유닛이 먼저 움직여 위협을 줄이도록).
+// 4. 책략: ai.ts 의 책략 목록(usableTacticsOf)을 그대로 쓰되, 점수는 위와 같은 가치 단위로 다시 매긴다(피해·회복).
+// 5. HP 가 낮으면 가장 안전한 칸으로 물러나 회복 도구(콩·쌀·복숭아)를 쓴다.
+import { attackCells, effectAreaOffsets } from '../../src/battle/attackRange.js';
+import { usableTacticsOf } from '../../src/battle/ai.js';
+import { castAt, resolveItemUse } from '../../src/battle/battleActions.js';
+import { critChance, physDamage, physHitChance, resolveAttack } from '../../src/battle/combat.js';
+import { type CombatStats, computeCombatStats, terrainEffect } from '../../src/battle/combatStats.js';
+import { familyOf, isRangedFamily } from '../../src/battle/family.js';
+import { equipEffectValue, hasEquipEffect, resolveConsumable } from '../../src/battle/items.js';
+import type { Rng } from '../../src/battle/rng.js';
+import type { BattleSession } from '../../src/battle/session.js';
+import { HP_DAMAGE_TACTIC_IDS, tacticDamage, tacticHeal, tacticHitChance, terrainAllowsTarget } from '../../src/battle/tactics.js';
+import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from '../../src/battle/types.js';
 import { isDefeat, type Rect } from '../../src/battle/victory.js';
-import { NO_PERSON, UnitStatus } from '../../src/battle/types.js';
 import type { BattlePhaseControls } from '../../src/vm/executor.js';
 import type { GameState } from '../../src/vm/state.js';
+import { UNIT_ANY_ALLY, allTrue, loadBattleScript, lossImminent } from './battleScript.js';
+
+interface Cell {
+  x: number;
+  y: number;
+}
 
 function inRect(x: number, y: number, r: Rect): boolean {
   const [xa, xb] = r.x1 <= r.x2 ? [r.x1, r.x2] : [r.x2, r.x1];
@@ -22,130 +40,64 @@ function inRect(x: number, y: number, r: Rect): boolean {
   return x >= xa && x <= xb && y >= ya && y <= yb;
 }
 
-/**
- * 전투 하나(mapIndex)·장수(personId) 조합이 "그 구역에 도달하는 것이 목표"인지 알려주는 훅.
- * ekd5-analysis.md §4.8.1/§4.8.4 + tests/battle/scenario-branches.test.ts 에서 실제
- * COND_UNIT_IN_AREA 인자로 확인한 좌표만 담는다(스크립트 조건 자체를 매 턴 다시 스캔하지는 않는다 —
- * 같은 COND_UNIT_IN_AREA 가 "탈출" 아닌 다른 용도(대사 트리거 등)로도 쓰여서 무턱대고 전부 좇으면
- * 다른 55개 전투의 "적 전멸" 목표를 방해할 위험이 있다[설계 결정, 최종 보고서 참고]). state 를 받는 건
- * S_24 의 724 분기처럼 "그 선택(CHOICE)을 했을 때만" 목표가 성립하기 때문이다.
- */
-export type EscapeObjective = (session: BattleSession, state: GameState, personId: number) => Rect | null;
-
-/**
- * campaign 테스트가 실제로 쓰는 탈출 목표: S_24 곽가(22) — "원정을 중단한다"(flag2) 선택 시 남동 탈출구역.
- * [발견, 최종 보고서 참고] 실측(2026-11-17): 곽가는 최대 HP가 아주 낮은 책사형 장수라 12부대 복병
- * 한복판을 가로질러 이 구역까지 걷는 동안(지도 반대편에서 출발 — 몇 턴은 꼭 걸린다) 거의 항상 턴1~2에
- * 죽는다. "위험하면 적에게서 가장 먼 칸으로 피하라"로 바꿔 봤지만 그러면 아예 반대 방향(탈출구역과
- * 정반대 구석)으로 달아나 버려 더 나빴다(목표에 가까워지지도 못하고 결국 죽었다) — 단순한 "이동
- * 범위 안에서 목표에 가까운 칸"보다 나은 전략을 못 찾아 원래대로 되돌렸다. 이 캠페인(route b)에서
- * S_24는 거의 항상 강제 승리로 끝나고, 강제 승리는 flag724(실제 COND_UNIT_IN_AREA 트리거가 서야만
- * 켜진다)를 세우지 않으므로 "곽가 생존" 분기 자체를 실제로 보여주지 못한다 — 엔진 버그가 아니라
- * 이 단순 전략이 이 특정 호위 임무를 못 깨는 것이다.
- */
-export const defaultEscapeObjectives: EscapeObjective = (session, state, personId) => {
-  if (session.mapIndex === 24 && personId === 22 && state.flags[2]) {
-    return { x1: 22, y1: 20, x2: 23, y2: 23 };
-  }
-  return null;
-};
-
-function moveToward(session: BattleSession, slot: number, goal: { x: number; y: number }): void {
-  const range = session.moveRangeOf(slot);
-  if (!range) return;
-  let bestCell: { x: number; y: number } | null = null;
-  let bestDist = Infinity;
-  for (const cell of range.reachable) {
-    const d = Math.abs(cell.x - goal.x) + Math.abs(cell.y - goal.y);
-    if (d < bestDist) {
-      bestDist = d;
-      bestCell = cell;
-    }
-  }
-  if (!bestCell) return;
-  const path = range.pathTo(bestCell.x, bestCell.y);
-  if (path) session.applyMove(slot, path);
-}
-
-/** 목표 구역 안의 가장 가까운 칸(중심이 아니라 "닿기 가장 쉬운 칸"을 쓴다 — 적이 구역 중앙을 막는 경우도 있어서). */
-function nearestPointInRect(from: { x: number; y: number }, r: Rect): { x: number; y: number } {
+function nearestPointInRect(from: Cell, r: Rect): Cell {
   const [xa, xb] = r.x1 <= r.x2 ? [r.x1, r.x2] : [r.x2, r.x1];
   const [ya, yb] = r.y1 <= r.y2 ? [r.y1, r.y2] : [r.y2, r.y1];
   return { x: Math.min(Math.max(from.x, xa), xb), y: Math.min(Math.max(from.y, ya), yb) };
 }
 
+const dist = (a: Cell, b: Cell): number => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+const NO_RNG = { below: () => 0, percent: () => true, rand15: () => 0, getSeed: () => 0, setSeed: () => {} } as unknown as Rng;
+
+// ---------------------------------------------------------------------------------------------
+// 강제 승리 안전망
+// ---------------------------------------------------------------------------------------------
+
 export interface ForcedWinSafetyOptions {
-  /** 발동했을 때 알림(캠페인 결과표 기록용, 과제 3 "forced"). */
+  /** 발동했을 때 알림(캠페인 결과표 기록용). reason: defeat / escort / scriptLoss / turnLimit. */
   onForcedWin?: (session: BattleSession, reason: string) => void;
+  /**
+   * 지금 강제 승리 대신 "지게 둔다"를 고를지(캠페인의 재시도 — 원작 플레이어가 세이브를 불러 다시 하는 것과 같다).
+   * true 를 돌려주면 안전망은 아무것도 하지 않고, 전투는 실제로 패배(게임 오버)로 끝난다.
+   */
+  allowLoss?: (session: BattleSession) => boolean;
 }
 
 export interface ForcedWinSafetyNet {
   /**
-   * 지금 강제 승리로 끝내야 하면(아래 세 조건 중 하나) controls.forceOutcome('win')을 걸고 true를
-   * 돌려준다 — 이미 끝났거나(controls.ended) 전멸승 상태면 아무 일도 하지 않는다. 플레이어 페이즈
-   * 시작마다, 그리고(치명타 연속사 방지) AI 페이즈의 유닛 행동 하나하나가 끝날 때마다 불러야 한다
-   * (전투 하나당 하나의 ForcedWinSafetyNet 인스턴스를 両쪽에 共有해야 "처음 아군 수"가 맞게 기억된다).
+   * 지금 강제 승리로 끝내야 하면 controls.forceOutcome('win')을 걸고 true. project 를 주면 "그 페이즈가 시작될 때
+   * 검사될 패배 조건"까지 미리 본다(battleScript.lossImminent).
    */
-  check(session: BattleSession, controls: BattlePhaseControls): boolean;
+  check(session: BattleSession, controls: BattlePhaseControls, project?: { phase: 0 | 1 | 2; turn: number }): Promise<boolean>;
 }
 
 /**
- * 강제 승리 안전망(과제 3 "단순 전략이 못 깨면 강제 승리로 때우고 분명히 표시") 조건 3가지:
- * (1) "곧 패배"(아래 wouldBeDefeated) — victory.ts의 실제 패배 판정(isDefeat: 아군 총대장 퇴장/사망,
- *     또는 allyLeader가 없으면 "슬롯0 장수가 조조면 슬롯0~15 전원 소멸" 또는 "그 밖엔 Faction.Player
- *     전원 소멸")을 그대로 불러 쓰되, HP 0인데 아직 withdrawZeroHp로 퇴장 처리되기 전(status가 여전히
- *     OnMap)인 유닛은 "이미 퇴장한 것"으로 미리 쳐서 판정한다 — session.isDefeat() 그대로는 status
- *     기준이라 "방금 치명타를 맞았지만 아직 퇴장 처리 전"인 찰나를 못 보고 한 박자 늦는다(S_25 실측:
- *     이 전투 총대장은 조조가 아니라 하후돈 — allyLeader가 조조 고정이 아니라는 뜻이라 "조조만" 보던
- *     예전 기준으로는 아예 못 잡았었고, isDefeat()를 그대로 호출하는 버전도 하후돈이 반격으로 즉사하는
- *     순간을 한 틱 늦게 봐서 패배로 떨어졌었다). S_35(정군산 — 조조가 아예 출진하지 않고 하후연이
- *     슬롯0, allyLeader도 null)에서는 하후연이 황충과의 일기토로 정상 퇴장한 뒤 나머지 Faction.Player
- *     유닛도 죽어 "Player 전멸" 쪽 패배 조건에 걸렸는데, 특정 인물만 보는 식으로는 범위를 못 잡아서
- *     isDefeat() 공식 전체를 그대로 재사용하는 쪽으로 바꿨다 — 그 전투의 진짜 패배 조건이 총대장
- *     생사든 진영 전멸이든 전부 맞춰 반응한다.
- * (2) 이 전투의 "호위 대상"(STORY_CRITICAL_PERSON_BY_MAP, 아래)이 HP 0(역시 퇴장 처리 전 찰나)이다 —
- *     S_09(헌제 피신)는 총대장 생사와 전혀 별개로 "호위 대상(헌제, personId149) HP0 → GAME_OVER"
- *     스크립트 트리거가 있었다(실측: ekd5-tools/eex_decode.py로 58개 S파일 전부의 GAME_OVER 트리거
- *     가드를 스캔한 결과, 이런 "특정 인물 HP0" 패턴은 S_09(헌제 149)·S_22(원상 115)·S_47(관우 3)
- *     셋뿐이고 나머지 55개는 전부 COND_DEFEAT(총대장 또는 슬롯0~15/Player 전멸) 하나로만 게임
- *     오버가 걸린다 — (1)의 isDefeat() 공식과는 별개의 메커니즘이라 따로 봐야 한다.
- * (3) 마지막 턴(setup.turnLimit-1)인데도 전멸승이 아니다(원래 있던 안전망).
- *
- * [미확인] COND_UNIT_AT(적군 아무나가 특정 좌표 도달) → GAME_OVER 패턴(S_18·S_34·S_38·S_47)은 "우리
- * 유닛의 죽음"이 아니라 "적이 거점에 닿았는지"라서 이 안전망으로 막을 수 없다 — 이 네 전투는 우리 쪽이
- * 그 거점을 잘 막지 못하면 안전망 없이 그대로 게임 오버로 떨어질 수 있다(캠페인 결과표의 halt 사유로
- * 남는다, 고치지 않았다).
+ * 강제 승리 안전망(단순 전략이 못 깨면 강제 승리로 때우고 분명히 표시) — 조건:
+ * (1) defeat: victory.ts isDefeat 를 "HP 0 인데 아직 퇴장 처리 전" 유닛까지 퇴장으로 쳐서 본다(총대장 사망·전멸).
+ * (2) escort/scriptLoss: S 파일의 패배 트리거(GAME_OVER 본문) 조건이 모두 참 — 헌제 HP 0(S_09), 적이 번성(S_38)·
+ *     요새(S_34)에 들어옴, 20턴 폭동(S_38) 등. 예전에는 STORY_CRITICAL 표(3개 전투)만 봐서 S_38 이 게임 오버로 끝났다.
+ * (3) turnLimit: 마지막 턴인데 아직 안 끝났다.
  */
-const STORY_CRITICAL_PERSON_BY_MAP: ReadonlyMap<number, readonly number[]> = new Map([
-  [9, [149]], // S_09 헌제 피신
-  [22, [115]], // S_22 원상
-  [47, [3]], // S_47 관우 구출(맥성, 가상 루트)
-]);
-
-/** victory.ts isDefeat()를 "HP0인데 아직 OnMap인 유닛도 이미 퇴장한 것"으로 미리 쳐서 돌린다(위 (1) 참고). */
-function wouldBeDefeated(session: BattleSession): boolean {
-  const projected = session.units.map((u) => (u.status === UnitStatus.OnMap && u.hp <= 0 ? { ...u, status: UnitStatus.Dead } : u));
-  return isDefeat(projected, session.setup.allyLeader);
-}
-
 export function createForcedWinSafetyNet(opts: ForcedWinSafetyOptions = {}): ForcedWinSafetyNet {
   return {
-    check(session, controls) {
+    async check(session, controls, project) {
       if (controls.ended) return false;
-      // 마지막 턴(lastTurn)은 session.isVictory()가 (순수 공식상) 참이어도 독립적으로 본다 — 숨은
-      // (상태 Waiting) 적이 아직 등장하지 않아 "맵 위 적 0명"이라 공식은 이미 참인데, 그 승리를
-      // 실제로 확정하는 스크립트 트리거는 TEST_FLAGS 등 다른 조건을 더 요구해서 멈춰 있는 전투가
-      // 있었다(S_52 실측: 조조가 보수적으로 제자리를 지키느라 등장 조건을 한 번도 못 건드려 30턴
-      // 내내 적이 하나도 안 나타났고, isVictory()만 참인 채로 전투가 끝나지 않다가 제한 턴 초과로
-      // 패배 처리됐다 — session.isVictory()로 조기 반환했더니 lastTurn 안전망까지 같이 꺼져 버렸다).
+      const state = currentState;
       const lastTurn = session.turn >= session.setup.turnLimit - 1;
       const alreadyWinning = session.isVictory();
-      const aboutToLose = !alreadyWinning && wouldBeDefeated(session);
-      const watched = [...(STORY_CRITICAL_PERSON_BY_MAP.get(session.mapIndex) ?? [])];
-      const watchedAboutToDie = !alreadyWinning && session.units.some((u) => u.status === UnitStatus.OnMap && u.personId !== NO_PERSON && watched.includes(u.personId) && u.hp <= 0);
-      if (!(aboutToLose || watchedAboutToDie || lastTurn)) return false;
-      if (process.env['SAFETY_DEBUG']) console.log(`safetyNet fired map=${session.mapIndex} turn=${session.turn} aboutToLose=${aboutToLose} watchedAboutToDie=${watchedAboutToDie} lastTurn=${lastTurn}`);
-      const reason = aboutToLose ? 'defeat' : watchedAboutToDie ? 'escort' : 'turnLimit';
+      const projected = session.units.map((u) => (u.status === UnitStatus.OnMap && u.hp <= 0 ? { ...u, status: UnitStatus.Dead } : u));
+      const aboutToLose = !alreadyWinning && isDefeat(projected, session.setup.allyLeader);
+      let scriptLoss = false;
+      if (!aboutToLose && state) {
+        // HP 0 이지만 아직 맵 위인 유닛은 COND_PERSON_STAT(HP==0) 로 이미 잡힌다(호위 대상 사망 직전).
+        scriptLoss = (await lossImminent(session, state)) || (project !== undefined && (await lossImminent(session, state, project)));
+      }
+      const lastTurnEnding = lastTurn && (project === undefined || project.turn >= session.setup.turnLimit);
+      if (!(aboutToLose || scriptLoss || lastTurnEnding)) return false;
+      if (opts.allowLoss?.(session)) return false;
+      const reason = aboutToLose ? 'defeat' : scriptLoss ? 'scriptLoss' : 'turnLimit';
+      if (process.env['SAFETY_DEBUG']) process.stdout.write(`safetyNet map=${session.mapIndex} turn=${session.turn} ${reason}\n`);
       opts.onForcedWin?.(session, reason);
       controls.forceOutcome('win');
       return true;
@@ -153,123 +105,463 @@ export function createForcedWinSafetyNet(opts: ForcedWinSafetyOptions = {}): For
   };
 }
 
-export interface PlayerAiOptions {
-  /** 탈출 목표 훅(기본 defaultEscapeObjectives). 전투 밖 테스트가 다른 전투 조합을 넣고 싶으면 바꾼다. */
-  escapeObjective?: EscapeObjective;
-  /**
-   * 강제 승리 안전망(기본 createForcedWinSafetyNet()으로 새로 만듦). AI 페이즈 쪽에도 같은 검사를
-   * 걸고 싶으면(권장 — 아래 "조조 보호" 주석 참고) 캠페인 테스트가 인스턴스 하나를 만들어 여기와
-   * battleAiDriver의 AiHooks.onUnitActed 양쪽에 같이 넘긴다.
-   */
-  safetyNet?: ForcedWinSafetyNet;
-  /** safetyNet을 안 넘겼을 때만 쓰는 onForcedWin(기본 생성되는 안전망에 그대로 전달). */
-  onForcedWin?: (session: BattleSession, reason: string) => void;
-  /**
-   * 조조(personId 0) 생존 보호(기본 켜짐): 전진하지 않는다 — 지금 칸에서 공격 가능하면 공격, 아니면
-   * 적에게서 가장 먼 칸으로 물러난다. 끄면(false) 다른 장수와 똑같이 planAiAction(Aggressive)를 쓴다
-   * (더 공격적이지만 조조가 포위망 한복판으로 들어가 죽을 위험이 커진다 — 아래 createAggressivePlayerDriver
-   * 주석의 S_02 사고 참고).
-   */
-  protectCheng?: boolean;
+/** 안전망·전략이 S 파일 조건을 평가할 때 쓰는 GameState(드라이버가 만들어질 때 묶는다 — 캠페인 하나에 하나). */
+let currentState: GameState | null = null;
+
+// ---------------------------------------------------------------------------------------------
+// 전투 평가 도우미
+// ---------------------------------------------------------------------------------------------
+
+interface EvalCache {
+  stats: Map<number, CombatStats>;
 }
 
-/** 지금 서 있는 칸에서(이동 없이) 공격할 수 있는 적이 있으면 그 슬롯. 병과 공격 패턴(0x441a1f 근사)만 본다 — 장비 효과(0x2a)는 ai.ts 쪽 전체 평가에 맡긴다. */
-function attackableFromCurrentCell(session: BattleSession, unit: { slot: number; x: number; y: number; classId: number }): number | null {
+function statsOf(session: BattleSession, u: BattleUnit, c: EvalCache): CombatStats {
+  let s = c.stats.get(u.slot);
+  if (!s) {
+    s = computeCombatStats(u, session.getClasses(), session.getItems());
+    c.stats.set(u.slot, s);
+  }
+  return s;
+}
+
+function terrEff(session: BattleSession, u: BattleUnit, at: Cell): number {
+  const t = session.terrainAt(at.x, at.y);
+  return t === null ? 10 : terrainEffect(u.classId, t, session.getMoveTable());
+}
+
+function attackPattern(session: BattleSession, u: BattleUnit, s: CombatStats): number {
+  const v = equipEffectValue(0x2a, s.equipment);
+  return v ?? session.getClasses()[u.classId]?.attackRange ?? 11;
+}
+
+/** A 가 aAt 에서 T(tAt)를 칠 때 기대 피해(명중률·필살 반영)와 맞으면 들어갈 피해. */
+function expectedHit(session: BattleSession, A: BattleUnit, aAt: Cell, T: BattleUnit, tAt: Cell, counter: boolean, c: EvalCache): { exp: number; raw: number; hit: number } {
+  const sa = statsOf(session, A, c);
+  const st = statsOf(session, T, c);
+  const raw = physDamage(
+    { level: A.level, classId: A.classId, stats: sa, terrainEff: terrEff(session, A, aAt) },
+    { hp: 9999, classId: T.classId, stats: st, terrainEff: terrEff(session, T, tAt) },
+    NO_RNG,
+    false,
+    counter,
+  ).value;
+  const confused = (T.ailments & Ailment.Confusion) !== 0;
+  const hit = confused
+    ? 100
+    : physHitChance(sa.agi, st.agi, isRangedFamily(familyOf(A.classId)), hasEquipEffect(0x38, st.equipment), false, equipEffectValue(0x27, sa.equipment), equipEffectValue(0x35, st.equipment), equipEffectValue(0x37, st.equipment));
+  const crit = counter ? 0 : critChance({ mor: sa.mor, alwaysCrit: hasEquipEffect(0x29, sa.equipment) }, { mor: st.mor });
+  const exp = (raw * hit) / 100 * (1 + (crit / 100) * 0.5);
+  return { exp, raw, hit };
+}
+
+interface Threat {
+  slot: number;
+  /** [y*w+x] = 1 이면 다음 적군 페이즈에 이 적이 그 칸을 칠 수 있다. */
+  cells: Uint8Array;
+  /** 피해 책략(이동 범위 × 사정 범위 × 효과 범위)이 닿는 칸과 그 책략 id. 책략이 없으면 null. */
+  tcells: Uint8Array | null;
+  tacIds: number[];
+}
+
+/** 적마다 "다음 페이즈에 칠 수 있는 칸" 지도. AI 모드 4(공격 안 함)는 빼고, 모드 2(제자리)는 현재 칸에서만. */
+function buildThreats(session: BattleSession, c: EvalCache): Threat[] {
   const g = session.grid;
-  if (!g) return null;
-  const pattern = session.getClasses()[unit.classId]?.attackRange ?? 11;
-  const cells = attackCells(pattern, unit.x, unit.y, g.w, g.h);
-  const enemies = session.onMapUnitsMatching(UNIT_REF_ANY_ENEMY);
-  const target = enemies.find((e) => cells.some((c) => c.x === e.x && c.y === e.y));
-  return target ? target.slot : null;
+  if (!g) return [];
+  const out: Threat[] = [];
+  for (const e of session.units) {
+    if (e.status !== UnitStatus.OnMap || isAllySide(e.slot) || e.personId === NO_PERSON) continue;
+    if (e.aiMode === 4) continue;
+    if ((e.ailments & Ailment.Confusion) !== 0) continue;
+    const s = statsOf(session, e, c);
+    const pattern = attackPattern(session, e, s);
+    const cells = new Uint8Array(g.w * g.h);
+    const from = e.aiMode === 2 ? [{ x: e.x, y: e.y }] : (session.moveRangeOf(e.slot)?.reachable ?? [{ x: e.x, y: e.y }]);
+    for (const f of from) for (const a of attackCells(pattern, f.x, f.y, g.w, g.h)) cells[a.y * g.w + a.x] = 1;
+    // 적도 책략을 쓴다(ai.ts) — 피해 책략이 닿는 칸을 따로 둔다(그 적은 한 번만 행동하므로 riskAt 이 둘 중 큰 쪽만 센다).
+    const tacIds = usableTacticsOf(session, e).filter((id) => HP_DAMAGE_TACTIC_IDS.has(id) && session.getTactics()[id]!.targetFaction === 0);
+    let tcells: Uint8Array | null = null;
+    if (tacIds.length > 0) {
+      tcells = new Uint8Array(g.w * g.h);
+      const centers = new Uint8Array(g.w * g.h);
+      for (const id of tacIds) {
+        const t = session.getTactics()[id]!;
+        centers.fill(0);
+        for (const f of from) for (const c of t.rangePattern === 11 ? [f] : attackCells(t.rangePattern, f.x, f.y, g.w, g.h)) centers[c.y * g.w + c.x] = 1;
+        const area = effectAreaOffsets(t.areaPattern);
+        for (let i = 0; i < centers.length; i++) {
+          if (!centers[i]) continue;
+          const cx = i % g.w;
+          const cy = (i / g.w) | 0;
+          for (const [dx, dy] of area) {
+            const x = cx + dx;
+            const y = cy + dy;
+            if (x >= 0 && y >= 0 && x < g.w && y < g.h) tcells[y * g.w + x] = 1;
+          }
+        }
+      }
+    }
+    out.push({ slot: e.slot, cells, tcells, tacIds });
+  }
+  return out;
 }
 
-/** 조조(항상 아군측 슬롯)를 적에게서 가장 먼 이동 가능 칸으로 물린다 — UNIT_REF_ANY_ENEMY(0x402)로 적군을 모은다. */
-function retreatFromEnemies(session: BattleSession, slot: number): void {
-  const unit = session.units[slot]!;
-  const range = session.moveRangeOf(slot);
-  if (!range) return;
-  const enemies = session.onMapUnitsMatching(UNIT_REF_ANY_ENEMY);
-  let bestCell: { x: number; y: number } | null = null;
-  let bestMinDist = -Infinity;
-  for (const cell of range.reachable) {
-    let minDist = enemies.length === 0 ? 0 : Infinity;
-    for (const e of enemies) minDist = Math.min(minDist, Math.abs(cell.x - e.x) + Math.abs(cell.y - e.y));
-    if (minDist > bestMinDist) {
-      bestMinDist = minDist;
-      bestCell = cell;
+// ---------------------------------------------------------------------------------------------
+// 목표
+// ---------------------------------------------------------------------------------------------
+
+interface Goals {
+  /** personId → 도달 구역(그 유닛 전용). UNIT_ANY_ALLY 키는 "아무나". */
+  reach: Map<number, Rect>;
+  /** 붙여야 할 쌍(조조-장노 등). */
+  adjacent: { a: number; b: number }[];
+  /** 집중 공격 대상 장수. */
+  kill: Set<number>;
+  /** 적이 들어오면 지는 칸(막기). */
+  defend: Cell[];
+  /** 잃으면 지는 아군 쪽 장수(조조·총대장·호위 대상). */
+  protect: Set<number>;
+}
+
+async function currentGoals(session: BattleSession, state: GameState): Promise<Goals> {
+  const script = loadBattleScript(session.mapIndex);
+  const goals: Goals = { reach: new Map(), adjacent: [], kill: new Set(), defend: [], protect: new Set() };
+  for (const r of script.reach) if (await allTrue(r.gate, state)) goals.reach.set(r.unit, r.rect);
+  for (const a of script.adjacent) if (await allTrue(a.gate, state)) goals.adjacent.push({ a: a.a, b: a.b });
+  for (const k of script.killTargets) goals.kill.add(k);
+  if (session.setup.enemyLeader !== null) goals.kill.add(session.setup.enemyLeader);
+  for (const d of script.defend) if (await allTrue(d.gate, state)) goals.defend.push({ x: Math.round((d.rect.x1 + d.rect.x2) / 2), y: Math.round((d.rect.y1 + d.rect.y2) / 2) });
+  // 보호 대상: 아군 총대장(없으면 조조) + 패배 트리거의 "HP 0" 장수.
+  goals.protect.add(session.setup.allyLeader ?? 0);
+  goals.protect.add(0);
+  for (const t of script.loss) {
+    for (const c of t.conds) {
+      if (c[1] === 0x36) {
+        const v = c[2][0];
+        const p = Array.isArray(v) && typeof v[1] === 'number' ? (v[1] as number) : null;
+        if (p !== null && p < 0x400) goals.protect.add(p);
+      }
     }
   }
-  if (!bestCell || (bestCell.x === unit.x && bestCell.y === unit.y)) return;
-  const path = range.pathTo(bestCell.x, bestCell.y);
-  if (path) session.applyMove(slot, path);
+  // 붙이기 목표의 상대(b)가 적이면 집중 대상에서 빼지 않는다(포박 대상은 HP 0 으로 만들면 안 될 수도 있다 —
+  // S_32 장노는 "포박"(인접), S_41 유선은 "쓰러뜨림 또는 인접"). 둘 다 다가가는 게 우선이라 kill 에도 넣어 둔다.
+  for (const a of goals.adjacent) if (a.b >= 26) goals.kill.add(a.b);
+  return goals;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 유닛 계획
+// ---------------------------------------------------------------------------------------------
+
+type Plan =
+  | { kind: 'attack'; cell: Cell; target: number; score: number }
+  | { kind: 'tactic'; cell: Cell; tacticId: number; center: Cell; score: number }
+  | { kind: 'item'; cell: Cell; itemId: number; target: number; score: number }
+  | { kind: 'move'; cell: Cell; score: number };
+
+interface PhaseCtx {
+  session: BattleSession;
+  goals: Goals;
+  threats: Threat[];
+  cache: EvalCache;
+  /** 0(초반)~1(마지막 턴) — 위험 가중을 줄여 끝으로 갈수록 과감해진다. */
+  urgency: number;
+  /** riskAt 메모(유닛 하나가 행동할 때마다 비운다). */
+  riskMemo: Map<string, number>;
+}
+
+function unitValue(ctx: PhaseCtx, T: BattleUnit): number {
+  let v = 1;
+  if (ctx.goals.kill.has(T.personId)) v = 3;
+  return v;
+}
+
+/** 적 T 를 dmg(기대)·raw(맞으면)·hit 로 칠 때의 가치. */
+function damageValue(ctx: PhaseCtx, T: BattleUnit, exp: number, raw: number, hit: number): number {
+  const frac = Math.min(exp, T.hp) / Math.max(T.maxHp, 1);
+  const killP = raw >= T.hp ? hit / 100 : 0;
+  const w = unitValue(ctx, T);
+  return w * (50 * frac + killP * (45 + Math.min(T.level, 50))) + (w > 1 ? 10 : 0);
+}
+
+function riskAt(ctx: PhaseCtx, U: BattleUnit, cell: Cell, exclude: number | null): number {
+  const key = `${U.slot}:${cell.x},${cell.y}:${exclude ?? -1}:${U.hp}`;
+  const memo = ctx.riskMemo.get(key);
+  if (memo !== undefined) return memo;
+  const g = ctx.session.grid!;
+  let r = 0;
+  for (const t of ctx.threats) {
+    if (t.slot === exclude) continue;
+    const i = cell.y * g.w + cell.x;
+    const physIn = t.cells[i] === 1;
+    const tacIn = t.tcells !== null && t.tcells[i] === 1;
+    if (!physIn && !tacIn) continue;
+    const E = ctx.session.units[t.slot]!;
+    if (E.status !== UnitStatus.OnMap) continue;
+    const phys = physIn ? expectedHit(ctx.session, E, E, U, cell, false, ctx.cache).exp : 0;
+    let tac = 0;
+    if (tacIn) {
+      const se = statsOf(ctx.session, E, ctx.cache);
+      const su = statsOf(ctx.session, U, ctx.cache);
+      for (const id of t.tacIds) {
+        const terr = ctx.session.terrainAt(cell.x, cell.y);
+        const tt = ctx.session.getTactics()[id]!;
+        if (tt.effectType <= 3 && terr !== null && !terrainAllowsTarget(tt.effectType, terr)) continue;
+        const d = (tacticDamage(id, E, U, se, su, NO_RNG, false, false).value * tacticHitChance(id, E, U, se, su, false)) / 100;
+        if (d > tac) tac = d;
+      }
+    }
+    r += Math.max(phys, tac);
+  }
+  ctx.riskMemo.set(key, r);
+  return r;
+}
+
+function goalCellFor(ctx: PhaseCtx, U: BattleUnit): { goal: Cell | null; weight: number } {
+  const own = ctx.goals.reach.get(U.personId) ?? null;
+  if (own) return { goal: nearestPointInRect(U, own), weight: 12 };
+  for (const a of ctx.goals.adjacent) {
+    if (a.a === U.personId || a.b === U.personId) {
+      const other = ctx.session.unitOfPerson(a.a === U.personId ? a.b : a.a);
+      if (other && other.status === UnitStatus.OnMap) return { goal: { x: other.x, y: other.y }, weight: 8 };
+    }
+  }
+  const anyRect = ctx.goals.reach.get(UNIT_ANY_ALLY);
+  if (anyRect) return { goal: nearestPointInRect(U, anyRect), weight: 6 };
+  const enemies = ctx.session.units.filter((e) => e.status === UnitStatus.OnMap && !isAllySide(e.slot) && e.personId !== NO_PERSON);
+  if (ctx.goals.defend.length > 0) {
+    // 막을 칸에 가장 가까운 적을 노린다(그 적이 칸에 닿기 전에).
+    const d = ctx.goals.defend[0]!;
+    const near = enemies.reduce<BattleUnit | null>((b, e) => (!b || dist(e, d) < dist(b, d) ? e : b), null);
+    if (near) return { goal: { x: near.x, y: near.y }, weight: 3 };
+    return { goal: d, weight: 3 };
+  }
+  const targets = enemies.filter((e) => ctx.goals.kill.has(e.personId));
+  const pool = targets.length > 0 ? targets : enemies;
+  const near = pool.reduce<BattleUnit | null>((b, e) => (!b || dist(e, U) < dist(b, U) ? e : b), null);
+  return { goal: near ? { x: near.x, y: near.y } : null, weight: targets.length > 0 ? 2.5 : 2 };
+}
+
+function positionScore(ctx: PhaseCtx, U: BattleUnit, cell: Cell, extraRisk: number, protectedUnit: boolean, killedSlot: number | null): number {
+  const risk = riskAt(ctx, U, cell, killedSlot) + extraRisk;
+  const hp = Math.max(U.hp, 1);
+  let s = 0;
+  if (risk >= hp * 0.9) s -= protectedUnit ? 5000 : 120 * (1 - 0.5 * ctx.urgency);
+  s -= (risk / hp) * (protectedUnit ? 150 : 45) * (1 - 0.6 * ctx.urgency);
+  const { goal, weight } = goalCellFor(ctx, U);
+  if (goal) s -= weight * (1 + ctx.urgency) * dist(cell, goal);
+  const own = ctx.goals.reach.get(U.personId) ?? ctx.goals.reach.get(UNIT_ANY_ALLY);
+  if (own && inRect(cell.x, cell.y, own)) s += 400;
+  s += (terrEff(ctx.session, U, cell) - 10) * 1.5;
+  const t = ctx.session.terrainAt(cell.x, cell.y);
+  if (U.hp < U.maxHp * 0.6 && t !== null && t >= 18 && t <= 22) s += 8;
+  return s;
+}
+
+function planUnit(ctx: PhaseCtx, U: BattleUnit, state: GameState): Plan | null {
+  const { session } = ctx;
+  const g = session.grid;
+  if (!g) return null;
+  const range = session.moveRangeOf(U.slot);
+  const cells: Cell[] = range ? range.reachable : [{ x: U.x, y: U.y }];
+  const protectedUnit = ctx.goals.protect.has(U.personId);
+  const su = statsOf(session, U, ctx.cache);
+  const pattern = attackPattern(session, U, su);
+  const enemies = session.units.filter((e) => e.status === UnitStatus.OnMap && !isAllySide(e.slot) && e.personId !== NO_PERSON);
+  const allies = session.units.filter((a) => a.status === UnitStatus.OnMap && isAllySide(a.slot) && a.personId !== NO_PERSON);
+  const tacticIds = usableTacticsOf(session, U);
+  const tactics = session.getTactics();
+  let best: Plan | null = null;
+  const consider = (p: Plan) => {
+    if (!best || p.score > best.score) best = p;
+  };
+
+  // 책략 대상별 가치(캐스터 위치와 무관) — id → slot → value.
+  const tacValue = new Map<number, Map<number, number>>();
+  for (const id of tacticIds) {
+    const t = tactics[id]!;
+    const m = new Map<number, number>();
+    const forAllies = t.targetFaction === 1;
+    if (HP_DAMAGE_TACTIC_IDS.has(id) && !forAllies) {
+      for (const T of enemies) {
+        const terr = session.terrainAt(T.x, T.y);
+        if (t.effectType <= 3 && terr !== null && !terrainAllowsTarget(t.effectType, terr)) continue;
+        const st = statsOf(session, T, ctx.cache);
+        const raw = tacticDamage(id, U, T, su, st, NO_RNG, false, false).value;
+        const hit = tacticHitChance(id, U, T, su, st, false);
+        const v = damageValue(ctx, T, (Math.min(raw, T.hp) * hit) / 100, raw, hit);
+        if (v > 0) m.set(T.slot, v);
+      }
+    } else if (forAllies && (id === 39 || id === 40 || id === 41 || id === 42 || id === 43)) {
+      for (const A of allies) {
+        if (A.hp >= A.maxHp) continue;
+        const h = tacticHeal(id, su, A, statsOf(session, A, ctx.cache), NO_RNG, false);
+        const urgent = A.hp < A.maxHp * 0.5 ? 1.6 : 1;
+        const prot = ctx.goals.protect.has(A.personId) ? 1.5 : 1;
+        const v = (60 * Math.min(h, A.maxHp - A.hp)) / A.maxHp * urgent * prot;
+        if (v > 3) m.set(A.slot, v);
+      }
+    }
+    if (m.size > 0) tacValue.set(id, m);
+  }
+
+  for (const cell of cells) {
+    // 공격
+    const inRange = attackCells(pattern, cell.x, cell.y, g.w, g.h);
+    for (const T of enemies) {
+      if (!inRange.some((c) => c.x === T.x && c.y === T.y)) continue;
+      const h = expectedHit(session, U, cell, T, T, false, ctx.cache);
+      let value = damageValue(ctx, T, h.exp, h.raw, h.hit);
+      const killSure = h.raw >= T.hp && h.hit >= 90;
+      // 반격: 살아남은 T 가 이 칸을 칠 수 있으면 받는 피해(×3/4 는 physDamage counter 가 반영).
+      let counterRisk = 0;
+      if (!killSure && (T.ailments & Ailment.Confusion) === 0 && !hasEquipEffect(0x2c, su.equipment)) {
+        const ts = statsOf(session, T, ctx.cache);
+        if (attackCells(attackPattern(session, T, ts), T.x, T.y, g.w, g.h).some((c) => c.x === cell.x && c.y === cell.y)) {
+          counterRisk = expectedHit(session, T, T, U, cell, true, ctx.cache).exp * (1 - (h.raw >= T.hp ? h.hit / 100 : 0));
+        }
+      }
+      value -= (counterRisk / Math.max(U.hp, 1)) * 20;
+      const pos = positionScore(ctx, U, cell, counterRisk, protectedUnit, killSure ? T.slot : null);
+      consider({ kind: 'attack', cell, target: T.slot, score: value + pos });
+    }
+    // 책략
+    for (const [id, values] of tacValue) {
+      const t = tactics[id]!;
+      const area = effectAreaOffsets(t.areaPattern);
+      const centers = t.rangePattern === 11 ? [cell] : attackCells(t.rangePattern, cell.x, cell.y, g.w, g.h);
+      if (t.targetFaction === 1) centers.push(cell);
+      for (const c of centers) {
+        let v = 0;
+        for (const [dx, dy] of area) {
+          const x = c.x + dx;
+          const y = c.y + dy;
+          let who: BattleUnit | null;
+          if (x === cell.x && y === cell.y) who = U;
+          else if (x === U.x && y === U.y) who = null;
+          else who = session.unitAt(x, y);
+          if (who) v += values.get(who.slot) ?? 0;
+        }
+        if (v <= 0) continue;
+        consider({ kind: 'tactic', cell, tacticId: id, center: c, score: v + positionScore(ctx, U, cell, 0, protectedUnit, null) });
+      }
+    }
+    // 이동만
+    consider({ kind: 'move', cell, score: positionScore(ctx, U, cell, 0, protectedUnit, null) });
+  }
+
+  // 회복 도구: HP 가 낮으면 가장 안전한 칸에서 자기에게 쓴다.
+  if (U.hp < U.maxHp * 0.45) {
+    const heal = bestHealItem(session, U);
+    if (heal) {
+      let safest: Cell = cells[0]!;
+      let low = Infinity;
+      for (const c of cells) {
+        const r = riskAt(ctx, U, c, null) - (terrEff(session, U, c) - 10);
+        if (r < low) {
+          low = r;
+          safest = c;
+        }
+      }
+      const gain = (60 * heal.amount) / U.maxHp * (protectedUnit ? 2 : 1.3);
+      consider({ kind: 'item', cell: safest, itemId: heal.itemId, target: U.slot, score: gain + positionScore(ctx, { ...U, hp: Math.min(U.maxHp, U.hp + heal.amount) }, safest, 0, protectedUnit, null) });
+    }
+  }
+  void state;
+  return best;
+}
+
+/** 주머니에서 이 유닛에게 가장 알맞은 HP 회복 도구(부족분을 가장 덜 낭비하는 것). */
+function bestHealItem(session: BattleSession, U: BattleUnit): { itemId: number; amount: number } | null {
+  const items = session.getItems();
+  const missing = U.maxHp - U.hp;
+  let best: { itemId: number; amount: number; waste: number } | null = null;
+  for (const [id, n] of session.itemBag) {
+    if (n <= 0) continue;
+    const it = items[id];
+    if (!it || it.type !== 0x3f) continue;
+    const eff = resolveConsumable(it);
+    const amount = eff.healAllHp ? missing : Math.min(eff.healHp ?? 0, missing);
+    const waste = (eff.healAllHp ? 0 : (eff.healHp ?? 0) - amount) + (eff.healAllHp ? 40 : 0); // 복숭아는 아낀다
+    if (amount <= 0) continue;
+    if (!best || amount - waste * 0.3 > best.amount - best.waste * 0.3) best = { itemId: id, amount, waste };
+  }
+  return best ? { itemId: best.itemId, amount: best.amount } : null;
+}
+
+function executePlan(session: BattleSession, U: BattleUnit, plan: Plan): { killed: boolean } {
+  if (plan.cell.x !== U.x || plan.cell.y !== U.y) {
+    const path = session.moveRangeOf(U.slot)?.pathTo(plan.cell.x, plan.cell.y);
+    if (path) session.applyMove(U.slot, path);
+  }
+  if (plan.kind === 'attack') {
+    const T = session.units[plan.target];
+    if (T && T.status === UnitStatus.OnMap) return { killed: resolveAttack(session, U.slot, plan.target, session.rng).targetKilled };
+  } else if (plan.kind === 'tactic') {
+    const r = castAt(session, U.slot, plan.tacticId, plan.center);
+    return { killed: !!r?.targets.some((t) => t.killed) };
+  } else if (plan.kind === 'item') {
+    resolveItemUse(session, plan.itemId, plan.target);
+  }
+  return { killed: false };
+}
+
+// ---------------------------------------------------------------------------------------------
+// 드라이버
+// ---------------------------------------------------------------------------------------------
+
+export interface PlayerAiOptions {
+  safetyNet?: ForcedWinSafetyNet;
+  onForcedWin?: (session: BattleSession, reason: string) => void;
 }
 
 /**
- * 아군 페이즈 하나를 끝까지 돈다(FakeRendererOptions.battleDriver 계약 — "턴 종료"까지 조작할 유닛이
- * 없을 때 resolve). 매 유닛: 탈출 목표가 있고 아직 구역 밖이면 그쪽으로 이동만(전투보다 생존·탈출 우선).
- * 없으면 planAiAction(Aggressive)로 실제 AI 평가를 받아 공격/이동을 그대로 실행한다.
+ * 아군 페이즈 하나를 끝까지 돈다(FakeRendererOptions.battleDriver 계약). 매 걸음: 조작 가능한 유닛 전부를 평가해
+ * 가장 점수가 높은 유닛의 계획을 실행 → 행동 끝 → 안전망 → 트리거 검사(controls.unitActionDone).
+ * 이름은 예전 그대로(캠페인 테스트 호환) — 지금은 "공격적"이 아니라 목표·위험을 따진다.
  */
 export function createAggressivePlayerDriver(state: GameState, opts: PlayerAiOptions = {}): (session: BattleSession, controls: BattlePhaseControls) => Promise<void> {
-  const escapeObjective = opts.escapeObjective ?? defaultEscapeObjectives;
+  currentState = state;
   const safetyNet = opts.safetyNet ?? createForcedWinSafetyNet({ onForcedWin: opts.onForcedWin });
-  const protectCheng = opts.protectCheng ?? true;
   return async (session: BattleSession, controls: BattlePhaseControls): Promise<void> => {
-    if (safetyNet.check(session, controls)) return;
+    currentState = state;
+    if (await safetyNet.check(session, controls)) return;
+    if (!session.grid) {
+      for (const u of session.controllableUnits()) session.markActionDone(u.slot);
+      return;
+    }
+    const goals = await currentGoals(session, state);
+    const cache: EvalCache = { stats: new Map() };
+    const ctx: PhaseCtx = { session, goals, threats: buildThreats(session, cache), cache, urgency: Math.min(1, session.turn / Math.max(1, session.setup.turnLimit - 1)), riskMemo: new Map() };
     for (;;) {
-      const unit = session.controllableUnits()[0];
-      if (!unit) break;
-      const goalRect = escapeObjective(session, state, unit.personId);
-      if (goalRect && !inRect(unit.x, unit.y, goalRect)) {
-        moveToward(session, unit.slot, nearestPointInRect(unit, goalRect));
-      } else if (protectCheng && (unit.personId === 0 || unit.personId === session.setup.allyLeader)) {
-        // 조조(personId 0) 또는 이 전투의 아군 총대장(session.setup.allyLeader — S_25처럼 조조가
-        // 아니라 하후돈 등이 총대장인 전투도 있다) 보호: ai.ts 평가(AiMode.Aggressive/
-        // StayAndAttackIfReachable 둘 다 bestAttackFromCells를 쓴다)는 넓은 이동력 탓에 "이번 턴엔
-        // 공격할 수 있지만 그 칸이 적 10기에 둘러싸인 한복판"인 곳으로 스스로 걸어 들어가게 만든다 —
-        // 실제로 겪은 사고(S_02 복양·여포, 적 23기): 턴1~2에 그렇게 걸어 들어갔다가 치명타로 즉사,
-        // 가만히 서 있기만 해도 적 총대장급 유닛이 5턴 만에 다가와 풀피 그대로 치명타 한 방(최대체력과
-        // 같은 피해)에 즉사했다. 또 S_25(하후돈이 총대장)처럼 보호 대상이 조조가 아닌 전투도 있어
-        // personId===0만으로는 부족하다. 총대장이 죽으면 COND_DEFEAT가 그 즉시 게임 오버로 번지고
-        // 강제 승리 안전망(마지막 턴)으로도 되돌릴 수 없으므로(이미 전투 밖으로 전파된 신호라서),
-        // 공격적 평가를 아예 쓰지 않고 "지금 서 있는 칸에서 이동 없이 공격 가능하면 공격, 아니면
-        // 적에게서 가장 먼 칸으로 물러난다"로 고정한다 — 전투 기여는 포기하지만(나머지는 Aggressive로
-        // 싸운다) 생존을 보장한다.
-        const targetSlot = attackableFromCurrentCell(session, unit);
-        if (targetSlot !== null) resolveAttack(session, unit.slot, targetSlot, session.rng);
-        else retreatFromEnemies(session, unit.slot);
-      } else {
-        // 나머지 장수는 ai.ts planAiAction 을 그대로 재사용한다(과제 지시 2번: "적/우군은 실제
-        // resolveAttack/runAiPhase, 플레이어 쪽도 실제 AI 평가 함수를 재사용") — aiMode를 잠깐
-        // Aggressive(1)로 바꿔 "이동 범위 안에서 가장 점수 높은 공격 대상, 없으면 가장 가까운 적으로
-        // 전진"을 그대로 받고 되돌린다.
-        const prevMode = unit.aiMode;
-        unit.aiMode = AiMode.Aggressive;
-        let plan;
-        try {
-          plan = planAiAction(session, unit.slot, session.rng);
-        } finally {
-          unit.aiMode = prevMode;
-        }
-        if (plan.moveTo && (plan.moveTo.x !== unit.x || plan.moveTo.y !== unit.y)) {
-          const range = session.moveRangeOf(unit.slot);
-          const path = range?.pathTo(plan.moveTo.x, plan.moveTo.y);
-          if (path) session.applyMove(unit.slot, path);
-        }
-        if (plan.action === 'attack' && plan.targetSlot !== null) {
-          const target = session.units[plan.targetSlot];
-          if (target && target.status === UnitStatus.OnMap) resolveAttack(session, unit.slot, plan.targetSlot, session.rng);
+      const units = session.controllableUnits();
+      if (units.length === 0) break;
+      let bestU: BattleUnit | null = null;
+      let bestPlan: Plan | null = null;
+      for (const u of units) {
+        const p = planUnit(ctx, u, state);
+        // 같은 점수면 이동만 하는 계획보다 행동하는 계획이 먼저(먼저 친 유닛이 길을 연다).
+        if (p && (!bestPlan || p.score > bestPlan.score)) {
+          bestPlan = p;
+          bestU = u;
         }
       }
-      session.markActionDone(unit.slot);
-      // 트리거 검사(controls.unitActionDone 안의 checkBattleTriggers)보다 먼저 안전망을 본다 — 이번
-      // 행동으로 누가 죽었으면 COND_DEFEAT 가 그 트리거 검사 안에서 곧장 BattleDefeatSignal 을 던질 수
-      // 있으므로(합성 호출이라 여기서 잡을 수 없다), forceOutcome('win')을 먼저 걸어 두면 controls.ended
-      // 가 true가 되어 unitActionDone이 트리거를 아예 건너뛴다(executor.ts runBattleSection의 check()
-      // 가 ended()를 먼저 본다).
-      if (safetyNet.check(session, controls)) break;
+      if (!bestU || !bestPlan) {
+        for (const u of units) session.markActionDone(u.slot);
+        break;
+      }
+      const { killed } = executePlan(session, bestU, bestPlan);
+      session.markActionDone(bestU.slot);
+      ctx.cache.stats.clear();
+      ctx.riskMemo.clear();
+      if (killed) ctx.threats = buildThreats(session, ctx.cache);
+      if (await safetyNet.check(session, controls)) break;
       await controls.unitActionDone();
       if (controls.ended) break;
+      // 트리거가 목표를 바꿨을 수 있다(예: S_03 중간에 "서쪽까지 도달" 추가).
+      ctx.goals = await currentGoals(session, state);
     }
+    // 우군·적군 페이즈 시작 때 검사될 패배 조건을 미리 본다.
+    if (!controls.ended) await safetyNet.check(session, controls, { phase: 1, turn: session.turn });
   };
 }

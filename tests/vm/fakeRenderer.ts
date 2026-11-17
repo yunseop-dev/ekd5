@@ -40,6 +40,8 @@ export interface FakeRendererOptions {
   battleAiDriver?: (session: BattleSession, kind: 'ally' | 'enemy', controls: BattlePhaseControls) => Promise<void>;
   /** showGameOver가 순서대로 돌려줄 선택. 기본은 항상 'quit'(기존 동작 유지 — 즉시 멈춤). */
   gameOverAnswers?: ('retry' | 'quit')[];
+  /** 게임 오버 때 부를 콜백(있으면 gameOverAnswers 보다 먼저). 캠페인 재시도(세이브 다시 불러오기 흉내)용. */
+  onGameOver?: () => 'retry' | 'quit';
 }
 
 const defaultFreeRoamDriver = async (session: FreeRoamSession): Promise<void> => {
@@ -62,6 +64,7 @@ export class FakeRenderer implements SceneRenderer {
   private battleResultIdx = 0;
   private readonly gameOverAnswers: ('retry' | 'quit')[];
   private gameOverIdx = 0;
+  private readonly onGameOver: (() => 'retry' | 'quit') | null;
   private readonly battleDriver: ((session: BattleSession, controls: BattlePhaseControls) => Promise<void>) | null;
   private readonly battleAiDriver: ((session: BattleSession, kind: 'ally' | 'enemy', controls: BattlePhaseControls) => Promise<void>) | null;
 
@@ -72,6 +75,7 @@ export class FakeRenderer implements SceneRenderer {
     this.freeRoamDriver = opts.freeRoamDriver ?? defaultFreeRoamDriver;
     this.battleResults = opts.battleResults ?? [];
     this.gameOverAnswers = opts.gameOverAnswers ?? [];
+    this.onGameOver = opts.onGameOver ?? null;
     this.battleDriver = opts.battleDriver ?? null;
     this.battleAiDriver = opts.battleAiDriver ?? null;
   }
@@ -260,6 +264,7 @@ export class FakeRenderer implements SceneRenderer {
   }
   async showGameOver(): Promise<'retry' | 'quit'> {
     this.log('showGameOver', []);
+    if (this.onGameOver) return this.onGameOver();
     const answer = this.gameOverAnswers[this.gameOverIdx] ?? 'quit';
     this.gameOverIdx += 1;
     return answer;
