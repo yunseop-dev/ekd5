@@ -296,8 +296,9 @@ export class PixiRenderer implements SceneRenderer {
   async showDialog(speakerId: number | undefined, speakerName: string, body: string): Promise<void> {
     this.initDialogBox();
     const H = CANVAS_H - 40;
-    const leftAligned = speakerId === 0 ? true : Math.random() < 1; // 좌우 반전 전역 토글은 [미확인] — 항상 왼쪽으로 단순화
-    const winX = leftAligned ? 16 : 176;
+    // 좌우 반전은 "화자가 바뀔 때마다 뒤집히는 전역 토글"이지만(ekd5-scene-notes.md 3.1),
+    // 토글이 켜지는 정확한 시점은 [미확인]이라 M1에서는 항상 왼쪽 창으로 단순화한다(조조는 원작도 항상 1=왼쪽).
+    const winX = 16;
     const actorY = speakerId !== undefined ? this.actors.get(speakerId)?.sprite.y ?? 0 : 0;
     const winY = actorY > H / 2 ? 56 : H - 162;
     this.dialogBg.clear().rect(0, 0, 448, 96).fill({ color: 0x0b1540, alpha: 0.92 }).stroke({ color: 0xffe08a, width: 2 });
