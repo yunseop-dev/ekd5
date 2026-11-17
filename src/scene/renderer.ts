@@ -47,7 +47,9 @@ export interface SceneRenderer {
 
   /** S 파일(전투) 진입: 승리/패배 오버레이. */
   showBattleResultOverlay(): Promise<'win' | 'lose'>;
-  showGameOver(): void;
+  /** GAME_OVER(0x0e, BattleDefeatSignal) 처리: 원작은 대부분의 전투에서 패배 = 게임 오버다(ekd5-analysis.md 4.7).
+   * 세이브/타이틀 복귀 대신 같은 전투를 다시 선택할 수 있게 "재시작"을 고를 수 있다. */
+  showGameOver(): Promise<'retry' | 'quit'>;
 
   // ---- 마을 자유 행동(ekd5-scene-notes.md 9절) ----
 

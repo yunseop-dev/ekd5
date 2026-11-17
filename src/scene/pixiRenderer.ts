@@ -1070,14 +1070,31 @@ export class PixiRenderer implements SceneRenderer {
     return result;
   }
 
-  showGameOver(): void {
+  /** GAME_OVER(0x0e, BattleDefeatSignal): "재시작"(같은 전투 스텁을 다시 선택) 또는 "그만두기"(halt). */
+  async showGameOver(): Promise<'retry' | 'quit'> {
     this.openModal();
     const overlay = new Container();
     const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x200000, alpha: 0.9 });
     const title = new Text({ text: 'GAME OVER', style: new TextStyle({ fill: 0xff4040, fontFamily, fontSize: 28 }) });
-    title.position.set(CANVAS_W / 2 - 90, 220);
-    overlay.addChild(bg, title);
+    title.anchor.set(0.5);
+    title.position.set(CANVAS_W / 2, 200);
+    const retryBtn = new Text({ text: '[ 재시작 ]', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 18 }) });
+    retryBtn.position.set(CANVAS_W / 2 - 100, 260);
+    retryBtn.eventMode = 'static';
+    retryBtn.cursor = 'pointer';
+    const quitBtn = new Text({ text: '[ 그만두기 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 18 }) });
+    quitBtn.position.set(CANVAS_W / 2 + 20, 260);
+    quitBtn.eventMode = 'static';
+    quitBtn.cursor = 'pointer';
+    overlay.addChild(bg, title, retryBtn, quitBtn);
     this.app.stage.addChild(overlay);
+    const result = await new Promise<'retry' | 'quit'>((resolve) => {
+      retryBtn.on('pointerdown', () => resolve('retry'));
+      quitBtn.on('pointerdown', () => resolve('quit'));
+    });
+    overlay.destroy({ children: true });
+    this.closeModal();
+    return result;
   }
 }
 
