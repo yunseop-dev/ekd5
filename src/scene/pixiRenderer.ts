@@ -1,0 +1,555 @@
+// PixiJS v8 기반 SceneRenderer 구현. ekd5-scene-notes.md 전체(좌표·대사창·시간 상수).
+import { Application, BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
+import type { GameFiles } from '../data/fs.js';
+import { toRGBA, type RGB } from '../data/gfx.js';
+import { load } from '../data/ls12.js';
+import { parseMaster } from '../data/master.js';
+import {
+  type Dir,
+  type PmapGrid,
+  buildPath,
+  decodeLinearBgFromEntries,
+  decodeTownBgFromEntries,
+  gridToBg,
+  parsePmapFromEntries,
+  personFrameFromEntries,
+  poseFrames,
+} from '../data/town.js';
+import type { SceneRenderer } from './renderer.js';
+import type { GameState } from '../vm/state.js';
+
+/** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
+export const TOWN_FRAME_MS = 50;
+const TYPE_MS = 50; // 글자당 1틱
+const FADE_STEP_MS = 50;
+const FADE_STEPS = 10;
+
+const BG_W = 640;
+const BG_H = 400;
+const CANVAS_W = 640;
+const CANVAS_H = 480;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** PMPALET.E5 엔트리(이미 Ls12 unpack됨, B,R,G 3바이트×n) -> RGB[256]. gfx.ts palette()와 같은 변환. */
+function paletteFromEntry(entry: Uint8Array): RGB[] {
+  const n = Math.floor(entry.length / 3);
+  const out: RGB[] = [];
+  for (let i = 0; i < n; i++) out.push([entry[i * 3 + 1]!, entry[i * 3 + 2]!, entry[i * 3]!]);
+  while (out.length < 256) out.push([0, 0, 0]);
+  return out;
+}
+
+function indexedToTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number, transparentIndex?: number): Texture {
+  const rgba = toRGBA(indexed, pal, transparentIndex);
+  const source = new BufferImageSource({
+    resource: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength),
+    width: w,
+    height: h,
+    scaleMode: 'nearest',
+  });
+  return new Texture({ source });
+}
+
+interface ActorVisual {
+  id: number;
+  sprite: Sprite;
+  x: number;
+  y: number;
+  dir: Dir;
+  pose: number;
+  gfx: number;
+  moveToken: number;
+}
+
+const fontFamily = ['Malgun Gothic', 'Gulim', 'sans-serif'];
+
+export class PixiRenderer implements SceneRenderer {
+  private bgLayer = new Container();
+  private bgSprite = new Sprite();
+  private actorLayer = new Container({ sortableChildren: true });
+  private worldLayer = new Container(); // bgLayer+actorLayer, 화면 (0,40)로 offset
+  private uiLayer = new Container();
+  private fadeOverlay = new Graphics();
+
+  private mmapEntries: Uint8Array[] | null = null;
+  private pmpaletEntries: Uint8Array[] | null = null;
+  private pmapEntries: Uint8Array[] | null = null;
+  private pmapobjEntries: Uint8Array[] | null = null;
+  private faceEntries: Uint8Array[] | null = null;
+
+  private bgCache = new Map<string, Uint8Array>();
+  private curPalette: RGB[] = [];
+  private curGrid: PmapGrid | null = null;
+  private actors = new Map<number, ActorVisual>();
+  private personGfxOverride = new Map<number, number>();
+  private clickSeq = 0;
+  private audioCache = new Map<string, HTMLAudioElement>();
+  private bgmTrack: HTMLAudioElement | null = null;
+  private bgmTrackNo = -1;
+
+  readonly unimplementedLog: { op: number; name: string; at: number; count: number }[] = [];
+  onUnimplemented: ((op: number, name: string, at: number) => void) | null = null;
+
+  private readonly app: Application;
+  private readonly files: GameFiles;
+  private readonly state: GameState;
+
+  constructor(app: Application, files: GameFiles, state: GameState) {
+    this.app = app;
+    this.files = files;
+    this.state = state;
+    this.worldLayer.addChild(this.bgLayer, this.actorLayer);
+    this.bgLayer.addChild(this.bgSprite);
+    this.worldLayer.position.set(0, 40);
+    this.app.stage.addChild(this.worldLayer, this.uiLayer, this.fadeOverlay);
+    this.fadeOverlay.rect(0, 0, CANVAS_W, CANVAS_H).fill(0x000000);
+    this.fadeOverlay.alpha = 0;
+    this.fadeOverlay.eventMode = 'none';
+    (this.app.canvas as HTMLCanvasElement).addEventListener('pointerdown', () => {
+      this.clickSeq += 1;
+    });
+  }
+
+  /** DATA.E5/MMAP/PMPALET/PMAP/PMAPOBJ/FACE를 미리 읽어 둔다. */
+  async preload(): Promise<void> {
+    const dataE5 = await this.files.read('DATA.E5');
+    const master = parseMaster(dataE5);
+    this.state.loadPersons(master.persons);
+    this.mmapEntries = load(await this.files.read('MMAP.E5'));
+    this.pmpaletEntries = load(await this.files.read('PMPALET.E5'));
+    this.pmapEntries = load(await this.files.read('PMAP.E5'));
+    this.pmapobjEntries = load(await this.files.read('PMAPOBJ.E5'));
+    this.faceEntries = load(await this.files.read('FACE.E5'));
+  }
+
+  // ---- 배경/맵 ----
+
+  async sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> {
+    const norm = (v: number) => (v === 0xffff ? 0 : v);
+    if (mode === 0) {
+      const v = norm(vals[0]);
+      this.drawBackground(`cg:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v]!));
+      this.curGrid = null;
+    } else if (mode === 1) {
+      const v = norm(vals[1]);
+      this.drawBackground(`china:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, 114), paletteFromEntry(this.pmpaletEntries![114]!));
+      this.curGrid = null;
+    } else if (mode === 2) {
+      const v = norm(vals[2]);
+      this.drawBackground(`town:${v}`, () => decodeTownBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v + 40]!));
+      this.curGrid = parsePmapFromEntries(this.pmapEntries!, v);
+    } else {
+      // mode === 3: 전투 맵 — M1 범위 밖, 로그만
+      this.logUnimplemented(0x27, 'SCENE_SETUP(전투맵)', -1);
+    }
+  }
+
+  private drawBackground(key: string, decode: () => Uint8Array, pal: RGB[]): void {
+    this.curPalette = pal;
+    let indexed = this.bgCache.get(key);
+    if (!indexed) {
+      indexed = decode();
+      this.bgCache.set(key, indexed);
+    }
+    this.bgSprite.texture = indexedToTexture(indexed, pal, BG_W, BG_H);
+  }
+
+  // ---- 인물 ----
+
+  private actorG(personId: number): number {
+    const override = this.personGfxOverride.get(personId);
+    if (override !== undefined) return override;
+    return this.state.persons[personId]?.gfxByte ?? 0;
+  }
+
+  private actorTexture(g: number, dir: Dir, frame: number): Texture {
+    const indexed = personFrameFromEntries(this.pmapobjEntries!, g, dir, frame);
+    return indexedToTexture(indexed, this.curPalette, 48, 64, 0);
+  }
+
+  private ensureActor(personId: number, x: number, y: number, dir: Dir, pose: number): ActorVisual {
+    let a = this.actors.get(personId);
+    if (!a) {
+      const sprite = new Sprite();
+      sprite.anchor.set(0, 0);
+      this.actorLayer.addChild(sprite);
+      a = { id: personId, sprite, x, y, dir, pose, gfx: this.actorG(personId), moveToken: 0 };
+      this.actors.set(personId, a);
+    }
+    return a;
+  }
+
+  private placeActorVisual(a: ActorVisual, frame: number): void {
+    const [bx, by] = gridToBg(a.x, a.y);
+    a.sprite.texture = this.actorTexture(a.gfx, a.dir, frame);
+    a.sprite.position.set(bx, by - 64);
+    a.sprite.zIndex = a.x + a.y;
+  }
+
+  placePerson(personId: number, x: number, y: number, dir: number, pose: number): void {
+    const d = (dir & 3) as Dir;
+    const p = pose > 18 ? 0 : pose;
+    const a = this.ensureActor(personId, x, y, d, p);
+    a.x = x;
+    a.y = y;
+    a.dir = d;
+    a.pose = p;
+    a.gfx = this.actorG(personId);
+    this.placeActorVisual(a, poseFrames(p)[0]!);
+  }
+
+  personDir(personId: number, dir: number, pose?: number): void {
+    const a = this.actors.get(personId);
+    if (!a) return;
+    a.dir = (dir & 3) as Dir;
+    if (pose !== undefined) a.pose = pose;
+    this.placeActorVisual(a, poseFrames(a.pose)[0]!);
+  }
+
+  personPose(personId: number, pose: number): void {
+    const a = this.actors.get(personId);
+    if (!a) return;
+    a.pose = pose;
+    this.placeActorVisual(a, poseFrames(pose)[0]!);
+  }
+
+  setPersonGfx(personId: number, gfxByte: number): void {
+    this.personGfxOverride.set(personId, gfxByte);
+    const a = this.actors.get(personId);
+    if (a) {
+      a.gfx = gfxByte;
+      this.placeActorVisual(a, poseFrames(a.pose)[0]!);
+    }
+  }
+
+  /** PERSON_MOVE: 양보(블로킹 아님) — 호출 즉시 반환하고, 걷기는 비동기로 진행한다. */
+  movePerson(personId: number, x: number, y: number, dir: number): void {
+    const a = this.actors.get(personId) ?? this.ensureActor(personId, x, y, (dir & 3) as Dir, 0);
+    const token = (a.moveToken += 1);
+    const grid = this.curGrid;
+    const path = grid ? buildPath(grid, a.x, a.y, x, y) : [];
+    void this.animateMove(a, path, (dir & 3) as Dir, token);
+  }
+
+  private async animateMove(a: ActorVisual, path: { x: number; y: number; dir: Dir }[], finalDir: Dir, token: number): Promise<void> {
+    const frames = [0, 1, 0, 2];
+    let fi = 0;
+    for (const step of path) {
+      if (a.moveToken !== token) return;
+      a.x = step.x;
+      a.y = step.y;
+      a.dir = step.dir;
+      a.pose = 0;
+      this.placeActorVisual(a, frames[fi % frames.length]!);
+      fi += 1;
+      await sleep(TOWN_FRAME_MS);
+    }
+    if (a.moveToken !== token) return;
+    a.dir = finalDir;
+    this.placeActorVisual(a, 0);
+  }
+
+  clearActors(): void {
+    for (const a of this.actors.values()) a.sprite.destroy();
+    this.actors.clear();
+    this.personGfxOverride.clear();
+  }
+
+  // ---- 대사/자막 ----
+
+  private dialogBox = new Container();
+  private dialogBg = new Graphics();
+  private dialogName = new Text({ text: '', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 16 }) });
+  private dialogBody = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 20 }) });
+  private dialogFace = new Sprite();
+  private dialogInit = false;
+
+  private initDialogBox(): void {
+    if (this.dialogInit) return;
+    this.dialogInit = true;
+    this.dialogBox.addChild(this.dialogBg, this.dialogFace, this.dialogName, this.dialogBody);
+    this.uiLayer.addChild(this.dialogBox);
+    this.dialogBox.visible = false;
+  }
+
+  private async typeInto(textObj: Text, full: string): Promise<void> {
+    const startSeq = this.clickSeq;
+    textObj.text = '';
+    for (let i = 1; i <= full.length; i++) {
+      if (this.clickSeq > startSeq) {
+        textObj.text = full;
+        return;
+      }
+      textObj.text = full.slice(0, i);
+      await sleep(TYPE_MS);
+    }
+  }
+
+  private async waitAdvance(): Promise<void> {
+    const seq = this.clickSeq;
+    while (this.clickSeq <= seq) await sleep(16);
+  }
+
+  async showDialog(speakerId: number | undefined, speakerName: string, body: string): Promise<void> {
+    this.initDialogBox();
+    const H = CANVAS_H - 40;
+    const leftAligned = speakerId === 0 ? true : Math.random() < 1; // 좌우 반전 전역 토글은 [미확인] — 항상 왼쪽으로 단순화
+    const winX = leftAligned ? 16 : 176;
+    const actorY = speakerId !== undefined ? this.actors.get(speakerId)?.sprite.y ?? 0 : 0;
+    const winY = actorY > H / 2 ? 56 : H - 162;
+    this.dialogBg.clear().rect(0, 0, 448, 96).fill({ color: 0x0b1540, alpha: 0.92 }).stroke({ color: 0xffe08a, width: 2 });
+    this.dialogBox.position.set(winX, winY);
+    this.dialogFace.visible = speakerId !== undefined && speakerId !== null;
+    if (this.dialogFace.visible && speakerId !== undefined) {
+      const faceIdx = speakerId === 0 ? 0 : (this.state.persons[speakerId]?.faceBase ?? 0) + 7;
+      const entry = this.faceEntries?.[faceIdx];
+      if (entry) {
+        this.dialogFace.texture = indexedToTexture(entry.subarray(0, 64 * 80), this.curPalette.length ? this.curPalette : DEFAULT_PAL, 64, 80);
+      }
+      this.dialogFace.position.set(8, 8);
+    }
+    this.dialogName.text = speakerName;
+    this.dialogName.position.set(16, 6);
+    this.dialogBody.position.set(32 + (this.dialogFace.visible ? 80 : 0), 30);
+    this.dialogBox.visible = true;
+    await this.typeInto(this.dialogBody, body);
+    await this.waitAdvance();
+    this.dialogBox.visible = false;
+  }
+
+  async showCenterDialog(body: string): Promise<void> {
+    this.initDialogBox();
+    this.dialogBg.clear().rect(0, 0, 352, 144).fill({ color: 0x0b1540, alpha: 0.92 }).stroke({ color: 0xffe08a, width: 2 });
+    this.dialogBox.position.set(CANVAS_W / 2 - 176, (CANVAS_H - 40 - 90) / 2 - 16);
+    this.dialogFace.visible = false;
+    this.dialogName.text = '';
+    this.dialogBody.position.set(20, 20);
+    this.dialogBox.visible = true;
+    await this.typeInto(this.dialogBody, body);
+    await this.waitAdvance();
+    this.dialogBox.visible = false;
+  }
+
+  private narrationText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 24 }) });
+  private narrationBg = new Graphics();
+  private narrationInit = false;
+  private narrationLines: string[] = [''];
+
+  private initNarration(): void {
+    if (this.narrationInit) return;
+    this.narrationInit = true;
+    this.narrationBg.rect(0, 320, CANVAS_W, 80).fill({ color: 0x000000, alpha: 0.6 });
+    this.narrationBg.visible = false;
+    this.narrationText.position.set(64, 328);
+    this.uiLayer.addChild(this.narrationBg, this.narrationText);
+  }
+
+  async narrationBand(text: string, continuation: boolean, linebreak: boolean, wait: boolean): Promise<void> {
+    this.initNarration();
+    this.narrationBg.visible = true;
+    if (!continuation) this.narrationLines = [''];
+    if (linebreak) this.narrationLines.push('');
+    const startSeq = this.clickSeq;
+    for (const ch of text.replace(/\\n/g, '\n')) {
+      if (ch === '\n') {
+        this.narrationLines.push('');
+      } else {
+        this.narrationLines[this.narrationLines.length - 1] += ch;
+        if (this.clickSeq === startSeq) await sleep(TYPE_MS);
+      }
+      this.narrationText.text = this.narrationLines.slice(-3).join('\n');
+    }
+    if (wait) await this.waitAdvance();
+  }
+
+  private captionText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
+  private captionBg = new Graphics();
+  private captionInit = false;
+
+  private initCaption(): void {
+    if (this.captionInit) return;
+    this.captionInit = true;
+    this.uiLayer.addChild(this.captionBg, this.captionText);
+    this.captionText.anchor.set(0.5);
+    this.captionText.position.set(CANVAS_W / 2, 160);
+    this.captionBg.visible = false;
+  }
+
+  private async showCaptionText(text: string): Promise<void> {
+    this.initCaption();
+    this.captionText.text = text;
+    this.captionBg.clear().rect(CANVAS_W / 2 - 120, 136, 240, 48).fill({ color: 0x000000, alpha: 0.7 });
+    this.captionBg.visible = true;
+    await sleep(1000);
+    this.captionBg.visible = false;
+  }
+
+  async placeCaption(text: string): Promise<void> {
+    await this.showCaptionText(text);
+  }
+  async chapterTitle(text: string): Promise<void> {
+    await this.showCaptionText(text);
+  }
+  async timeCaption(text: string): Promise<void> {
+    await this.showCaptionText(text);
+  }
+
+  // ---- 선택지 ----
+
+  private choiceBox = new Container();
+  private choiceBg = new Graphics();
+  private choiceLabels: Text[] = [];
+  private choiceInit = false;
+
+  private initChoice(): void {
+    if (this.choiceInit) return;
+    this.choiceInit = true;
+    this.choiceBox.addChild(this.choiceBg);
+    this.uiLayer.addChild(this.choiceBox);
+    this.choiceBox.position.set(104, (CANVAS_H - 40) / 2 - 48);
+    this.choiceBox.visible = false;
+  }
+
+  async showChoice(lines: string[], _speakerId: number): Promise<number> {
+    this.initChoice();
+    for (const l of this.choiceLabels) l.destroy();
+    this.choiceLabels = [];
+    this.choiceBg.clear().rect(0, 0, 432, 96).fill({ color: 0x0b1540, alpha: 0.95 }).stroke({ color: 0xffe08a, width: 2 });
+    this.choiceBox.visible = true;
+    let resolveChoice!: (i: number) => void;
+    const result = new Promise<number>((resolve) => (resolveChoice = resolve));
+    lines.slice(0, 3).forEach((line, i) => {
+      const label = new Text({ text: `${i + 1}. ${line}`, style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+      label.position.set(112, 30 + i * 20);
+      label.eventMode = 'static';
+      label.cursor = 'pointer';
+      label.on('pointerdown', () => resolveChoice(i));
+      this.choiceBox.addChild(label);
+      this.choiceLabels.push(label);
+    });
+    const idx = await result;
+    this.choiceBox.visible = false;
+    return idx;
+  }
+
+  async showMessage(text: string): Promise<void> {
+    await this.showCaptionText(text);
+  }
+
+  // ---- 시간/페이드 ----
+
+  async wait(ms: number): Promise<void> {
+    await sleep(ms);
+  }
+
+  async fadeIn(): Promise<void> {
+    for (let i = FADE_STEPS; i >= 0; i--) {
+      this.fadeOverlay.alpha = i / FADE_STEPS;
+      await sleep(FADE_STEP_MS);
+    }
+    this.fadeOverlay.alpha = 0;
+    await sleep(150);
+  }
+
+  async fadeOut(): Promise<void> {
+    for (let i = 0; i <= FADE_STEPS; i++) {
+      this.fadeOverlay.alpha = i / FADE_STEPS;
+      await sleep(FADE_STEP_MS);
+    }
+    this.fadeOverlay.alpha = 1;
+  }
+
+  // ---- 소리 ----
+
+  private async loadAudio(name: string): Promise<HTMLAudioElement | null> {
+    const cached = this.audioCache.get(name);
+    if (cached) return cached;
+    try {
+      const bytes = await this.files.read(name);
+      const blob = new Blob([new Uint8Array(bytes)]);
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      this.audioCache.set(name, audio);
+      return audio;
+    } catch {
+      return null;
+    }
+  }
+
+  playBgm(track: number): void {
+    if (track === 255) {
+      this.bgmTrack?.pause();
+      this.bgmTrackNo = -1;
+      return;
+    }
+    if (track === this.bgmTrackNo) return;
+    this.bgmTrackNo = track;
+    void (async () => {
+      const name = `track_${String(track).padStart(2, '0')}.ogg`;
+      const audio = (await this.loadAudio(name)) ?? (await this.loadAudio(`track_${String(track).padStart(2, '0')}.mp3`));
+      this.bgmTrack?.pause();
+      if (!audio) return;
+      this.bgmTrack = audio;
+      audio.loop = true;
+      void audio.play().catch(() => undefined);
+    })();
+  }
+
+  playSe(id: number, mode: number): void {
+    const file = id <= 42 ? `SE${String(id).padStart(2, '0')}.WAV` : id <= 136 ? `SE_M_${String(id - 100).padStart(2, '0')}.WAV` : `SE_E_${String(id - 200).padStart(2, '0')}.WAV`;
+    if (mode === 255) return; // 정지(개별 채널 추적은 M1 범위 밖)
+    void (async () => {
+      const audio = await this.loadAudio(file);
+      if (!audio) return;
+      const el = mode === 0 || mode === 1 || mode === 255 ? audio : (audio.cloneNode(true) as HTMLAudioElement);
+      el.loop = mode === 0;
+      void el.play().catch(() => undefined);
+    })();
+  }
+
+  logUnimplemented(op: number, name: string, at: number): void {
+    const found = this.unimplementedLog.find((e) => e.op === op);
+    if (found) found.count += 1;
+    else this.unimplementedLog.push({ op, name, at, count: 1 });
+    this.onUnimplemented?.(op, name, at);
+  }
+
+  // ---- 전투(스텁) ----
+
+  async showBattleResultOverlay(): Promise<'win' | 'lose'> {
+    const overlay = new Container();
+    const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000, alpha: 0.85 });
+    const title = new Text({ text: '전투 결과 (M1 스텁)', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 20 }) });
+    title.position.set(CANVAS_W / 2 - 100, 160);
+    const winBtn = new Text({ text: '[ 승리 ]', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 20 }) });
+    winBtn.position.set(CANVAS_W / 2 - 100, 220);
+    winBtn.eventMode = 'static';
+    winBtn.cursor = 'pointer';
+    const loseBtn = new Text({ text: '[ 패배 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 20 }) });
+    loseBtn.position.set(CANVAS_W / 2 + 20, 220);
+    loseBtn.eventMode = 'static';
+    loseBtn.cursor = 'pointer';
+    overlay.addChild(bg, title, winBtn, loseBtn);
+    this.app.stage.addChild(overlay);
+    const result = await new Promise<'win' | 'lose'>((resolve) => {
+      winBtn.on('pointerdown', () => resolve('win'));
+      loseBtn.on('pointerdown', () => resolve('lose'));
+    });
+    overlay.destroy({ children: true });
+    return result;
+  }
+
+  showGameOver(): void {
+    const overlay = new Container();
+    const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x200000, alpha: 0.9 });
+    const title = new Text({ text: 'GAME OVER', style: new TextStyle({ fill: 0xff4040, fontFamily, fontSize: 28 }) });
+    title.position.set(CANVAS_W / 2 - 90, 220);
+    overlay.addChild(bg, title);
+    this.app.stage.addChild(overlay);
+  }
+}
+
+const DEFAULT_PAL: RGB[] = new Array(256).fill([0, 0, 0]) as RGB[];

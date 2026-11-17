@@ -1,0 +1,61 @@
+body {
+  margin: 0;
+  background: #101014;
+  color: #eee;
+  font-family: 'Malgun Gothic', Gulim, sans-serif;
+}
+#app {
+  display: flex;
+  min-height: 100vh;
+}
+.ekd5-start {
+  margin: auto;
+  max-width: 560px;
+  padding: 24px;
+}
+.ekd5-drop {
+  border: 2px dashed #888;
+  border-radius: 8px;
+  padding: 32px;
+  text-align: center;
+  cursor: pointer;
+  margin: 16px 0;
+}
+.ekd5-drop.over {
+  border-color: #ffe08a;
+  background: #222;
+}
+.ekd5-row {
+  margin: 8px 0;
+}
+#ekd5-game {
+  display: flex;
+  gap: 8px;
+}
+#ekd5-canvas-host {
+  image-rendering: pixelated;
+  border: 1px solid #333;
+}
+.ekd5-debug {
+  width: 320px;
+  padding: 8px;
+  font-size: 12px;
+  overflow-y: auto;
+  max-height: 100vh;
+  background: #0b0b10;
+  border-left: 1px solid #333;
+}
+.ekd5-flags {
+  display: grid;
+  grid-template-columns: repeat(16, 10px);
+  gap: 2px;
+}
+.ekd5-flag {
+  width: 10px;
+  height: 10px;
+  background: #333;
+  display: inline-block;
+}
+.ekd5-flag.on {
+  background: #ffe08a;
+}

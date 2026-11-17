@@ -9,9 +9,10 @@ const TILES_X = 80;
 const TILES_Y = 50;
 const TILE_COUNT = TILES_X * TILES_Y; // 4000
 
-/** MMAP.E5[v+40](마을 배경)은 8x8 타일 4000장(80x50 순서)이다. 선형으로 읽으면 깨진다. */
-export function decodeTownBg(mmapE5: Uint8Array, v: number): Uint8Array {
-  const entry = load(mmapE5)[v + 40]!;
+/** MMAP.E5[v+40](마을 배경)은 8x8 타일 4000장(80x50 순서)이다. 선형으로 읽으면 깨진다.
+ * entries를 미리 unpack해 뒀다면 반복 호출에서 load()를 다시 돌리지 않도록 이 버전을 쓴다. */
+export function decodeTownBgFromEntries(entries: Uint8Array[], v: number): Uint8Array {
+  const entry = entries[v + 40]!;
   const out = new Uint8Array(BG_W * BG_H);
   for (let k = 0; k < TILE_COUNT; k++) {
     const tx = (k % TILES_X) * TILE;
@@ -25,9 +26,18 @@ export function decodeTownBg(mmapE5: Uint8Array, v: number): Uint8Array {
   return out;
 }
 
+/** 원본 MMAP.E5 바이트에서 바로 꺼내는 버전(테스트·일회성 호출용). 반복 호출 시엔 load() 한 번 + *FromEntries를 쓴다. */
+export function decodeTownBg(mmapE5: Uint8Array, v: number): Uint8Array {
+  return decodeTownBgFromEntries(load(mmapE5), v);
+}
+
+export function decodeLinearBgFromEntries(entries: Uint8Array[], entryIdx: number): Uint8Array {
+  return entries[entryIdx]!.subarray(0, BG_W * BG_H);
+}
+
 /** CG(MMAP[0..39])·중국 전도(MMAP[114])는 선형 640x400. */
 export function decodeLinearBg(mmapE5: Uint8Array, entryIdx: number): Uint8Array {
-  return load(mmapE5)[entryIdx]!.subarray(0, BG_W * BG_H);
+  return decodeLinearBgFromEntries(load(mmapE5), entryIdx);
 }
 
 export interface PmapGrid {
@@ -44,8 +54,8 @@ function u16le(d: Uint8Array, p: number): number {
 
 /** PMAP.E5[v] 파싱. 헤더 u16[8] = {맵번호, W, H, Z, 200, 100, 1, ?}, 칸 0xFFFF=통행 가능.
  * entry는 load()가 돌려주는 subarray라 byteOffset이 짝수가 아닐 수 있어 TypedArray 뷰 대신 수동으로 읽는다. */
-export function parsePmap(pmapE5: Uint8Array, v: number): PmapGrid {
-  const entry = load(pmapE5)[v]!;
+export function parsePmapFromEntries(entries: Uint8Array[], v: number): PmapGrid {
+  const entry = entries[v]!;
   const w = u16le(entry, 2);
   const h = u16le(entry, 4);
   const z = u16le(entry, 6);
@@ -53,6 +63,10 @@ export function parsePmap(pmapE5: Uint8Array, v: number): PmapGrid {
   const blocked = new Uint8Array(n);
   for (let i = 0; i < n; i++) blocked[i] = u16le(entry, 16 + i * 2) === 0xffff ? 0 : 1;
   return { w, h, z, blocked };
+}
+
+export function parsePmap(pmapE5: Uint8Array, v: number): PmapGrid {
+  return parsePmapFromEntries(load(pmapE5), v);
 }
 
 export function isBlocked(grid: PmapGrid, x: number, y: number, z = 0): boolean {
@@ -77,19 +91,27 @@ export function poseFrames(pose: number): number[] {
   return [0];
 }
 
-/** PMAPOBJ.E5[2g]/[2g+1] 에서 48x64 프레임 하나를 꺼낸다. dir 1/3은 좌우 반전. */
-export function personFrame(pmapobjE5: Uint8Array, g: number, dir: Dir, frame: number): Uint8Array {
-  const entries = load(pmapobjE5);
+const PERSON_FRAME_W = 48;
+const PERSON_FRAME_H = 64;
+
+/** PMAPOBJ.E5[2g]/[2g+1] 에서 48x64 프레임 하나를 꺼낸다(entries 미리 unpack된 버전). dir 1/3은 좌우 반전. */
+export function personFrameFromEntries(entries: Uint8Array[], g: number, dir: Dir, frame: number): Uint8Array {
   const entry = dir === 0 || dir === 3 ? entries[2 * g + 1]! : entries[2 * g]!;
-  const FRAME_W = 48;
-  const FRAME_H = 64;
-  const raw = entry.subarray(frame * FRAME_W * FRAME_H, (frame + 1) * FRAME_W * FRAME_H);
+  const raw = entry.subarray(
+    frame * PERSON_FRAME_W * PERSON_FRAME_H,
+    (frame + 1) * PERSON_FRAME_W * PERSON_FRAME_H,
+  );
   if (dir !== 1 && dir !== 3) return raw;
-  const out = new Uint8Array(FRAME_W * FRAME_H);
-  for (let r = 0; r < FRAME_H; r++) {
-    for (let c = 0; c < FRAME_W; c++) out[r * FRAME_W + c] = raw[r * FRAME_W + (FRAME_W - 1 - c)]!;
+  const out = new Uint8Array(PERSON_FRAME_W * PERSON_FRAME_H);
+  for (let r = 0; r < PERSON_FRAME_H; r++) {
+    for (let c = 0; c < PERSON_FRAME_W; c++) out[r * PERSON_FRAME_W + c] = raw[r * PERSON_FRAME_W + (PERSON_FRAME_W - 1 - c)]!;
   }
   return out;
+}
+
+/** 원본 PMAPOBJ.E5 바이트에서 바로 꺼내는 버전(테스트·일회성 호출용). */
+export function personFrame(pmapobjE5: Uint8Array, g: number, dir: Dir, frame: number): Uint8Array {
+  return personFrameFromEntries(load(pmapobjE5), g, dir, frame);
 }
 
 export interface PathStep {

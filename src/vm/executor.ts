@@ -7,9 +7,17 @@ import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 
+export interface DebugHooks {
+  onFile?(name: string): void;
+  onSection?(index: number, total: number): void;
+  onTrigger?(label: string | null): void;
+  onInstr?(instr: Instruction): void;
+}
+
 export interface ExecCtx {
   state: GameState;
   renderer: SceneRenderer;
+  debug?: DebugHooks;
 }
 
 function tagVal(a: Arg): number {
@@ -26,6 +34,7 @@ function tagStr(a: Arg): string {
 export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<void> {
   for (const s of stmts) {
     if (s.kind === 'stmt') {
+      ctx.debug?.onInstr?.(s.instr);
       await execInstr(s.instr, ctx);
       continue;
     }
@@ -212,15 +221,18 @@ export async function runSection(triggers: Trigger[], ctx: ExecCtx): Promise<voi
   }
   for (let i = 0; i < triggers.length; i++) {
     if (!matches[i]) continue;
+    ctx.debug?.onTrigger?.(triggers[i]!.label);
     const stmts = precompileBody(triggers[i]!.body);
     await execStmts(stmts, ctx);
   }
 }
 
 /** R 파일(EEX) 전체를 섹션 순서대로 실행한다. */
-export async function runFile(data: Uint8Array, ctx: ExecCtx): Promise<void> {
+export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string): Promise<void> {
+  if (fileName) ctx.debug?.onFile?.(fileName);
   const offs = sections(data);
   for (let i = 0; i < offs.length; i++) {
+    ctx.debug?.onSection?.(i, offs.length);
     const end = i + 1 < offs.length ? offs[i + 1]! : data.length;
     const trigs = section(data, offs[i]!, end, true);
     await runSection(trigs, ctx);
