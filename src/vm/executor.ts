@@ -48,6 +48,15 @@ export class GameEndSignal {
   }
 }
 
+/**
+ * GAME_OVER(0x0e) 신호. S 파일 COND_DEFEAT 본문에서 END_BATTLE? 바로 뒤에만 나온다(ekd5-analysis.md 4.7
+ * "0x0e GAME_OVER?: 패배 본문에서만 END_BATTLE 뒤 [P]"). 패배 본문 뒤쪽 FLAG_SET/RETURN_TO_GAME이
+ * 실제로도 실행되는지(계속 진행)까지는 정적 분석만으로 확정하지 못했다 — "대부분의 전투에서 패배 = 게임
+ * 오버"라는 원작 통념(과제 지시)에 맞춰, GameEndSignal과 같은 방식으로 실행 스택을 즉시 빠져나가게 했다.
+ * GameEndSignal(진짜 엔딩, 스태프롤)과는 분리해 gameLoop이 "재시작" 선택지를 줄 수 있게 한다.
+ */
+export class BattleDefeatSignal {}
+
 /** 마을 자유 행동 섹션의 입력 처리 핸들: 말 걸기/출진. renderer.enterFreeRoam이 구동한다.
  * 계약: renderer는 sortie()가 끝날 때까지 기다린 뒤에만 enterFreeRoam을 resolve해야 한다. */
 export interface FreeRoamSession extends FreeRoamWaitInfo {
@@ -149,7 +158,8 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       break;
     }
     case 0x0a:
-      state.flags.fill(false);
+      // FLAG_CLEAR_ALL — 확인된 범위(이벤트 플래그 256개)만 지운다(state.ts clearEventFlags 주석 참고).
+      state.clearEventFlags();
       break;
     case 0x3a: {
       // VAR_OP
@@ -291,11 +301,29 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       state.applyPersonEquip(a(0), a(1), a(2), a(3), a(4), a(5));
       break;
     }
+    case 0x0e:
+      // GAME_OVER(COND_DEFEAT 본문, BattleDefeatSignal 주석 참고): 실행 스택을 곧바로 빠져나간다.
+      throw new BattleDefeatSignal();
     case 0x0f:
       // GAME_END(n, `0x417cc6`): 엔딩 n — 실행 스택을 곧바로 빠져나간다.
       state.gameEnded = true;
       state.endingNumber = a(0);
       throw new GameEndSignal(a(0));
+    case 0x19:
+      // BATTLE_CONDITIONS: 전투 전 "승리조건…패배조건" 안내문 — 전투 자체는 스텁이지만 본문은 그대로 보여준다.
+      await renderer.showMessage(s(0));
+      break;
+    case 0x59: {
+      // BATTLE_REWARD(ekd5-analysis.md 4.5 "0x59 BATTLE_REWARD?"): tag4 모드 + (아이템ID tag23, 수량/레벨 tag73) × 3.
+      // 아이템 마스터 연결은 M1 범위 밖이라 ITEM_GET(0x3d)과 같은 수준의 일반 메시지로 대신한다(0xFFFF=빈칸 생략).
+      let gotAny = false;
+      for (let slot = 0; slot < 3; slot++) {
+        const itemId = a(1 + slot * 2);
+        if (itemId !== 0xffff) gotAny = true;
+      }
+      if (gotAny) await renderer.showMessage('전리품을 손에 넣었다!');
+      break;
+    }
     case 0x22:
       // MENU_ENABLE → PLAY_MOVIE(n, `0x4145bd`): AVI 없음 — 짧은 자막으로 대신한다.
       await renderer.playMovie(a(0));

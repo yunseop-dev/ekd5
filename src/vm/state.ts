@@ -50,6 +50,12 @@ export class GameState {
   /** GAME_END(0x0f)의 엔딩 번호. */
   endingNumber: number | null = null;
 
+  /**
+   * 전투 결과(M1 스텁의 승리/패배 선택). S 파일을 실행하기 전에 gameLoop이 채워 넣는다.
+   * COND_VICTORY(0x42)/COND_DEFEAT(0x43, cond.ts)가 이 값을 읽는다. null = 전투 밖(R 파일 실행 중).
+   */
+  battleOutcome: 'win' | 'lose' | null = null;
+
   /** 말 걸기 상태 플래그([0x4baee8].w & 0x20, `0x41a737 Eex_RunTalkTo`). COND_TALK_TO(0x2d) 평가 중에만 true. */
   talkFlag = false;
   /** EEX 변수 1번(`ctx.var[1]`) — 말 건 대상 인물 ID. talkFlag가 true인 동안만 의미 있음. */
@@ -159,6 +165,21 @@ export class GameState {
     if (acv === 1) next.accessoryId = 0;
     else if (acv !== 0) next.accessoryId = acv;
     this.personEquip.set(personId, next);
+  }
+
+  /**
+   * FLAG_CLEAR_ALL(0x0a): 확인된 범위는 "이벤트 플래그 256개"(ekd5-analysis.md 4.5)뿐이다.
+   * `flags` 배열에는 706/707/727/606/607/627/645/835 등 256을 훌쩍 넘는 스토리 플래그도 같은 배열에
+   * 저장해 쓰고 있어서(R_58 엔딩 테스트의 flags[645] 등), 길이 제한 없는 `fill(false)`를 쓰면 JS 배열이
+   * 이미 늘어난 길이(가장 큰 인덱스+1)까지 전부 비워 버려 높은 번호의 스토리 플래그까지 같이 지워진다.
+   * S_06/S_07이 전투 승리 시 706/707을 세팅하고 R_07/R_08이 그 값을 트리거 조건으로 읽는 흐름(Track A 2번)이
+   * FLAG_CLEAR_ALL 뒤에도 살아남아야 하므로, 256개(0~255)로만 범위를 한정한다.
+   * [미확인] 원작이 실제로 256개만 지우는 하나의 배열인지, 아니면 "지역 이벤트 플래그(작은 범위)"와
+   * "스토리 플래그(큰 범위)"가 애초에 별도 저장소인지는 바이너리 동적 검증 없이는 확정할 수 없다 — 여기서는
+   * 후자로 보고 256개만 지우도록 구현했다(그래야 706/707 분기가 실제로 동작한다).
+   */
+  clearEventFlags(): void {
+    for (let i = 0; i < NUM_FLAGS; i++) this.flags[i] = false;
   }
 
   logUnimplemented(op: number, at: number): void {

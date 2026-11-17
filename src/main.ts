@@ -4,13 +4,19 @@ import './app/style.css';
 import { mountDebugPanel } from './app/debugPanel.js';
 import { runGameLoop } from './app/gameLoop.js';
 import { mountStartScreen } from './app/startScreen.js';
-import { PixiRenderer } from './scene/pixiRenderer.js';
+import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
 import { restoreStateForScenarioJump } from './vm/scenarioRestore.js';
 import { GameState } from './vm/state.js';
 
 async function main(): Promise<void> {
   const app = document.getElementById('app');
   if (!app) throw new Error('#app 요소를 찾을 수 없음');
+
+  // 개발 전용: ?fast=20 같은 쿼리로 WAIT/타이핑/걷기 연출을 배속한다(Playwright로 장면을 빠르게 훑어볼 때만).
+  if (import.meta.env.DEV) {
+    const fast = Number(new URLSearchParams(location.search).get('fast'));
+    if (fast > 1) setDevTimeScale(fast);
+  }
 
   const { files, scenarioN } = await mountStartScreen(app);
 
@@ -76,6 +82,8 @@ async function main(): Promise<void> {
       /** 클릭 1회(타자 효과 즉시 완료 또는 다음 대사로 넘김)와 같은 효과. */
       advance: () => (pixiApp.canvas as HTMLCanvasElement).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
       dialogText: () => renderer.debugDialogText(),
+      /** 이름 말풍선(NameTip)이 지금 보이는지(Track A 1번). */
+      hoverTipVisible: () => renderer.debugHoverTipVisible(),
       /** 하단 띠(NARRATION) 상태: { visible, text }. */
       narration: () => renderer.debugNarration(),
     };

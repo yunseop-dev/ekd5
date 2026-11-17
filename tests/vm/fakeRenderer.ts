@@ -15,6 +15,10 @@ export interface FakeRendererOptions {
    * (whole-story 자동 진행·기존 전체 파일 실행 테스트가 이 기본값에 의존한다).
    */
   freeRoamDriver?: (session: FreeRoamSession) => Promise<void>;
+  /** showBattleResultOverlay가 순서대로 돌려줄 결과. 기본은 항상 'win'(기존 동작 유지). */
+  battleResults?: ('win' | 'lose')[];
+  /** showGameOver가 순서대로 돌려줄 선택. 기본은 항상 'quit'(기존 동작 유지 — 즉시 멈춤). */
+  gameOverAnswers?: ('retry' | 'quit')[];
 }
 
 const defaultFreeRoamDriver = async (session: FreeRoamSession): Promise<void> => {
@@ -32,11 +36,17 @@ export class FakeRenderer implements SceneRenderer {
   private readonly freeRoamDriver: (session: FreeRoamSession) => Promise<void>;
   private pendingMoveResolvers: (() => void)[] = [];
   private pendingMovePromises: Promise<void>[] = [];
+  private readonly battleResults: ('win' | 'lose')[];
+  private battleResultIdx = 0;
+  private readonly gameOverAnswers: ('retry' | 'quit')[];
+  private gameOverIdx = 0;
 
   constructor(opts: FakeRendererOptions = {}) {
     this.choiceAnswers = opts.choiceAnswers ?? [];
     this.autoFinishMoves = opts.autoFinishMoves ?? true;
     this.freeRoamDriver = opts.freeRoamDriver ?? defaultFreeRoamDriver;
+    this.battleResults = opts.battleResults ?? [];
+    this.gameOverAnswers = opts.gameOverAnswers ?? [];
   }
 
   private log(method: string, args: unknown[]): void {
@@ -167,9 +177,14 @@ export class FakeRenderer implements SceneRenderer {
   }
   async showBattleResultOverlay(): Promise<'win' | 'lose'> {
     this.log('showBattleResultOverlay', []);
-    return 'win';
+    const result = this.battleResults[this.battleResultIdx] ?? 'win';
+    this.battleResultIdx += 1;
+    return result;
   }
-  showGameOver(): void {
+  async showGameOver(): Promise<'retry' | 'quit'> {
     this.log('showGameOver', []);
+    const answer = this.gameOverAnswers[this.gameOverIdx] ?? 'quit';
+    this.gameOverIdx += 1;
+    return answer;
   }
 }

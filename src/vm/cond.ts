@@ -75,6 +75,10 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
       }
       return false;
     }
+    case 0x42: // COND_VICTORY(ekd5-analysis.md 4.7 7단계: 본문 "적을 전멸시켰다! 우리 군의 승리다!"). gameLoop이 S 파일 실행 전 battleOutcome을 채운다.
+      return state.battleOutcome === 'win';
+    case 0x43: // COND_DEFEAT(본문 "조조는 …에게 패하고 말았다.")
+      return state.battleOutcome === 'lose';
     default:
       state.logUnimplemented(op, at);
       return false;

@@ -17,6 +17,7 @@ import {
   personFrameFromEntries,
   poseFrames,
 } from '../data/town.js';
+import { shouldShowHoverTip } from './hoverTip.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
 import type { FreeRoamSession } from '../vm/executor.js';
@@ -33,8 +34,16 @@ const BG_H = 400;
 const CANVAS_W = 640;
 const CANVAS_H = 480;
 
+/** 개발 전용 연출 배속(main.ts `?fast=`). 1이면 원본과 같은 실시간, 커지면 WAIT/타이핑/걷기 등
+ * 모든 sleep 기반 연출이 그만큼 빨리 끝난다. Playwright 등으로 장면을 빠르게 훑어볼 때만 쓴다 — 실제
+ * 플레이 배속 조절 기능이 아니다. */
+let devTimeScale = 1;
+export function setDevTimeScale(scale: number): void {
+  devTimeScale = Math.max(1, scale);
+}
+
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms / devTimeScale));
 }
 
 /** PMPALET.E5 엔트리(이미 Ls12 unpack됨, B,R,G 3바이트×n) -> RGB[256]. gfx.ts palette()와 같은 변환. */
@@ -109,6 +118,9 @@ export class PixiRenderer implements SceneRenderer {
   private buttonTextureCache = new Map<number, Texture | null>();
   private hoverTipBg = new Graphics();
   private hoverTipText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 13 }) });
+  /** 대사창/선택지/출진 선택/장 전환/엔딩 같은 모달이 떠 있는 동안 1 이상(hoverTip.ts shouldShowHoverTip).
+   * 출진 확정 시 선택 대화상자 안에서 TALK가 또 열리는 것처럼 중첩될 수 있어 카운터로 센다. */
+  private modalDepth = 0;
 
   // ---- 중국 전도 얼굴(0x29~0x2b) ----
   private mapFaceSlots = new Map<number, { sprite: Sprite; x: number; y: number }>();
@@ -157,6 +169,7 @@ export class PixiRenderer implements SceneRenderer {
   // ---- 배경/맵 ----
 
   async sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> {
+    this.hideHoverTip(); // 장면이 새로 그려지는 동안 이전 장면의 인물 위 말풍선이 남아있지 않게 한다(Track A 1번).
     const norm = (v: number) => (v === 0xffff ? 0 : v);
     // 모드 1(중국 전도) 재진입 시 8칸을 비운다(`0x43541a`). 다른 모드로 나갈 때도 배경이 통째로 다시 그려지며
     // 얼굴은 화면에 직접 그려진 것이라 사라진다 — 여기서는 스프라이트 레이어라 같은 효과를 내려면 직접 지워야 한다.
@@ -309,6 +322,7 @@ export class PixiRenderer implements SceneRenderer {
     if (a) a.sprite.destroy();
     this.actors.delete(personId);
     this.activeMoves.delete(personId);
+    this.hideHoverTip(); // 지워진 인물 위에 말풍선이 남아 있을 수 있다(Track A 1번).
   }
 
   private async animateMove(a: ActorVisual, path: { x: number; y: number; dir: Dir }[], finalDir: Dir, token: number): Promise<void> {
@@ -397,6 +411,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   async showDialog(speakerId: number | undefined, speakerName: string, body: string): Promise<void> {
+    this.openModal();
     this.initDialogBox();
     const hasFace = speakerId !== undefined && speakerId !== null;
     // 좌우: ekd5-scene-notes.md 3.1. 왼쪽(1) = 창 x16·얼굴 창+8·이름 창+96·본문 창+112.
@@ -425,6 +440,7 @@ export class PixiRenderer implements SceneRenderer {
     await this.typeInto(this.dialogBody, body);
     await this.waitAdvance();
     this.dialogBox.visible = false;
+    this.closeModal();
   }
 
   /** 개발 전용 디버그 헬퍼(main.ts window.__ekd5)용: 현재 대사창 텍스트. */
@@ -432,7 +448,13 @@ export class PixiRenderer implements SceneRenderer {
     return { name: this.dialogName.text, body: this.dialogBody.text };
   }
 
+  /** 개발 전용 디버그 헬퍼: 인물 이름 말풍선이 지금 보이는지(Track A 1번, Playwright 확인용). */
+  debugHoverTipVisible(): boolean {
+    return this.hoverTipBg.visible && this.hoverTipText.visible;
+  }
+
   async showCenterDialog(body: string): Promise<void> {
+    this.openModal();
     this.initDialogBox();
     this.dialogBg.clear().rect(0, 0, 352, 144).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
     this.dialogBox.position.set(CANVAS_W / 2 - 176, (CANVAS_H - 40 - 90) / 2 - 16);
@@ -443,6 +465,7 @@ export class PixiRenderer implements SceneRenderer {
     await this.typeInto(this.dialogBody, body);
     await this.waitAdvance();
     this.dialogBox.visible = false;
+    this.closeModal();
   }
 
   private narrationText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 24 }) });
@@ -553,6 +576,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** CHAPTER_SCREEN(0x67): "제N장" + 부제. 클릭하거나 약 3초가 지나면 닫힌다. */
   async chapterScreen(chapter: number, subtitle: string): Promise<void> {
+    this.openModal();
     this.initChapterScreen();
     this.chapterScreenTitle.text = `제${chapter}장`;
     this.chapterScreenSubtitle.text = subtitle;
@@ -563,6 +587,7 @@ export class PixiRenderer implements SceneRenderer {
       await sleep(16);
     }
     this.chapterScreenBox.visible = false;
+    this.closeModal();
   }
 
   // ---- 선택지 ----
@@ -593,6 +618,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   async showChoice(lines: string[], speakerId: number): Promise<number> {
+    this.openModal();
     this.initChoice();
     for (const l of this.choiceLabels) l.destroy();
     this.choiceLabels = [];
@@ -620,6 +646,7 @@ export class PixiRenderer implements SceneRenderer {
     });
     const idx = await result;
     this.choiceBox.visible = false;
+    this.closeModal();
     return idx;
   }
 
@@ -778,6 +805,7 @@ export class PixiRenderer implements SceneRenderer {
   /** SORTIE_DLG(0x06): 표시(오른쪽→왼쪽 200ms 간격으로 나타남) 또는 제거. */
   async setTownPanel(visible: boolean, _maxCount: number, forced: number[], _excluded: number[]): Promise<void> {
     this.sortieForcedIds = forced;
+    this.hideHoverTip(); // 패널이 사라지거나(히트 테스트 자체가 꺼짐) 새로 뜨는 중에는 말풍선을 보여주지 않는다(Track A 1번).
     if (!visible) {
       this.townPanelVisible = false;
       this.townPanelContainer.removeChildren();
@@ -812,6 +840,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 출진 버튼 → "장수 선택"(결정/취소). 결정이면 session.sortie()까지 기다려 enterFreeRoam을 resolve한다. */
   private async openSortieDialog(): Promise<void> {
     if (!this.freeRoamSession) return;
+    this.openModal();
     this.townPanelContainer.eventMode = 'none';
     const overlay = new Container();
     const bg = new Graphics().rect(0, 0, 320, 220).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
@@ -839,11 +868,13 @@ export class PixiRenderer implements SceneRenderer {
     overlay.destroy({ children: true });
     if (!decided) {
       this.townPanelContainer.eventMode = 'static';
+      this.closeModal();
       return;
     }
     const session = this.freeRoamSession;
     this.freeRoamSession = null;
     await session!.sortie();
+    this.closeModal();
     this.freeRoamResolve?.();
     this.freeRoamResolve = null;
   }
@@ -864,7 +895,23 @@ export class PixiRenderer implements SceneRenderer {
     return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
   }
 
-  /** 48×64 사각형 히트 테스트, 앞쪽(zIndex 큰 쪽)부터. 버튼판이 떠 있을 때만 한다(`0x42c484`). 조조(0)는 제외. */
+  /** 모달을 여는 쪽에서 호출: 다음 mousemove를 기다리지 않고 즉시 이름 말풍선을 숨긴다(Track A 1번). */
+  private hideHoverTip(): void {
+    this.hoverTipBg.visible = false;
+    this.hoverTipText.visible = false;
+  }
+
+  /** 대사창/선택지/출진 선택/장 전환/엔딩 같은 모달을 열 때 호출(중첩 가능 — 카운터를 올린다). */
+  private openModal(): void {
+    this.modalDepth += 1;
+    this.hideHoverTip();
+  }
+
+  private closeModal(): void {
+    this.modalDepth = Math.max(0, this.modalDepth - 1);
+  }
+
+  /** 48×64 사각형 히트 테스트, 앞쪽(zIndex 큰 쪽)부터. 말풍선 표시 여부는 hoverTip.ts(순수 로직)가 정한다. */
   private hitTestActorAtStage(x: number, y: number): number | null {
     if (!this.townPanelVisible) return null;
     let best: { id: number; z: number } | null = null;
@@ -876,7 +923,9 @@ export class PixiRenderer implements SceneRenderer {
         if (!best || a.sprite.zIndex > best.z) best = { id, z: a.sprite.zIndex };
       }
     }
-    return best?.id ?? null;
+    const candidate = best?.id ?? null;
+    const show = shouldShowHoverTip({ townPanelVisible: this.townPanelVisible, modalOpen: this.modalDepth > 0, hoveredPersonId: candidate });
+    return show ? candidate : null;
   }
 
   private handleTownPointerMove(e: PointerEvent): void {
@@ -981,6 +1030,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** GAME_END(0x0f): 엔딩 화면 + "타이틀로" 버튼(실제 AVI·스태프롤은 M1 범위 밖 — 버튼은 새로고침으로 대신한다). */
   async showEnding(n: number): Promise<void> {
+    this.openModal(); // 새로고침으로 끝나 closeModal은 필요 없다.
     const overlay = new Container();
     const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000, alpha: 0.92 });
     const title = new Text({ text: `엔딩 ${n}`, style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 28, fontWeight: 'bold' }) });
@@ -1004,6 +1054,7 @@ export class PixiRenderer implements SceneRenderer {
   // ---- 전투(스텁) ----
 
   async showBattleResultOverlay(): Promise<'win' | 'lose'> {
+    this.openModal();
     const overlay = new Container();
     const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000, alpha: 0.85 });
     const title = new Text({ text: '전투 결과 (M1 스텁)', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 20 }) });
@@ -1023,16 +1074,35 @@ export class PixiRenderer implements SceneRenderer {
       loseBtn.on('pointerdown', () => resolve('lose'));
     });
     overlay.destroy({ children: true });
+    this.closeModal();
     return result;
   }
 
-  showGameOver(): void {
+  /** GAME_OVER(0x0e, BattleDefeatSignal): "재시작"(같은 전투 스텁을 다시 선택) 또는 "그만두기"(halt). */
+  async showGameOver(): Promise<'retry' | 'quit'> {
+    this.openModal();
     const overlay = new Container();
     const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x200000, alpha: 0.9 });
     const title = new Text({ text: 'GAME OVER', style: new TextStyle({ fill: 0xff4040, fontFamily, fontSize: 28 }) });
-    title.position.set(CANVAS_W / 2 - 90, 220);
-    overlay.addChild(bg, title);
+    title.anchor.set(0.5);
+    title.position.set(CANVAS_W / 2, 200);
+    const retryBtn = new Text({ text: '[ 재시작 ]', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 18 }) });
+    retryBtn.position.set(CANVAS_W / 2 - 100, 260);
+    retryBtn.eventMode = 'static';
+    retryBtn.cursor = 'pointer';
+    const quitBtn = new Text({ text: '[ 그만두기 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 18 }) });
+    quitBtn.position.set(CANVAS_W / 2 + 20, 260);
+    quitBtn.eventMode = 'static';
+    quitBtn.cursor = 'pointer';
+    overlay.addChild(bg, title, retryBtn, quitBtn);
     this.app.stage.addChild(overlay);
+    const result = await new Promise<'retry' | 'quit'>((resolve) => {
+      retryBtn.on('pointerdown', () => resolve('retry'));
+      quitBtn.on('pointerdown', () => resolve('quit'));
+    });
+    overlay.destroy({ children: true });
+    this.closeModal();
+    return result;
   }
 }
 
