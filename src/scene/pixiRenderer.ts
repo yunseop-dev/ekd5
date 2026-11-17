@@ -2547,19 +2547,45 @@ export class PixiRenderer implements SceneRenderer {
     this.battleRangeGfx.clear();
     ui.mode = 'busy';
     this.updateBattleHud();
-    const caster = s.units[casterSlot]!;
     const tactic = s.getTactics()[tacticId];
     const g = s.grid;
     const areaCells = g && tactic ? effectAreaCells(tactic.areaPattern, cx, cy, g.w, g.h) : [{ x: cx, y: cy }];
-    const dir = facingToward(caster.x, caster.y, cx, cy);
-    if (dir !== null) s.setDir(casterSlot, dir);
-    await this.battleScrollTo(caster.x, caster.y);
-    await this.battleUnitAnim(casterSlot, 5); // 책략 자세(무기/부채를 듦)
     const result = resolveTacticCast(s, casterSlot, tacticId, areaCells, s.rng);
-    await this.playTacticResult(result, tactic?.animation ?? null);
-    await this.reportTacticLevelUps(result);
+    await this.playTacticCast(casterSlot, { x: cx, y: cy }, tactic, result);
     ui.pendingWait = casterSlot;
     this.updateBattleHud();
+  }
+
+  /**
+   * 책략 캐스트 연출 공통부(player·AI 둘 다 거친다 — AI 가 balance 병합 후 책략을 "실행"만 하고 화면에 아무
+   * 것도 보여주지 않던 문제[§1]를 이 공용 경로로 고친다). 순서: 바라보기 → 사정/효과 범위 깜빡임(range/area
+   * flash) → 책략 자세 → MEFF·수치(playTacticResult, 상태 아이콘·사망/퇴각 포함) → 레벨업 안내.
+   */
+  private async playTacticCast(
+    casterSlot: number,
+    center: { x: number; y: number },
+    tactic: { areaPattern: number; rangePattern: number; animation: number } | undefined,
+    result: TacticCastResult,
+  ): Promise<void> {
+    const s = this.battleSession;
+    if (!s) return;
+    const caster = s.units[casterSlot];
+    const g = s.grid;
+    if (caster) {
+      const dir = facingToward(caster.x, caster.y, center.x, center.y);
+      if (dir !== null) s.setDir(casterSlot, dir);
+      await this.battleScrollTo(caster.x, caster.y);
+    }
+    if (g && tactic && this.battleViewVisible) {
+      const rangeCells = caster ? attackCells(tactic.rangePattern, caster.x, caster.y, g.w, g.h) : [];
+      const areaCells = effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h);
+      this.drawBattleRange([...rangeCells, ...areaCells], 'tactic', center);
+      await sleep(220 / devTimeScale);
+      this.battleRangeGfx.clear();
+    }
+    if (caster) await this.battleUnitAnim(casterSlot, 5); // 책략 자세(무기/부채를 듦)
+    await this.playTacticResult(result, tactic?.animation ?? null);
+    await this.reportTacticLevelUps(result);
   }
 
   /** 도구 사용 → 결과 표시 → 행동 끝. */
@@ -2578,6 +2604,10 @@ export class PixiRenderer implements SceneRenderer {
       if (res.healedMp > 0) this.spawnBattleFloatText(target.x, target.y, `MP+${res.healedMp}`, 0x60a5fa);
       if (res.clearedAilments) this.spawnBattleFloatText(target.x, target.y, '회복!', 0xffffff);
       if (res.levelUps > 0) await this.showMessage(`${this.state.personName(target.personId)}의 레벨이 올랐습니다!`);
+      if (res.classUpTo !== null) {
+        this.spawnBattleFloatText(target.x, target.y, '클래스 업!', 0xffe08a);
+        await this.showMessage(`${this.state.personName(target.personId)}의 병과가 올랐습니다!`);
+      }
     }
     ui.pendingWait = userSlot;
     this.updateBattleHud();
@@ -2801,6 +2831,11 @@ export class PixiRenderer implements SceneRenderer {
         onAttack: async (result) => {
           await this.playAttackResult(result);
           await this.reportAttackLevelUps(result);
+        },
+        onTactic: async (result, center) => {
+          if (!this.battleViewVisible) return;
+          const tactic = session.getTactics()[result.tacticId];
+          await this.playTacticCast(result.casterSlot, center, tactic, result);
         },
         onUnitActed: async () => {
           if (!this.battleAiFastForward && this.battleViewVisible) await sleep(150 / devTimeScale);

@@ -7,6 +7,7 @@ import { resolveItemUse, resolveTacticCast, runAiPhase } from '../../src/battle/
 import { Rng } from '../../src/battle/rng.js';
 import { BattleSession } from '../../src/battle/session.js';
 import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
+import { FakeRenderer } from '../vm/fakeRenderer.js';
 
 function flatMap(w: number, h: number) {
   return { w, h, terrain: new Uint8Array(w * h).fill(0) };
@@ -173,5 +174,45 @@ describe('runAiPhase(AI 페이즈 실행 조립)', () => {
     expect(enemy.y).toBe(2);
     expect(target.hp).toBe(hpBefore);
     expect(enemy.actionDone).toBe(true); // 혼란도 "행동"으로 처리해 끝낸다(wait).
+  });
+
+  it('공격 불가 병과(attackRange 11)가 책략을 쓰면 onTactic 훅이 결과+중심 칸과 함께 불린다(§1 AI 책략 연출 — 렌더러가 이 훅으로 MEFF 를 건다)', async () => {
+    // 병과 attackRange=11(공격 불가 패턴, attackRange.ts PATTERNS[11]=[])로 둬서 AI가 공격이 아니라
+    // 책략을 고르게 만든다(이 병과는 공격 자체가 불가능하므로 bestAttackFromCells 는 항상 null).
+    const magicClass: Class = { move: 4, attackRange: 11, growth: [3, 3, 3, 3, 3, 5, 1], equip: new Array(18).fill(0) };
+    const classes: Class[] = new Array(53).fill(null).map(() => CLASS);
+    classes[24] = magicClass; // 책사 계열(family 8 = classId/3===8)
+    const t = tactic({ effectType: 0, mpCost: 6, rangePattern: 13, areaPattern: 0, animation: 7, learnLevel: new Array(53).fill(0).map((_, i) => (i === 24 ? 1 : 0)) });
+    const persons: Person[] = [{ ...person([40, 40, 80, 80, 80]), classId: 24 }, person([40, 40, 10, 10, 10])];
+    const records = Array.from({ length: 115 }, () => emptyDeployRecord());
+    records[0] = { ...emptyDeployRecord(), personId: 0, x: 5, y: 5, faction: Faction.Enemy, aiMode: 1 };
+    records[1] = { ...emptyDeployRecord(), personId: 1, x: 5, y: 7, faction: Faction.Player };
+    const s = BattleSession.create({
+      records,
+      setup: { turnLimit: 20, levelOffsetTag: 0, enemyLeader: null, allyLeader: null, climate: 0, weatherStage: 1 },
+      mapIndex: 0,
+      grid: flatMap(10, 10),
+      persons,
+      classes,
+      moveTable: MOVE_TABLE,
+      items: [],
+      tactics: [t],
+    });
+    const caster = s.unitOfPerson(0)!;
+    const target = s.unitOfPerson(1)!;
+    const hpBefore = target.hp;
+    // pixiRenderer.runBattleAiPhase 가 실제로 거는 것과 같은 모양의 훅: onTactic → 렌더러 effect 호출.
+    const renderer = new FakeRenderer();
+    const tacticCalls: { center: { x: number; y: number } }[] = [];
+    await runAiPhase(s, 'enemy', {
+      onTactic: (_result, center) => {
+        tacticCalls.push({ center });
+        renderer.battleEffect(t.animation, center.x, center.y);
+      },
+    });
+    expect(tacticCalls).toHaveLength(1); // onTactic 훅이 불렸다(center 포함).
+    expect(renderer.calls.some((c) => c.method === 'battleEffect')).toBe(true); // 렌더러 effect 호출까지 이어졌다.
+    expect(target.hp).toBeLessThan(hpBefore); // 실제로 책략이 적용됐다(resolveTacticCast 가 상태를 바꿨다).
+    expect(caster.actionDone).toBe(true);
   });
 });
