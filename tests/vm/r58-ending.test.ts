@@ -1,9 +1,10 @@
 // R_58 "종결" 엔딩: 간웅도 >=85 / <85 에 따라 COND_VAR(0x37) IF가 다른 블록으로 들어가는지 검증.
 // ekd5-analysis.md 3.8: "85 이상이면 황제 즉위 엔딩, 85 미만이면 능신 엔딩".
+// 트리거2(flag645 off)는 역사 루트(S_45)를 거치지 않은 가상 루트가 도달하는 엔딩이다(§4.8.1 #18) — GAME_END(2).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { section, sections } from '../../src/data/eex.js';
-import { GameEndSignal, runSection } from '../../src/vm/executor.js';
+import { GameEndSignal, runFile, runSection } from '../../src/vm/executor.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from './fakeRenderer.js';
@@ -61,5 +62,21 @@ describe.skipIf(!hasDataDir)('R_58 엔딩 분기(간웅도)', () => {
     const { renderer } = await runEndingTrigger(85);
     const joined = renderer.dialogTexts.join('\n');
     expect(joined).toContain('……알겠습니다.');
+  });
+
+  it('flag645 off(가상 루트, S_45를 거치지 않음) → 트리거2가 적용돼 GAME_END(2)로 끝난다(간웅도는 더 이상 보지 않는다)', async () => {
+    // §4.8.1 #17/#18: 645 on/off는 서로 배타적이라 섹션 안에서 트리거1·2 중 정확히 하나만 조건을 만족한다.
+    const state = new GameState();
+    state.flags[645] = false;
+    state.kanyuudo = 90; // 간웅도가 높아도(가상 루트는 R_32 이후 간웅도를 전혀 바꾸지 않지만) 645 off면 무관하다
+    const renderer = new FakeRenderer({});
+    await expect(runFile(readR58(), { state, renderer }, 'R_58.EEX')).rejects.toMatchObject({ n: 2 });
+  });
+
+  it('flag645 on이면(역사 루트) 트리거2(off{645})는 발동하지 않는다 — 트리거1만 적용된다', async () => {
+    const { renderer } = await runEndingTrigger(90);
+    // 트리거2 본문(오장원 마왕 제갈량 대사)은 실행되지 않아야 한다.
+    const joined = renderer.dialogTexts.join('\n');
+    expect(joined).not.toContain('마왕은 쓰러뜨렸습니다');
   });
 });
