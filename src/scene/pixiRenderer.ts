@@ -15,6 +15,7 @@ import {
   personFrameFromEntries,
   poseFrames,
 } from '../data/town.js';
+import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
 import type { GameState } from '../vm/state.js';
 
@@ -382,22 +383,40 @@ export class PixiRenderer implements SceneRenderer {
     this.uiLayer.addChild(this.narrationBg, this.narrationText);
   }
 
+  /**
+   * NARRATION(0x2c) 띠 한 번. 원본 0x43498f Narration_Print(ekd5-scene-notes.md 3.3.1):
+   * - 줄바꿈 ≠ 0 → 먼저 다음 줄(y += 24)
+   * - 이어쓰기 = 0, 또는 줄바꿈 뒤 y ≥ 440(4번째 줄) → 띠를 빈 상태로 되돌리고 첫 줄부터
+   * - 본문 안 \n은 줄만 바꾼다(넘침 검사 없음). 띠는 3줄(y 368/392/416)만 보인다.
+   * 띠 자체는 여기서 지우지 않는다 — SCENE_SETUP(clearNarration)까지 남는다.
+   */
   async narrationBand(text: string, continuation: boolean, linebreak: boolean, wait: boolean): Promise<void> {
     this.initNarration();
     this.narrationBg.visible = true;
-    if (!continuation) this.narrationLines = [''];
-    if (linebreak) this.narrationLines.push('');
+    this.narrationText.visible = true;
+    this.narrationLines = narrationStart(this.narrationLines, continuation, linebreak);
+    this.narrationText.text = narrationVisibleText(this.narrationLines);
     const startSeq = this.clickSeq;
     for (const ch of text.replace(/\\n/g, '\n')) {
-      if (ch === '\n') {
-        this.narrationLines.push('');
-      } else {
-        this.narrationLines[this.narrationLines.length - 1] += ch;
-        if (this.clickSeq === startSeq) await sleep(TYPE_MS);
-      }
-      this.narrationText.text = this.narrationLines.slice(-3).join('\n');
+      narrationPutChar(this.narrationLines, ch);
+      if (ch !== '\n' && this.clickSeq === startSeq) await sleep(TYPE_MS);
+      this.narrationText.text = narrationVisibleText(this.narrationLines);
     }
     if (wait) await this.waitAdvance();
+  }
+
+  /** 띠·글자를 지우고 커서를 첫 줄로. 원본은 SCENE_SETUP이 장면 모드 루프를 다시 들어가며 화면을 새로 그릴 때 사라진다. */
+  clearNarration(): void {
+    this.narrationLines = [''];
+    if (!this.narrationInit) return;
+    this.narrationBg.visible = false;
+    this.narrationText.visible = false;
+    this.narrationText.text = '';
+  }
+
+  /** 개발 전용 디버그 헬퍼(main.ts window.__ekd5)용: 하단 띠 상태. */
+  debugNarration(): { visible: boolean; text: string } {
+    return { visible: this.narrationInit && this.narrationBg.visible, text: this.narrationInit && this.narrationText.visible ? this.narrationText.text : '' };
   }
 
   private captionText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });

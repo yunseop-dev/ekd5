@@ -109,6 +109,9 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
     case 0x27: {
       // SCENE_SETUP
       const mode = a(0);
+      // 원본: SCENE_SETUP → 0x40bfb0이 모드를 바꾸고 해석 루프를 빠져나가 0x42e7e3 모드 루프가 장면을 새로 그린다.
+      // 모드 1은 0x4354b0 → 0x43541a가 띠 커서·첫 호출 플래그도 초기화한다. NARRATION 띠는 이때 사라진다.
+      renderer.clearNarration();
       await renderer.sceneSetup(mode, [a(1), a(2), a(3), a(4)]);
       break;
     }
@@ -245,4 +248,6 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
     const trigs = section(data, offs[i]!, end, true);
     await runSection(trigs, ctx);
   }
+  // 파일이 띠를 남긴 채 끝나는 경우(R_25: NARRATION 뒤 바로 END). 원본은 다음 장면이 화면을 새로 그린다 [추정].
+  ctx.renderer.clearNarration();
 }

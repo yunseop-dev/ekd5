@@ -36,6 +36,9 @@ export class FakeRenderer implements SceneRenderer {
     this.log('narrationBand', [text, continuation, linebreak, wait]);
     this.dialogTexts.push(text);
   }
+  clearNarration(): void {
+    this.log('clearNarration', []);
+  }
   async placeCaption(text: string): Promise<void> {
     this.log('placeCaption', [text]);
   }

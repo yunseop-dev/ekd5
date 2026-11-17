@@ -76,6 +76,8 @@ async function main(): Promise<void> {
       /** 클릭 1회(타자 효과 즉시 완료 또는 다음 대사로 넘김)와 같은 효과. */
       advance: () => (pixiApp.canvas as HTMLCanvasElement).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
       dialogText: () => renderer.debugDialogText(),
+      /** 하단 띠(NARRATION) 상태: { visible, text }. */
+      narration: () => renderer.debugNarration(),
     };
   }
 }

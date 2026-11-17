@@ -11,6 +11,8 @@ export interface SceneRenderer {
   showCenterDialog(body: string): Promise<void>;
   /** 하단 띠 내레이션(NARRATION 0x2c). */
   narrationBand(text: string, continuation: boolean, linebreak: boolean, wait: boolean): Promise<void>;
+  /** 하단 띠를 지운다. 원본은 띠를 화면에 직접 그리고 SCENE_SETUP(장면 다시 그리기) 때 사라진다(ekd5-scene-notes.md 3.3.1). */
+  clearNarration(): void;
   /** 장소 자막(0x17). */
   placeCaption(text: string): Promise<void>;
   /** 장 제목(0x18, CHAPTER_TITLE) — 장면별 소제목("조조 거병" 등). */
