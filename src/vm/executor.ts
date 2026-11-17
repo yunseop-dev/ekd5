@@ -435,8 +435,8 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       break;
     default:
       // 전투 설정/유닛 조작(0x44~0x54, battleOps.ts), 전투 연출(0x4f·0x50·0x21·0x4d·0x6b·0x5c, battleFx.ts),
-      // 일기토(0x5f~0x66·0x68, duelOps.ts). 그 밖(0x51 UNITS_AFTER_BATTLE?, 0x55, 0x58 MAP_OBJECT2, 0x5a/0x5b/0x5d, 0x6a)은
-      // 아직 모델/화면이 없어 이름과 함께 미구현 로그만 남긴다.
+      // 일기토(0x5f~0x66·0x68, duelOps.ts), 기타(0x51·0x55·0x58·0x5a·0x5b·0x5d·0x6a, battleMiscOps.ts).
+      // 그 밖은 이름과 함께 미구현 로그만 남긴다.
       if (execBattleOp(op, args, state)) break;
       if (await execBattleFxOp(op, args, state, renderer)) break;
       if (await execDuelOp(op, args, state, renderer)) break;
