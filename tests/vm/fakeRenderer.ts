@@ -32,6 +32,11 @@ export interface FakeRendererOptions {
    * 바꾸고 `await controls.unitActionDone()` 으로 트리거 검사를 돌리는 식. 그냥 resolve 하면 "턴 종료".
    */
   battleDriver?: (session: BattleSession, controls: BattlePhaseControls) => Promise<void>;
+  /**
+   * AI 페이즈 구동(phase 2b, 헤드리스 실전투 AI 시나리오용). 주면 session.finishAiUnits 대신 매 AI 페이즈마다
+   * 불린다 — 보통 battleActions.runAiPhase(session, kind, hooks) 를 그대로 불러 실전 AI 를 돌리는 식.
+   */
+  battleAiDriver?: (session: BattleSession, kind: 'ally' | 'enemy', controls: BattlePhaseControls) => Promise<void>;
   /** showGameOver가 순서대로 돌려줄 선택. 기본은 항상 'quit'(기존 동작 유지 — 즉시 멈춤). */
   gameOverAnswers?: ('retry' | 'quit')[];
 }
@@ -57,6 +62,7 @@ export class FakeRenderer implements SceneRenderer {
   private readonly gameOverAnswers: ('retry' | 'quit')[];
   private gameOverIdx = 0;
   private readonly battleDriver: ((session: BattleSession, controls: BattlePhaseControls) => Promise<void>) | null;
+  private readonly battleAiDriver: ((session: BattleSession, kind: 'ally' | 'enemy', controls: BattlePhaseControls) => Promise<void>) | null;
 
   constructor(opts: FakeRendererOptions = {}) {
     this.choiceAnswers = opts.choiceAnswers ?? [];
@@ -66,6 +72,7 @@ export class FakeRenderer implements SceneRenderer {
     this.battleResults = opts.battleResults ?? [];
     this.gameOverAnswers = opts.gameOverAnswers ?? [];
     this.battleDriver = opts.battleDriver ?? null;
+    this.battleAiDriver = opts.battleAiDriver ?? null;
   }
 
   private log(method: string, args: unknown[]): void {
@@ -220,8 +227,12 @@ export class FakeRenderer implements SceneRenderer {
     // 기본: 유닛은 아무도 움직이지 않고 "즉시 승리/패배"(기존 테스트가 기대하는 항상 승리 진행).
     controls.forceOutcome(this.nextBattleResult());
   }
-  async runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, _controls: BattlePhaseControls): Promise<void> {
+  async runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, controls: BattlePhaseControls): Promise<void> {
     this.log('runBattleAiPhase', [kind, session.turn]);
+    if (this.battleAiDriver) {
+      await this.battleAiDriver(session, kind, controls);
+      return;
+    }
     session.finishAiUnits(kind);
   }
   async battleScrollTo(x: number, y: number): Promise<void> {

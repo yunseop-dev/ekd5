@@ -3,9 +3,11 @@
 // 스크립트 레이어(src/vm/executor.ts)가 戦前処理 op(0x44~0x4e)로 DeployRecord[] 를 채운 뒤 BattleSession.create()로
 // 굳히고, 전투 루프(runBattleSection)와 화면(SceneRenderer.runBattlePlayerPhase 등)이 이 객체 하나를 함께 본다.
 import type { BattleGrid } from '../data/battleMap.js';
-import type { Class, Item, MoveRow, Person } from '../data/master.js';
+import type { Class, Item, MoveRow, Person, Tactic } from '../data/master.js';
+import { EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { buildEquipment, equipBonus } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
+import { Rng } from './rng.js';
 import { baseLevel, effectiveMovePower, initUnit, unitLevel } from './stats.js';
 import {
   ALLY_NPC_SLOT_END,
@@ -27,6 +29,12 @@ import {
   scriptDirToRuntime,
 } from './types.js';
 import { type Rect, countUnits, forceRetreatAllies, isDefeat, isVictory } from './victory.js';
+
+/** 레벨업/경험치 영속화용 스냅샷(장수 ID → 레벨·경험치). GameState 가 전투 사이에 들고 다닌다. */
+export interface PersonProgress {
+  level: number;
+  exp: number;
+}
 
 /** 전투 결과(전투 상태 B+1). 0 진행, 2 승리/종료, 3 패배(map 노트 0.6). */
 export const BattleResult = {
@@ -56,6 +64,24 @@ export interface BattleSessionInit {
   moveTable: readonly MoveRow[];
   /** 아이템 표(phase 2a 추가). 생략하면 장비 보정 없이(아이템 없음) 유닛을 만든다(기존 호출부 호환). */
   items?: readonly Item[];
+  /** 책략 표(phase 2b 추가). 생략하면 책략을 쓸 수 없다(테스트 호환). */
+  tactics?: readonly Tactic[];
+  /**
+   * 이전 전투에서 넘어온 장수 레벨·경험치(phase 2b, GameState.personProgress). 있으면 아군 출진 슬롯의
+   * 마스터 레벨/경험치 대신 이 값을 쓴다 — 전투 밖 레벨업 저장소가 없으므로 이 방식으로 영속화한다.
+   */
+  progress?: ReadonlyMap<number, PersonProgress>;
+  /**
+   * RNG 시드. 생략하면 Date.now()와 맵 번호를 섞은 값(비결정적, 실전투 기본값) — 원작이 시드를 언제 처음
+   * 넣는지는 노트에 없어([미확인]) 매 전투 "새로 섞는" 쪽을 택했다. 테스트는 명시해 재현한다.
+   */
+  seed?: number;
+  /**
+   * 파티 공용 창고(GameState.itemBag)를 **참조로** 그대로 받는다(복사 아님) — 도구 메뉴에서 쓴 소모품이
+   * 전투가 끝난 뒤에도 실제로 줄어들어 있어야 한다(battleOps.ts finalizeBattle 이 넘긴다). 생략하면
+   * (테스트 등) 전투 전용 빈 주머니를 새로 만든다 — 그 경우 소비는 이 세션 밖으로 전달되지 않는다.
+   */
+  partyBag?: Map<number, number>;
 }
 
 /** 마스터 데이터가 없을 때 쓰는 자리표시 HP(유닛이 "살아 있게"만 한다 — COND_PERSON_STAT HP==0 오발동 방지). */
@@ -109,6 +135,19 @@ export class BattleSession {
   private readonly moveTable: readonly MoveRow[];
   /** 아이템 표(phase 2a 추가). combat.ts/tactics.ts/ai.ts 가 getClasses()/getItems()/getMoveTable() 로 읽는다. */
   private readonly items: readonly Item[];
+  /** 책략 표(phase 2b 추가). */
+  private readonly tactics: readonly Tactic[];
+  /**
+   * 전투 하나당 Rng 인스턴스 하나(phase 2b, rng.ts 조립 힌트). combat.ts/tactics.ts/ai.ts 호출이 전부 이
+   * 인스턴스를 공유해 원작의 "전역 시드 하나"와 같은 소비 순서를 낸다.
+   */
+  readonly rng: Rng;
+  /**
+   * 전투용 소모품 주머니(phase 2b, 도구 메뉴). init.partyBag 이 있으면 그 Map 을 그대로(참조로) 쓴다 —
+   * 전투 중 소비가 GameState.itemBag(파티 공용 창고)에 그대로 반영된다. 없으면(테스트 등) 전투 전용
+   * 빈 Map 을 새로 만든다. key = 아이템 인덱스, value = 남은 개수.
+   */
+  readonly itemBag: Map<number, number>;
 
   private constructor(init: BattleSessionInit, units: BattleUnit[], L0: number) {
     this.units = units;
@@ -119,7 +158,11 @@ export class BattleSession {
     this.classes = init.classes;
     this.moveTable = init.moveTable;
     this.items = init.items ?? [];
+    this.tactics = init.tactics ?? [];
     this.baseLevel = L0;
+    const seed = init.seed ?? ((Date.now() ^ (init.mapIndex * 2654435761)) >>> 0);
+    this.rng = new Rng(seed);
+    this.itemBag = init.partyBag ?? new Map<number, number>();
   }
 
   // ---- 전투 로직(phase 2a: combat.ts/tactics.ts/ai.ts)용 마스터 데이터 접근자 ----
@@ -132,6 +175,31 @@ export class BattleSession {
   getMoveTable(): readonly MoveRow[] {
     return this.moveTable;
   }
+  getTactics(): readonly Tactic[] {
+    return this.tactics;
+  }
+
+  /** 주머니에서 아이템 하나를 쓴다(수량 1 감소). 없으면 false. */
+  useBagItem(itemId: number): boolean {
+    const n = this.itemBag.get(itemId) ?? 0;
+    if (n <= 0) return false;
+    this.itemBag.set(itemId, n - 1);
+    return true;
+  }
+
+  /**
+   * 레벨업 영속화 스냅샷(장수 ID ≤ 25, formula-notes 0.6 경험치 대상): 이번 전투에서 레벨업한 유닛만이 아니라
+   * 전투에 있던 전원을 돌려준다(호출부가 GameState.personProgress 에 병합 — exp.ts addExp() 가 이미 가드하므로
+   * 레벨업 불가 대상은 애초에 안 들어온다).
+   */
+  progressSnapshot(): [number, PersonProgress][] {
+    const out: [number, PersonProgress][] = [];
+    for (const u of this.units) {
+      if (u.personId === NO_PERSON || u.personId > EXP_ELIGIBLE_MAX_ID) continue;
+      out.push([u.personId, { level: u.level, exp: u.exp }]);
+    }
+    return out;
+  }
 
   /**
    * 배치 레코드 115개 → 런타임 유닛(0x44ecdc). 진영 비트 0(아군) 레코드는 런타임 슬롯 0부터, 우군은 15부터,
@@ -140,12 +208,13 @@ export class BattleSession {
    */
   static create(init: BattleSessionInit): BattleSession {
     const { records, persons, classes } = init;
+    const progress = init.progress;
     const sortieLevels: number[] = [];
     for (let i = 0; i < SORTIE_SLOT_END; i++) {
       const r = records[i];
       if (!r || r.personId === NO_PERSON) continue;
-      // 추정: 레벨업 상태 저장소가 아직 없어 출진 장수 레벨 = 마스터 기본 레벨로 근사한다.
-      sortieLevels.push(persons[r.personId]?.level ?? 1);
+      // phase 2b: 이전 전투에서 넘어온 레벨(progress)이 있으면 그걸, 없으면 마스터 기본 레벨로 근사한다.
+      sortieLevels.push(progress?.get(r.personId)?.level ?? persons[r.personId]?.level ?? 1);
     }
     const L0 = baseLevel(sortieLevels, init.setup.levelOffsetTag);
 
@@ -168,10 +237,12 @@ export class BattleSession {
       }
       const playerSlot = slot < SORTIE_SLOT_END;
       const person = persons[rec.personId];
-      const level = playerSlot ? (person?.level ?? 1) : unitLevel(L0, rec.relLevel);
+      const prog = playerSlot ? progress?.get(rec.personId) : undefined;
+      const level = playerSlot ? (prog?.level ?? person?.level ?? 1) : unitLevel(L0, rec.relLevel);
       let unit: BattleUnit;
       if (person && classes[person.classId]) {
         unit = initUnit({ slot, rec, person, classes, level, items: init.items });
+        if (prog) unit.exp = prog.exp; // phase 2b: 영속화된 경험치(레벨은 이미 initUnit 에 반영됨).
       } else {
         // 마스터가 없거나(헤드리스 테스트) 병과 표가 없으면 HP/MP 를 자리표시 값으로 둔다.
         unit = {
