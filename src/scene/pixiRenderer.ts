@@ -41,7 +41,9 @@ import {
   unitStillFrame,
   unitWalkFrame,
 } from './battleView.js';
+import { BattleFxView } from './battleFxView.js';
 import { shouldShowHoverTip } from './hoverTip.js';
+import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
 import type { BattleSession } from '../battle/session.js';
@@ -226,6 +228,11 @@ export class PixiRenderer implements SceneRenderer {
     window.addEventListener('keyup', (e) => this.handleBattleKey(e, false));
     window.addEventListener('blur', () => this.battleKeys.clear());
     this.app.ticker.add((ticker) => this.tickBattle(ticker.deltaMS));
+    this.battleFx = new BattleFxView(files, {
+      sleep,
+      playSe: (id, mode) => this.playSe(id, mode),
+      log: (msg) => this.logUnimplemented(0x27, msg, -1),
+    });
   }
 
   /** DATA.E5/MMAP/PMPALET/PMAP/PMAPOBJ/FACE를 미리 읽어 둔다. */
@@ -806,6 +813,8 @@ export class PixiRenderer implements SceneRenderer {
       if (!audio) return;
       const el = mode === 0 || mode === 1 || mode === 255 ? audio : (audio.cloneNode(true) as HTMLAudioElement);
       el.loop = mode === 0;
+      // 한 번 재생(mode 1)을 연달아 부르면(유닛 돌아보기 SE06 등) 처음부터 다시 울린다.
+      if (mode === 1) el.currentTime = 0;
       void el.play().catch(() => undefined);
     })();
   }
@@ -1214,6 +1223,9 @@ export class PixiRenderer implements SceneRenderer {
   private battlePhaseToken = 0;
   /** 현재 아군 페이즈 UI 상태(runBattlePlayerPhase 동안만). */
   private bp: PlayerPhaseUi | null = null;
+  /** 전투 연출(맵 오브젝트·상태 아이콘·UNIT_ANIM·MEFF/MCALL 효과). */
+  private readonly battleFx: BattleFxView;
+  private battleScrollToken = 0;
 
   private initBattleLayer(): void {
     if (this.battleInit) return;
@@ -1222,7 +1234,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleView.position.set(BATTLE_VIEW_X, BATTLE_VIEW_Y);
     this.battleView.addChild(this.battleMapLayer, this.battleViewMask);
     this.battleView.mask = this.battleViewMask;
-    this.battleMapLayer.addChild(this.battleMapSprite, this.battleRangeGfx, this.battleUnitLayer, this.battleCursorGfx);
+    this.battleMapLayer.addChild(this.battleMapSprite, this.battleFx.objectLayer, this.battleRangeGfx, this.battleUnitLayer, this.battleFx.overlayLayer, this.battleCursorGfx);
     // 위 띠(0~56): 턴 수·페이즈·칸 정보·턴 종료. 아래 띠(456~480): 안내.
     this.battleHudBg
       .rect(0, 0, CANVAS_W, BATTLE_VIEW_Y)
@@ -1293,6 +1305,7 @@ export class PixiRenderer implements SceneRenderer {
       }
     }
     this.battleMapSprite.texture = this.battleMapTexture?.texture ?? Texture.EMPTY;
+    await this.battleFx.begin(this.battlePal);
   }
 
   /** UNIT_MOV 세트 setIdx 의 프레임(48×48) 텍스처. gfx.ts unitFrame 과 같은 자르기를 미리 풀어 둔 엔트리로 한다. */
@@ -1318,6 +1331,7 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleConfirm();
     this.battleBanner.visible = false;
     this.battleHover = null;
+    this.battleFx.reset();
   }
 
   /** 전투 세션 시작(戦前処理 SCENE_SETUP 모드 3 직전): 그래픽을 읽고 첫 아군 유닛 쪽으로 화면을 맞춘다. */
@@ -1424,11 +1438,14 @@ export class PixiRenderer implements SceneRenderer {
     if (!s) return;
     // 추정: 대기 애니메이션 틱(B+5) 주기는 미확인 — 마을 걷기 프레임(50ms)의 6배로 둔다.
     const tick = Math.floor(performance.now() / (TOWN_FRAME_MS * 6));
+    this.battleFx.syncMapObjects(s, tick);
+    this.battleFx.syncHighlight(s, tick);
     for (const u of s.units) {
       let v = this.battleUnitVisuals.get(u.slot);
       const onMap = u.status === UnitStatus.OnMap && u.personId !== NO_PERSON;
       if (!onMap && !v?.anim) {
         if (v) v.sprite.visible = false;
+        this.battleFx.syncUnitIcon(u.slot, 0, 0, 0, tick, false);
         continue;
       }
       if (!v) {
@@ -1453,12 +1470,22 @@ export class PixiRenderer implements SceneRenderer {
         v.lastY = u.y;
       }
       v.sprite.visible = true;
-      v.sprite.texture = this.battleUnitTexture(setIdx, f.frame);
-      v.sprite.scale.x = f.flip ? -1 : 1;
-      v.sprite.position.set(px + (f.flip ? CELL_PX : 0), py);
+      const ov = v.anim ? null : this.battleFx.override(u.slot, battleUnitKey(u));
+      if (ov) {
+        // UNIT_ANIM(0x50) 이 덮어쓴 모습(SPC/ATK/MOV 프레임, 64×64 공격 그림은 −8 px).
+        v.sprite.texture = ov.texture;
+        v.sprite.scale.x = ov.flip ? -1 : 1;
+        v.sprite.position.set(px + ov.dx + (ov.flip ? ov.size : 0), py + ov.dy);
+      } else {
+        v.sprite.texture = this.battleUnitTexture(setIdx, f.frame);
+        v.sprite.scale.x = f.flip ? -1 : 1;
+        v.sprite.position.set(px + (f.flip ? CELL_PX : 0), py);
+      }
       v.sprite.zIndex = py;
-      // 행동 끝 표시: 원작은 정지 자세만 쓰지만 알아보기 쉽게 살짝 어둡게 한다.
-      v.sprite.tint = u.actionDone && !v.anim ? 0x9a9a9a : 0xffffff;
+      // 행동 끝 표시: 원작은 정지 자세만 쓰지만 알아보기 쉽게 살짝 어둡게 한다. 독: 틱 & 3 ≥ 2 동안 초록빛(`0x432aee`).
+      const grey = u.actionDone && !v.anim;
+      v.sprite.tint = poisonTintOn(u.ailments, tick) ? (grey ? 0x6a9a6a : 0x9cff9c) : grey ? 0x9a9a9a : 0xffffff;
+      this.battleFx.syncUnitIcon(u.slot, u.ailments, px, py, tick, !v.anim);
     }
   }
 
@@ -1993,6 +2020,52 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
+  // ---- 전투 연출(battleFx.ts / battleFxView.ts) ----
+
+  /** 칸을 화면 가운데로(칸 단위, `0x45701f`). 원작 `0x456ccf` 의 스크롤 모양은 미확인 — 짧게(최대 200 ms) 미끄러진다. */
+  async battleScrollTo(x: number, y: number): Promise<void> {
+    const g = this.battleGrid();
+    if (!g) return;
+    const target = scrollToCellCentered(x, y, g.w, g.h);
+    const from = { ...this.battleScroll };
+    const token = (this.battleScrollToken += 1);
+    if (!this.battleViewVisible || (from.x === target.x && from.y === target.y)) {
+      this.battleScroll = target;
+      return;
+    }
+    const steps = 4;
+    for (let i = 1; i <= steps; i++) {
+      if (token !== this.battleScrollToken) return;
+      this.battleScroll = { x: Math.round(from.x + ((target.x - from.x) * i) / steps), y: Math.round(from.y + ((target.y - from.y) * i) / steps) };
+      await sleep(TOWN_FRAME_MS);
+    }
+  }
+
+  async battleUnitAnim(slot: number, anim: number): Promise<void> {
+    const u = this.battleViewSession?.units[slot];
+    if (!u) return;
+    const setIdx = spriteSet(unitGfx(u.personId, u.classId), u.faction);
+    await this.battleFx.playUnitAnim(slot, setIdx, u.dir, anim, battleUnitKey(u), (set, frame) => this.battleUnitTexture(set, frame));
+  }
+
+  async battleEffect(id: number, x: number, y: number): Promise<void> {
+    if (!this.battleViewVisible) return;
+    await this.battleFx.playMeff(id, x, y);
+  }
+
+  async battleSummonLoad(n: number): Promise<void> {
+    await this.battleFx.loadSummon(n);
+  }
+
+  async battleSummonPlay(x: number, y: number): Promise<void> {
+    if (!this.battleViewVisible) return;
+    await this.battleFx.playSummon(x, y);
+  }
+
+  battleHighlight(slot: number | null): void {
+    this.battleFx.setHighlight(slot);
+  }
+
   /** 디버그 훅: 진행 중인 전투 페이즈에 즉시 승리/패배를 건다(페이즈 밖이면 false). */
   debugForceBattleOutcome(result: 'win' | 'lose'): boolean {
     if (!this.battleControls) return false;
@@ -2046,3 +2119,8 @@ export class PixiRenderer implements SceneRenderer {
 }
 
 const DEFAULT_PAL: RGB[] = new Array(256).fill([0, 0, 0]) as RGB[];
+
+/** UNIT_ANIM 덮어쓰기를 지울지 판단하는 유닛 모습 열쇠(방향·상태이상·HP·칸). */
+function battleUnitKey(u: { dir: number; ailments: number; hp: number; x: number; y: number }): string {
+  return `${u.dir}:${u.ailments}:${u.hp}:${u.x},${u.y}`;
+}
