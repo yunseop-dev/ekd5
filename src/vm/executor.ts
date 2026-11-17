@@ -6,6 +6,8 @@ import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
+import { execBattleMiscOp } from './battleMiscOps.js';
+import { turnStartWeather } from '../battle/weather.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
@@ -438,6 +440,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       if (execBattleOp(op, args, state)) break;
       if (await execBattleFxOp(op, args, state, renderer)) break;
       if (await execDuelOp(op, args, state, renderer)) break;
+      if (await execBattleMiscOp(op, args, state, renderer)) break;
       state.logUnimplemented(op, at);
       renderer.logUnimplemented(op, NAME[op] ?? `OP_${op.toString(16)}`, at);
       break;
@@ -632,6 +635,9 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
         state.battleOutcome = 'lose';
         throw new BattleDefeatSignal();
       }
+      // 턴 시작 날씨 변화(0x45100b: 결과 0·턴 > 0 → Weather_Change(0xFF), Rand_Below(8) 1회). battle/weather.ts.
+      const wx = turnStartWeather(session);
+      if (wx?.kindChanged) await renderer.battleWeatherChanged?.(wx);
       session.startPhase(0);
       await check();
       if (ended()) break;
