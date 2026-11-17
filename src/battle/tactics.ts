@@ -363,11 +363,22 @@ export function applyTacticExp(
   isEnemyLeader: boolean,
   casterStats: CombatStats,
 ): number {
-  if (caster.faction !== 0 || caster.personId === NO_PERSON) return 0;
-  let exp = tacticExp(caster.level, target.level, kind, isEnemyLeader);
-  exp = Math.floor((exp * Math.max(equipEffectValue(0x1f, casterStats.equipment) ?? 10, 10)) / 10);
-  addExp(caster, exp);
+  const exp = tacticExpFor(caster, target, kind, isEnemyLeader, casterStats);
+  if (exp > 0) addExp(caster, exp);
   return exp;
+}
+
+/** applyTacticExp 의 계산만(적용하지 않음) — 시전자가 플레이어 부대가 아니면 0. */
+export function tacticExpFor(
+  caster: BattleUnit,
+  target: BattleUnit,
+  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other',
+  isEnemyLeader: boolean,
+  casterStats: CombatStats,
+): number {
+  if (caster.faction !== 0 || caster.personId === NO_PERSON) return 0;
+  const exp = tacticExp(caster.level, target.level, kind, isEnemyLeader);
+  return Math.floor((exp * Math.max(equipEffectValue(0x1f, casterStats.equipment) ?? 10, 10)) / 10);
 }
 
 /** 책략 무기 경험치(0x423923): 무기 보정 능력치가 정신(선·보검, type 10~13)일 때만. */

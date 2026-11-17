@@ -2,6 +2,7 @@
 import type { BattleSession, PersonProgress } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
+import { autoEquipFor, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
 import type { Class, Item, MoveRow, Person, Tactic } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
@@ -32,7 +33,13 @@ export interface PersonEquip {
   armorId: number;
   armorLevel: number;
   accessoryId: number;
+  /** 무기·방어구 경험치(장수 런타임 +0x30/+0x33, 0~99, 최대 레벨이면 0xFF). 전투가 끝날 때 battle 결과로 갱신. */
+  weaponExp?: number;
+  armorExp?: number;
 }
+
+/** 장비 "미장착" 내부 값(town/inventory.ts NONE 과 같다 — 아이템 0(단검)과 구분). */
+const EQUIP_NONE = -1;
 
 /** 조조전 R 장면 VM의 전역 상태. 256 이벤트 플래그, 간웅도, 금, 시나리오 번호 등. */
 export class GameState {
@@ -277,35 +284,119 @@ export class GameState {
   }
 
   /**
-   * PERSON_EQUIP(0x3e, `0x41871f`): 무기(id,레벨)/방어구(id,레벨)/보조구(id)를 장수 런타임 상태에 적용.
-   * 0(0xFFFF→0) = 그대로 둠, 1 = 해제, 그 밖 = 장착.
-   * [미확인/단순화] 원작은 세 칸 모두 "무기 인자"로 해제 여부를 판단하는 버그가 있다고 추정되나(노트 9.0),
-   * 재현 비용 대비 효과가 낮고 테스트 대상도 아니라 이 버그는 재현하지 않았다 — 각 슬롯을 독립적으로 처리한다.
+   * PERSON_EQUIP(0x3e, `0x41871f` → 전투 밖 `0x4081dc`): 무기(id,레벨)/방어구(id,레벨)/보조구(id)를 장수에 직접 장비.
+   * 인자 0(0xFFFF→0) = 그대로, 1 = 해제, 그 밖 = 장착. 장비 ID 는 "카테고리 안 순번 + 2"(무기 −2, 방어구 +0x24,
+   * 보조구 +0x33, 분석 노트 3.3 [확인]) — 예: R_00 (조조, 25) = 의천검(23), R_48 (관우, 27, 보조 11) = 청룡언월도·적토마.
+   * 레벨 0 = 장수 레벨로 자동(고유 min(Lv/4+1,9), 일반 Lv≥36?3:(Lv%12>>2)+1, items.ts scriptEquipLevel) [확인].
+   * 결과는 town/inventory.ts 와 같은 규약(-1 = 미장착)으로 personEquip 에 통째로 쓴다(마스터 기본 장비에서 출발).
+   * [미확인/단순화] 원작은 세 칸 모두 "무기 인자"로 해제 여부를 판단하는 버그가 있다고 추정되나(노트 9.0) 재현하지 않았다.
    */
   applyPersonEquip(personId: number, weaponId: number, weaponLevel: number, armorId: number, armorLevel: number, accessoryId: number): void {
     const norm = (v: number) => (v === 0xffff ? 0 : v);
-    const cur = this.personEquip.get(personId) ?? { weaponId: 0, weaponLevel: 0, armorId: 0, armorLevel: 0, accessoryId: 0 };
-    const next: PersonEquip = { ...cur };
-    const wv = norm(weaponId);
-    if (wv === 1) {
-      next.weaponId = 0;
-      next.weaponLevel = 0;
-    } else if (wv !== 0) {
-      next.weaponId = wv;
-      next.weaponLevel = norm(weaponLevel);
-    }
-    const av = norm(armorId);
-    if (av === 1) {
-      next.armorId = 0;
-      next.armorLevel = 0;
-    } else if (av !== 0) {
-      next.armorId = av;
-      next.armorLevel = norm(armorLevel);
-    }
-    const acv = norm(accessoryId);
-    if (acv === 1) next.accessoryId = 0;
-    else if (acv !== 0) next.accessoryId = acv;
+    const next: PersonEquip = { ...this.currentEquip(personId) };
+    const lvOf = this.personLevel(personId);
+    const apply = (slot: 0 | 1 | 2, raw: number, rawLevel: number) => {
+      const v = norm(raw);
+      if (v === 0) return;
+      if (v === 1) {
+        if (slot === 0) Object.assign(next, { weaponId: EQUIP_NONE, weaponLevel: 0, weaponExp: 0 });
+        else if (slot === 1) Object.assign(next, { armorId: EQUIP_NONE, armorLevel: 0, armorExp: 0 });
+        else next.accessoryId = EQUIP_NONE;
+        return;
+      }
+      const id = scriptEquipToItemId(slot, v);
+      const item = id === null ? undefined : this.items[id];
+      if (id === null || (this.items.length > 0 && (!item || itemCategory(item.type) !== slot))) return;
+      const level = item ? scriptEquipLevel(item, lvOf, norm(rawLevel)) : Math.max(1, norm(rawLevel));
+      if (slot === 0) Object.assign(next, { weaponId: id, weaponLevel: level, weaponExp: 0 });
+      else if (slot === 1) Object.assign(next, { armorId: id, armorLevel: level, armorExp: 0 });
+      else next.accessoryId = id;
+    };
+    apply(0, weaponId, weaponLevel);
+    apply(1, armorId, armorLevel);
+    apply(2, accessoryId, 0);
     this.personEquip.set(personId, next);
+  }
+
+  /** 장수의 현재 장비(override 가 없으면 마스터 기본, -1 = 미장착). town/inventory.ts effectiveEquip 과 같은 규칙. */
+  currentEquip(personId: number): PersonEquip {
+    const override = this.personEquip.get(personId);
+    if (override) return override;
+    const p = this.persons[personId];
+    const armorId = p ? (p.armorId === 255 ? EQUIP_NONE : p.armorId) : EQUIP_NONE;
+    const weaponId = p ? (p.weaponId === 255 ? EQUIP_NONE : p.weaponId) : EQUIP_NONE;
+    return { weaponId, weaponLevel: 1, armorId, armorLevel: 1, accessoryId: EQUIP_NONE };
+  }
+
+  /** 장수의 현재 레벨(전투 간 영속화 값 → 마스터 레벨 → 1). */
+  personLevel(personId: number): number {
+    return this.personProgress.get(personId)?.level ?? this.persons[personId]?.level ?? 1;
+  }
+
+  /**
+   * 동료 기준 레벨(`0x40c5d2`): 장수 0~25 중 동료(+0x2a == 0)인 사람의 레벨을 내림차순 정렬해 위에서 최대
+   * 15명 평균(버림), 1 이하이거나 동료가 없으면 1 [확인].
+   */
+  partyBaseLevel(): number {
+    const lv: number[] = [];
+    for (let id = 0; id < 26; id++) if (this.partyMembers.has(id)) lv.push(this.personLevel(id));
+    lv.sort((a, b) => b - a);
+    const top = lv.slice(0, 15);
+    if (top.length === 0) return 1;
+    const avg = Math.floor(top.reduce((a, b) => a + b, 0) / top.length);
+    return avg <= 1 ? 1 : avg;
+  }
+
+  /**
+   * JOIN_PARTY(0x3b, 핸들러 `0x416d??` → `0x40c70f`) — 인자 (장수, 모드 tag14, 상대 레벨 tag62).
+   * - 모드 0xFF(0xFFFF→0xFF) = 이탈: 장비 3칸을 창고로 돌리고(`0x4081b4`×3 → `0x40dd7e`) 동료 플래그 +0x2a = 0xFF.
+   * - 모드 0 = 합류. 이미 동료면 아무것도 안 한다(`0x41c710`). 아니면 레벨 = rel ≤ 50 ? min(기준+rel, 50) :
+   *   max(기준−(rel−50), 1)(기준 = partyBaseLevel), 마스터에서 장수를 다시 읽고(`0x41dba2`), 병과 ≤ 38 이면
+   *   Lv ≥ 30 → +2단계, ≥ 15 → +1단계, LevelUp(레벨)(`0x407758`), 무기·방어구 자동 장비(한 단계 낮춤,
+   *   `0x4083d7(slot, 1)`), 동료 플래그 = 0.
+   * 전투 중(`0x40bd02`)에는 아무것도 안 한다(데이터상 S 파일에는 0x3b 가 없다). 예전 구현은 모드와 상대 레벨을
+   * 무시하고 "동료 집합에 추가"만 해서, 합류 장수가 전부 Lv1 로 남고 이탈(R_11 전위 등)도 처리되지 않았다.
+   * [추정/단순화] 원작 LevelUp 은 레벨 0 에서 n 번 성장시키므로 능력치가 같은 레벨의 일반 성장보다 1레벨분
+   * 많다 — 이 재구현은 능력치를 레벨에서 다시 계산하므로(stats.ts) 이 1레벨분 차이는 재현하지 않는다.
+   */
+  joinParty(personId: number, mode: number, relLevel: number): void {
+    if (personId === 0xffff || personId >= 512) return;
+    const m = mode === 0xffff ? 0xff : mode;
+    const rel = relLevel === 0xffff ? 0 : relLevel;
+    if (m === 0xff) {
+      const eq = this.currentEquip(personId);
+      const back = (id: number) => {
+        if (id >= 0) this.itemBag.set(id, (this.itemBag.get(id) ?? 0) + 1);
+      };
+      back(eq.weaponId);
+      back(eq.armorId);
+      back(eq.accessoryId);
+      this.personEquip.set(personId, { weaponId: EQUIP_NONE, weaponLevel: 0, armorId: EQUIP_NONE, armorLevel: 0, accessoryId: EQUIP_NONE });
+      this.partyMembers.delete(personId);
+      return;
+    }
+    if (m !== 0 || this.partyMembers.has(personId)) return;
+    const base = this.partyBaseLevel();
+    const level = rel <= 50 ? Math.min(base + rel, 50) : Math.max(base - (rel - 50), 1);
+    const person = this.persons[personId];
+    let classId = person?.classId ?? 0;
+    if (classId <= 38) classId += level >= 30 ? 2 : level >= 15 ? 1 : 0;
+    this.personProgress.set(personId, { level, exp: 0, classId });
+    const cls = this.classes[classId] ?? (person ? this.classes[person.classId] : undefined);
+    if (cls && this.items.length > 0) {
+      const w = autoEquipFor('weapon', cls, level, this.items, true);
+      const a = autoEquipFor('armor', cls, level, this.items, true);
+      this.personEquip.set(personId, {
+        weaponId: w ? w.id : EQUIP_NONE,
+        weaponLevel: w ? w.level : 0,
+        weaponExp: 0,
+        armorId: a ? a.id : EQUIP_NONE,
+        armorLevel: a ? a.level : 0,
+        armorExp: 0,
+        accessoryId: EQUIP_NONE,
+      });
+    }
+    this.partyMembers.add(personId);
   }
 
   /**

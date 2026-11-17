@@ -329,6 +329,7 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
     const equip = statsOf(attacker, m).equipment;
     attackerExp = Math.floor((attackerExp * Math.max(equipEffectValue(0x1f, equip) ?? 10, 10)) / 10);
     attackerLevelUps = addExp(attacker, attackerExp);
+    if (attackerLevelUps > 0) session.refreshMaxHpMp(attacker);
   }
   if (weaponExpTotal > 0 && attacker.equip.weaponId !== null) {
     const item = m.items[attacker.equip.weaponId];

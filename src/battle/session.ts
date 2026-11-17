@@ -8,7 +8,7 @@ import { EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { buildEquipment, equipBonus } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
 import { Rng } from './rng.js';
-import { baseLevel, effectiveMovePower, initUnit, unitLevel } from './stats.js';
+import { baseLevel, cumulativeGrowth, effectiveMovePower, initUnit, unitLevel } from './stats.js';
 import {
   ALLY_NPC_SLOT_END,
   type BattleSetup,
@@ -23,6 +23,7 @@ import {
   TERRAIN_FIRE,
   TERRAIN_SHIP,
   UnitStatus,
+  type EquipState,
   emptyEquipState,
   isAllySide,
   scriptAiToInternal,
@@ -34,6 +35,8 @@ import { type Rect, countUnits, forceRetreatAllies, isDefeat, isVictory } from '
 export interface PersonProgress {
   level: number;
   exp: number;
+  /** 현재 병과(JOIN_PARTY 의 단계 올림·인수 클래스 업). 없으면 마스터 병과. */
+  classId?: number;
 }
 
 /** 전투 결과(전투 상태 B+1). 0 진행, 2 승리/종료, 3 패배(map 노트 0.6). */
@@ -82,6 +85,11 @@ export interface BattleSessionInit {
    * (테스트 등) 전투 전용 빈 주머니를 새로 만든다 — 그 경우 소비는 이 세션 밖으로 전달되지 않는다.
    */
   partyBag?: Map<number, number>;
+  /**
+   * 아군 출진 장수의 현재 장비(GameState.personEquip — 마을 장비·PERSON_EQUIP 0x3e·JOIN_PARTY 자동 장비).
+   * 있으면 마스터 기본 장비 대신 이 값을 쓴다. 예전에는 출진 유닛이 늘 마스터 장비(단검 Lv1 등)로 싸웠다.
+   */
+  playerEquip?: ReadonlyMap<number, EquipState>;
 }
 
 /** 마스터 데이터가 없을 때 쓰는 자리표시 HP(유닛이 "살아 있게"만 한다 — COND_PERSON_STAT HP==0 오발동 방지). */
@@ -190,13 +198,16 @@ export class BattleSession {
   /**
    * 레벨업 영속화 스냅샷(장수 ID ≤ 25, formula-notes 0.6 경험치 대상): 이번 전투에서 레벨업한 유닛만이 아니라
    * 전투에 있던 전원을 돌려준다(호출부가 GameState.personProgress 에 병합 — exp.ts addExp() 가 이미 가드하므로
-   * 레벨업 불가 대상은 애초에 안 들어온다).
+   * 레벨업 불가 대상은 애초에 안 들어온다). 아군 출진 슬롯(0~14)만 담는다 — 우군/적 NPC 로 나온 같은 장수
+   * (예: 동료가 되기 전 적으로 나온 관우)는 배치 레코드의 상대 레벨로 만든 임시 레벨이라, 그 값으로 동료의
+   * 레벨·병과를 덮으면 안 된다(합류 시 JOIN_PARTY 가 어차피 레벨을 다시 정한다, state.joinParty).
    */
   progressSnapshot(): [number, PersonProgress][] {
     const out: [number, PersonProgress][] = [];
     for (const u of this.units) {
+      if (u.slot >= SORTIE_SLOT_END) continue;
       if (u.personId === NO_PERSON || u.personId > EXP_ELIGIBLE_MAX_ID) continue;
-      out.push([u.personId, { level: u.level, exp: u.exp }]);
+      out.push([u.personId, { level: u.level, exp: u.exp, classId: u.classId }]);
     }
     return out;
   }
@@ -241,7 +252,9 @@ export class BattleSession {
       const level = playerSlot ? (prog?.level ?? person?.level ?? 1) : unitLevel(L0, rec.relLevel);
       let unit: BattleUnit;
       if (person && classes[person.classId]) {
-        unit = initUnit({ slot, rec, person, classes, level, items: init.items });
+        const classOverride = playerSlot && prog?.classId !== undefined && classes[prog.classId] ? prog.classId : undefined;
+        const equipOverride = playerSlot ? init.playerEquip?.get(rec.personId) : undefined;
+        unit = initUnit({ slot, rec, person, classes, level, items: init.items, classIdOverride: classOverride, equipOverride });
         if (prog) unit.exp = prog.exp; // phase 2b: 영속화된 경험치(레벨은 이미 initUnit 에 반영됨).
       } else {
         // 마스터가 없거나(헤드리스 테스트) 병과 표가 없으면 HP/MP 를 자리표시 값으로 둔다.
@@ -307,6 +320,24 @@ export class BattleSession {
       exp: 0,
       equip: emptyEquipState(),
     };
+  }
+
+  /**
+   * 레벨이 바뀐 유닛의 최대 HP/MP 를 다시 계산한다(Person_LevelUp `0x407758` 이 AddStat(5/6) 으로 장수의
+   * HP·MP 기본값을 올리고, 전투 유닛의 최대치는 그 값 + 장비로 그때그때 계산된다 — formula-notes 0.3/0.6).
+   * 현재 HP·MP 는 그대로 두되, 오르기 전에 가득이었으면 새 최대치로 채운다(LEVEL_UP op `0x416fc7~0x417074` 의
+   * "HP == 최대" 검사 [확인]; 경험치 레벨업 쪽 처리 순서는 [추정]).
+   */
+  refreshMaxHpMp(u: BattleUnit): void {
+    if (u.personId === NO_PERSON || !this.classes[u.classId]) return;
+    const equip = buildEquipment(u.equip, this.items);
+    const g = (k: number) => cumulativeGrowth(this.classes, u.classId, u.aptitudes, u.level, k);
+    const maxHp = Math.min(u.hpBase + g(5), 500) + equipBonus(5, equip);
+    const maxMp = Math.min(u.mpBase + g(6), 250) + equipBonus(6, equip);
+    if (u.hp >= u.maxHp) u.hp = maxHp;
+    if (u.mp >= u.maxMp) u.mp = maxMp;
+    u.maxHp = maxHp;
+    u.maxMp = maxMp;
   }
 
   // ---- 조회 ----

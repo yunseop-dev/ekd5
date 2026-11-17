@@ -6,7 +6,7 @@ import { familyOf, isMageFamily } from './family.js';
 import { planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { applyTacticExp, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange } from './tactics.js';
 import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
@@ -85,14 +85,12 @@ export function resolveTacticCast(
     return result;
   }
 
+  // 책략 경험치는 대상별로 구한 값 중 최댓값 하나만 준다(formula-notes 0.6 "대상별 최댓값", `0x423593`).
+  // 예전에는 대상마다 addExp 를 불러 범위 책략이 대상 수만큼 경험치를 겹쳐 받았다.
+  let bestExp = 0;
   const gainExp = (target: BattleUnit, kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other'): void => {
     const isEnemyLeader = session.setup.enemyLeader !== null && target.personId === session.setup.enemyLeader;
-    const gained = applyTacticExp(caster, target, kind, isEnemyLeader, casterStats);
-    if (gained > 0) {
-      result.casterExpGained += gained;
-      // addExp()는 applyTacticExp 안에서 이미 호출됐다 — 레벨업 수는 exp.ts addExp 반환값을 다시 셀 수 없으므로
-      // (applyTacticExp 가 호출부에 돌려주지 않는다) 레벨 변화만 비교해 추정한다.
-    }
+    bestExp = Math.max(bestExp, tacticExpFor(caster, target, kind, isEnemyLeader, casterStats));
   };
 
   let firstHit = true; // 20 유혹(HP 흡수)·22 첩보(MP 흡수)는 "첫 대상"만 흡수한다.
@@ -192,6 +190,10 @@ export function resolveTacticCast(
     firstHit = false;
     result.targets.push(eff);
   }
+  if (bestExp > 0) {
+    result.casterExpGained = bestExp;
+    if (addExp(caster, bestExp) > 0) session.refreshMaxHpMp(caster);
+  }
   result.casterLevelUps = Math.max(0, caster.level - levelBefore);
   return result;
 }
@@ -252,6 +254,7 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
   if (eff.grantExp && target.personId <= EXP_ELIGIBLE_MAX_ID) {
     res.grantedExp = eff.grantExp;
     res.levelUps = addExp(target, eff.grantExp);
+    if (res.levelUps > 0) session.refreshMaxHpMp(target);
   }
   // statAptitudeIndex(자질 열매)·classUp(인수)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중
   // 쓰임이 드물고, 이번 단계(phase 2b)는 전투 화면 안 즉시 효과(회복·상태 해제)만 다룬다].
