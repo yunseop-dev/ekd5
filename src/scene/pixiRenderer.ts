@@ -1,7 +1,7 @@
 // PixiJS v8 기반 SceneRenderer 구현. ekd5-scene-notes.md 전체(좌표·대사창·시간 상수).
 import { Application, BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import type { GameFiles } from '../data/fs.js';
-import { toRGBA, type RGB } from '../data/gfx.js';
+import { faceIndexFor, toRGBA, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import {
@@ -293,37 +293,71 @@ export class PixiRenderer implements SceneRenderer {
     while (this.clickSeq <= seq) await sleep(16);
   }
 
+  /** 좌우 전역 토글(0x496b68): 화자가 바뀔 때마다 뒤집힌다. 조조(0)는 항상 1(왼쪽). 1=왼쪽, 0=오른쪽. */
+  private dialogSide = 1;
+  private lastDialogSpeaker: number | undefined;
+
+  private resolveDialogSide(speakerId: number): number {
+    if (speakerId === 0) {
+      this.dialogSide = 1;
+    } else if (this.lastDialogSpeaker !== undefined && speakerId !== this.lastDialogSpeaker) {
+      this.dialogSide = this.dialogSide === 1 ? 0 : 1;
+    }
+    this.lastDialogSpeaker = speakerId;
+    return this.dialogSide;
+  }
+
+  /** 장수 ID -> FACE.E5 인덱스(faceIndexFor, state.faceFlags/ageStage 반영). */
+  private faceIndexForPerson(personId: number): number {
+    const base = this.state.persons[personId]?.faceBase ?? 0;
+    return faceIndexFor(personId, base, this.state.faceFlags, this.state.ageStage);
+  }
+
+  private faceTexture(personId: number): Texture | undefined {
+    const entry = this.faceEntries?.[this.faceIndexForPerson(personId)];
+    if (!entry) return undefined;
+    return indexedToTexture(entry.subarray(0, 64 * 80), this.curPalette.length ? this.curPalette : DEFAULT_PAL, 64, 80);
+  }
+
   async showDialog(speakerId: number | undefined, speakerName: string, body: string): Promise<void> {
     this.initDialogBox();
-    const H = CANVAS_H - 40;
-    // 좌우 반전은 "화자가 바뀔 때마다 뒤집히는 전역 토글"이지만(ekd5-scene-notes.md 3.1),
-    // 토글이 켜지는 정확한 시점은 [미확인]이라 M1에서는 항상 왼쪽 창으로 단순화한다(조조는 원작도 항상 1=왼쪽).
-    const winX = 16;
-    const actorY = speakerId !== undefined ? this.actors.get(speakerId)?.sprite.y ?? 0 : 0;
-    const winY = actorY > H / 2 ? 56 : H - 162;
-    this.dialogBg.clear().rect(0, 0, 448, 96).fill({ color: 0x0b1540, alpha: 0.92 }).stroke({ color: 0xffe08a, width: 2 });
+    const hasFace = speakerId !== undefined && speakerId !== null;
+    // 좌우: ekd5-scene-notes.md 3.1. 왼쪽(1) = 창 x16·얼굴 창+8·이름 창+96·본문 창+112.
+    // 오른쪽(0) = 창 x176·얼굴 창+376·이름 창+16·본문 창+32.
+    const side = hasFace ? this.resolveDialogSide(speakerId) : this.dialogSide;
+    const winX = side === 1 ? 16 : 176;
+    // 위아래: 화자 액터의 화면 y > 200 → 창 y 56(위), 아니면 278(0x41c632의 328 분기는 [미확인]이라 278 고정).
+    const actorY = hasFace ? this.actors.get(speakerId)?.sprite.y ?? 0 : 0;
+    const winY = actorY > 200 ? 56 : 278;
+    this.dialogBg.clear().rect(0, 0, 448, 96).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
     this.dialogBox.position.set(winX, winY);
-    this.dialogFace.visible = speakerId !== undefined && speakerId !== null;
-    if (this.dialogFace.visible && speakerId !== undefined) {
-      const faceIdx = speakerId === 0 ? 0 : (this.state.persons[speakerId]?.faceBase ?? 0) + 7;
-      const entry = this.faceEntries?.[faceIdx];
-      if (entry) {
-        this.dialogFace.texture = indexedToTexture(entry.subarray(0, 64 * 80), this.curPalette.length ? this.curPalette : DEFAULT_PAL, 64, 80);
-      }
-      this.dialogFace.position.set(8, 8);
+    this.dialogFace.visible = hasFace;
+    if (hasFace) {
+      const texture = this.faceTexture(speakerId);
+      if (texture) this.dialogFace.texture = texture;
+      this.dialogFace.position.set(side === 1 ? 8 : 376, 8);
+      this.dialogName.position.set(side === 1 ? 96 : 16, 6);
+      this.dialogBody.position.set(side === 1 ? 112 : 32, 30);
+    } else {
+      // 화자를 못 찾은 경우(이름 ID 0xFFFF): 얼굴 없는 기본 오프셋.
+      this.dialogName.position.set(16, 6);
+      this.dialogBody.position.set(32, 30);
     }
     this.dialogName.text = speakerName;
-    this.dialogName.position.set(16, 6);
-    this.dialogBody.position.set(32 + (this.dialogFace.visible ? 80 : 0), 30);
     this.dialogBox.visible = true;
     await this.typeInto(this.dialogBody, body);
     await this.waitAdvance();
     this.dialogBox.visible = false;
   }
 
+  /** 개발 전용 디버그 헬퍼(main.ts window.__ekd5)용: 현재 대사창 텍스트. */
+  debugDialogText(): { name: string; body: string } {
+    return { name: this.dialogName.text, body: this.dialogBody.text };
+  }
+
   async showCenterDialog(body: string): Promise<void> {
     this.initDialogBox();
-    this.dialogBg.clear().rect(0, 0, 352, 144).fill({ color: 0x0b1540, alpha: 0.92 }).stroke({ color: 0xffe08a, width: 2 });
+    this.dialogBg.clear().rect(0, 0, 352, 144).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
     this.dialogBox.position.set(CANVAS_W / 2 - 176, (CANVAS_H - 40 - 90) / 2 - 16);
     this.dialogFace.visible = false;
     this.dialogName.text = '';
@@ -401,27 +435,82 @@ export class PixiRenderer implements SceneRenderer {
     await this.showCaptionText(text);
   }
 
+  // ---- 장 전환 화면(0x67 CHAPTER_SCREEN) ----
+
+  private chapterScreenBox = new Container();
+  private chapterScreenBg = new Graphics();
+  private chapterScreenTitle = new Text({ text: '', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 40, fontWeight: 'bold' }) });
+  private chapterScreenSubtitle = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
+  private chapterScreenInit = false;
+
+  private initChapterScreen(): void {
+    if (this.chapterScreenInit) return;
+    this.chapterScreenInit = true;
+    this.chapterScreenBg.rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000, alpha: 0.92 });
+    this.chapterScreenTitle.anchor.set(0.5);
+    this.chapterScreenSubtitle.anchor.set(0.5);
+    this.chapterScreenTitle.position.set(CANVAS_W / 2, CANVAS_H / 2 - 20);
+    this.chapterScreenSubtitle.position.set(CANVAS_W / 2, CANVAS_H / 2 + 28);
+    this.chapterScreenBox.addChild(this.chapterScreenBg, this.chapterScreenTitle, this.chapterScreenSubtitle);
+    this.chapterScreenBox.visible = false;
+    this.app.stage.addChild(this.chapterScreenBox);
+  }
+
+  /** CHAPTER_SCREEN(0x67): "제N장" + 부제. 클릭하거나 약 3초가 지나면 닫힌다. */
+  async chapterScreen(chapter: number, subtitle: string): Promise<void> {
+    this.initChapterScreen();
+    this.chapterScreenTitle.text = `제${chapter}장`;
+    this.chapterScreenSubtitle.text = subtitle;
+    this.chapterScreenBox.visible = true;
+    const startSeq = this.clickSeq;
+    const deadline = Date.now() + 3000;
+    while (this.clickSeq === startSeq && Date.now() < deadline) {
+      await sleep(16);
+    }
+    this.chapterScreenBox.visible = false;
+  }
+
   // ---- 선택지 ----
 
   private choiceBox = new Container();
   private choiceBg = new Graphics();
+  private choiceFace = new Sprite();
   private choiceLabels: Text[] = [];
   private choiceInit = false;
 
   private initChoice(): void {
     if (this.choiceInit) return;
     this.choiceInit = true;
-    this.choiceBox.addChild(this.choiceBg);
+    this.choiceBox.addChild(this.choiceBg, this.choiceFace);
     this.uiLayer.addChild(this.choiceBox);
     this.choiceBox.position.set(104, (CANVAS_H - 40) / 2 - 48);
     this.choiceBox.visible = false;
   }
 
-  async showChoice(lines: string[], _speakerId: number): Promise<number> {
+  /** 화자 얼굴 15단계 × 50ms 페이드인(ekd5-scene-notes.md 3.5). */
+  private async fadeInChoiceFace(): Promise<void> {
+    const steps = 15;
+    for (let i = 1; i <= steps; i++) {
+      this.choiceFace.alpha = i / steps;
+      await sleep(FADE_STEP_MS);
+    }
+    this.choiceFace.alpha = 1;
+  }
+
+  async showChoice(lines: string[], speakerId: number): Promise<number> {
     this.initChoice();
     for (const l of this.choiceLabels) l.destroy();
     this.choiceLabels = [];
-    this.choiceBg.clear().rect(0, 0, 432, 96).fill({ color: 0x0b1540, alpha: 0.95 }).stroke({ color: 0xffe08a, width: 2 });
+    this.choiceBg.clear().rect(0, 0, 432, 96).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
+    this.choiceFace.visible = false;
+    this.choiceFace.alpha = 0;
+    const faceTexture = this.state.persons[speakerId] ? this.faceTexture(speakerId) : undefined;
+    if (faceTexture) {
+      this.choiceFace.texture = faceTexture;
+      this.choiceFace.position.set(8, 8);
+      this.choiceFace.visible = true;
+      void this.fadeInChoiceFace();
+    }
     this.choiceBox.visible = true;
     let resolveChoice!: (i: number) => void;
     const result = new Promise<number>((resolve) => (resolveChoice = resolve));

@@ -162,9 +162,17 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       state.gameMode = 0;
       break;
     case 0x20:
-      // FACE_VARIANT_FLAGS(전역 단일 바이트)
-      state.faceVariantFlags = a(0);
+      // FACE_VARIANT_FLAGS(전역 단일 바이트) — 상위 비트 유지, 하위 4비트 교체(0xFF는 0x10 끄기)
+      state.applyFaceVariantFlags(a(0));
       break;
+    case 0x67: {
+      // CHAPTER_SCREEN: tag4 장 번호, tag5 부제. 나이 단계 = max(장 번호 - 1, 0)
+      const chapter = a(0);
+      const subtitle = s(1);
+      state.applyChapterScreen(chapter);
+      await renderer.chapterScreen(chapter, subtitle);
+      break;
+    }
     case 0x35:
       // SET_PERSON_GFX
       renderer.setPersonGfx(a(0), a(1));

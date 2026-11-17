@@ -13,8 +13,10 @@ export interface SceneRenderer {
   narrationBand(text: string, continuation: boolean, linebreak: boolean, wait: boolean): Promise<void>;
   /** 장소 자막(0x17). */
   placeCaption(text: string): Promise<void>;
-  /** 장 제목(0x18). */
+  /** 장 제목(0x18, CHAPTER_TITLE) — 장면별 소제목("조조 거병" 등). */
   chapterTitle(text: string): Promise<void>;
+  /** 장 전환 화면(0x67, CHAPTER_SCREEN) — "제N장" + 부제. chapterTitle과는 별개 연출. 클릭 또는 약 3초 뒤 닫힌다. */
+  chapterScreen(chapter: number, subtitle: string): Promise<void>;
   /** 시간 경과 자막(0x69). */
   timeCaption(text: string): Promise<void>;
   /** CHOICE(0x12): 줄 목록, 화자 ID. 선택된 0-based 인덱스를 돌려준다. */

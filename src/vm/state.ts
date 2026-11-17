@@ -31,8 +31,10 @@ export class GameState {
   nextScenarioSet = false;
   /** SET_GAME_MODE(0x08). 0 = 일반 상호작용, 1 = 출진 대화상자 직전 등. */
   gameMode = 0;
-  /** FACE_VARIANT_FLAGS(0x20). 상태+0x11, 단일 전역 바이트. */
-  faceVariantFlags = 0;
+  /** FACE_VARIANT_FLAGS(0x20). 상태+0x11, 단일 전역 바이트. gfx.ts faceIndexFor가 읽는다. */
+  faceFlags = 0;
+  /** 나이 단계(상태+6). CHAPTER_SCREEN(0x67)이 max(장 번호 − 1, 0)으로 쓴다. 조조 얼굴 선택에 쓰인다. */
+  ageStage = 0;
   /** JOIN_PARTY(0x3b)로 참가한 장수 ID 집합. */
   readonly partyMembers = new Set<number>();
   /** 게임 오버/엔딩 등을 알리는 플래그(0x0f GAME_END?). */
@@ -77,6 +79,18 @@ export class GameState {
     const cur = this.getVar(target);
     const next = op === 0 ? value : op === 1 ? cur + value : op === 2 ? cur - value : cur;
     this.setVar(target, next);
+  }
+
+  /** FACE_VARIANT_FLAGS(0x20, `0x4193de`): v = faceFlags & 0xF0(상위 비트 유지, 하위 4비트 비움);
+   * arg==0xFF면 v & 0xEF, 아니면 v | arg(하위 4비트뿐 아니라 arg의 상위 비트도 더해짐 — 지속 비트는 이렇게 켜진다). */
+  applyFaceVariantFlags(arg: number): void {
+    const v = this.faceFlags & 0xf0;
+    this.faceFlags = arg === 0xff ? v & 0xef : v | arg;
+  }
+
+  /** CHAPTER_SCREEN(0x67, `0x415f3c`): 나이 단계 = max(장 번호 − 1, 0)(`0x482020`). */
+  applyChapterScreen(chapter: number): void {
+    this.ageStage = Math.max(chapter - 1, 0);
   }
 
   logUnimplemented(op: number, at: number): void {

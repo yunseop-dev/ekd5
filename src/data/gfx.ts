@@ -58,10 +58,48 @@ export function decodeMmap(mmapE5: Uint8Array, entryIdx: number): Uint8Array {
   return load(mmapE5)[entryIdx]!.subarray(0, MMAP_W * MMAP_H);
 }
 
-/** FACE.E5 번호(0x407997 Person_GetFaceIndex). 조조(pid=0)는 0~7, 그 외는 마스터 0x0D~0x0E + 7. */
+/** FACE.E5 번호(0x407997 Person_GetFaceIndex). 조조(pid=0)는 0~7, 그 외는 마스터 0x0D~0x0E + 7.
+ * 얼굴 변형(의상이 아니라 표정·상태)을 반영하지 않는 옛 버전 — VM에서는 faceIndexFor를 쓴다. */
 export function faceIndex(pid: number, personsBlock: Uint8Array): number {
   if (pid === 0) return 0;
   const base = personsBlock[pid * 32 + 0x0d]! | (personsBlock[pid * 32 + 0x0e]! << 8);
+  return base + 7;
+}
+
+/** 조조(0)의 FACE.E5 인덱스 — 나이 단계와 표정(하위 4비트)에 따른 8종. */
+function caoCaoFaceIndex(nibble: number, ageStage: number): number {
+  if (ageStage < 2) {
+    if (nibble === 1) return 1;
+    if (nibble === 2) return 2;
+    if (nibble === 3) return 3;
+    return 0;
+  }
+  if (nibble === 1) return 5;
+  if (nibble === 2) return 6;
+  if (nibble === 3) return 7;
+  return 4;
+}
+
+/**
+ * `0x407997 Person_GetFaceIndex` 재현.
+ * - personId: 장수 ID. base: 마스터 0x0D~0x0E(faceBase, +7 전). FACE.E5 기본 번호 = base+7
+ * - faceFlags: FACE_VARIANT_FLAGS(상태+0x11, op 0x20이 갱신). ageStage: 나이 단계(상태+6, op 0x67이 갱신)
+ * - 조조(0): 하위 4비트 = **표정**(의상 아님). ageStage<2면 {1,2,3}→{1,2,3}·그 외 0, 아니면 {1,2,3}→{5,6,7}·그 외 4
+ * - 하후돈(1): 하위 4비트==4 → 0xe0(붕대), 0x80 꺼짐 → 0xdf(두 눈), 켜짐 → 기본(base+7, 안대)
+ * - 제갈양(0x23): 0x10 비트 → 0xd6(사악한 얼굴). 조비(8): 0x20 비트 → 0xe2. 조창(4): 0x40 비트 → 0xe3
+ * - 그 밖에는 모두 base+7
+ */
+export function faceIndexFor(personId: number, base: number, faceFlags: number, ageStage: number): number {
+  const nibble = faceFlags & 0x0f;
+  if (personId === 0) return caoCaoFaceIndex(nibble, ageStage);
+  if (personId === 1) {
+    if (nibble === 4) return 0xe0;
+    if ((faceFlags & 0x80) === 0) return 0xdf;
+    return base + 7;
+  }
+  if (personId === 0x23 && (faceFlags & 0x10) !== 0) return 0xd6;
+  if (personId === 8 && (faceFlags & 0x20) !== 0) return 0xe2;
+  if (personId === 4 && (faceFlags & 0x40) !== 0) return 0xe3;
   return base + 7;
 }
 

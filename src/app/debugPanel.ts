@@ -24,6 +24,8 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     <div><b>간웅도</b>: <span id="dbg-kanyuudo">0</span> / 100</div>
     <div><b>금</b>: <span id="dbg-gold">0</span></div>
     <div><b>시나리오 n</b>: <span id="dbg-n">0</span></div>
+    <div><b>얼굴 플래그</b>: <span id="dbg-faceflags">0x00</span></div>
+    <div><b>나이 단계</b>: <span id="dbg-agestage">0</span></div>
     <div class="ekd5-row">
       <input id="dbg-jump" type="number" value="0" min="0" style="width:4em" />
       <button id="dbg-jump-btn">이 번호로 점프</button>
@@ -40,6 +42,8 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
   const kanyuudoEl = el.querySelector<HTMLElement>('#dbg-kanyuudo')!;
   const goldEl = el.querySelector<HTMLElement>('#dbg-gold')!;
   const nEl = el.querySelector<HTMLElement>('#dbg-n')!;
+  const faceFlagsEl = el.querySelector<HTMLElement>('#dbg-faceflags')!;
+  const ageStageEl = el.querySelector<HTMLElement>('#dbg-agestage')!;
   const flagsEl = el.querySelector<HTMLElement>('#dbg-flags')!;
   const jumpInput = el.querySelector<HTMLInputElement>('#dbg-jump')!;
   const jumpBtn = el.querySelector<HTMLButtonElement>('#dbg-jump-btn')!;
@@ -57,6 +61,8 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     kanyuudoEl.textContent = String(state.kanyuudo);
     goldEl.textContent = String(state.gold);
     nEl.textContent = String(state.scenarioN);
+    faceFlagsEl.textContent = `0x${state.faceFlags.toString(16).padStart(2, '0')}`;
+    ageStageEl.textContent = String(state.ageStage);
     for (let i = 0; i < 256; i++) flagBoxes[i]!.classList.toggle('on', state.flags[i] === true);
   }
   const timer = setInterval(refreshState, 200);

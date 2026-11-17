@@ -42,6 +42,9 @@ export class FakeRenderer implements SceneRenderer {
   async chapterTitle(text: string): Promise<void> {
     this.log('chapterTitle', [text]);
   }
+  async chapterScreen(chapter: number, subtitle: string): Promise<void> {
+    this.log('chapterScreen', [chapter, subtitle]);
+  }
   async timeCaption(text: string): Promise<void> {
     this.log('timeCaption', [text]);
   }

@@ -5,6 +5,7 @@ import { mountDebugPanel } from './app/debugPanel.js';
 import { runGameLoop } from './app/gameLoop.js';
 import { mountStartScreen } from './app/startScreen.js';
 import { PixiRenderer } from './scene/pixiRenderer.js';
+import { restoreStateForScenarioJump } from './vm/scenarioRestore.js';
 import { GameState } from './vm/state.js';
 
 async function main(): Promise<void> {
@@ -30,9 +31,11 @@ async function main(): Promise<void> {
   (pixiApp.canvas as HTMLCanvasElement).style.height = '720px';
 
   const state = new GameState();
-  state.scenarioN = scenarioN;
   const renderer = new PixiRenderer(pixiApp, files, state);
   await renderer.preload();
+  // 0이 아닌 번호로 바로 시작하는 것도 "점프"다 — 얼굴 플래그·나이 단계를 앞 R 파일들에서 복원한다.
+  if (scenarioN > 0) await restoreStateForScenarioJump(files, state, scenarioN);
+  state.scenarioN = scenarioN;
 
   const panel = mountDebugPanel(debugHost, state);
   renderer.onUnimplemented = (op, name, at) => {
@@ -52,14 +55,29 @@ async function main(): Promise<void> {
     await runGameLoop(files, renderer, state, panel.hooks);
     running = false;
   }
-  panel.onJump((n) => {
+
+  /** 디버거 점프 입력·window.__ekd5.jump 공용: n 이전 R 파일에서 얼굴 플래그·나이 단계를 복원한 뒤 이어간다. */
+  async function jumpTo(n: number): Promise<void> {
+    await restoreStateForScenarioJump(files, state, n);
     state.scenarioN = n;
     // 실행 중인 파일이 있으면 그 파일이 끝날 때까지 기다렸다가 이 번호로 이어간다(강제 중단은 하지 않음).
     // 단, 그 파일이 스스로 SET_NEXT_SCENARIO를 호출하면 그 값이 우선한다.
     state.nextScenarioSet = true;
     void startLoop();
-  });
+  }
+  panel.onJump((n) => void jumpTo(n));
   void startLoop();
+
+  // 개발 전용 디버그 헬퍼(Playwright 등으로 특정 대사까지 빨리 넘길 때): 운영 빌드에는 포함되지 않는다.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __ekd5: unknown }).__ekd5 = {
+      state,
+      jump: (n: number) => jumpTo(n),
+      /** 클릭 1회(타자 효과 즉시 완료 또는 다음 대사로 넘김)와 같은 효과. */
+      advance: () => (pixiApp.canvas as HTMLCanvasElement).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+      dialogText: () => renderer.debugDialogText(),
+    };
+  }
 }
 
 void main();
