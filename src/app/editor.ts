@@ -2,10 +2,14 @@
 // 폴더 선택(startScreen.ts 와 같은 방식) -> 표 편집(장수/아이템/병과) + EEX 텍스트 편집기 ->
 // 수정된 파일 내려받기 / 플레이어로 미리보기.
 import { Application } from 'pixi.js';
+import { decodeCp932 } from '../data/codec.js';
 import type { GameFiles } from '../data/fs.js';
 import {
   type ParsedSection,
+  type RawTable,
   type WDoc,
+  type WSection,
+  collectLockedStrings,
   decodeEexFile,
   disassembleSection,
   encodeEexFileFromParsedSections,
@@ -398,6 +402,7 @@ function mountMain(wrap: HTMLElement, files: GameFiles): void {
         <button id="ed-eex-apply">이 섹션에 적용</button>
         <span id="ed-eex-dirty"></span>
       </div>
+      <div id="ed-eex-locked"></div>
       <div id="ed-error" class="ekd5-editor-error"></div>
     `;
     const nameInput = body.querySelector<HTMLInputElement>('#ed-eex-name')!;
@@ -407,6 +412,7 @@ function mountMain(wrap: HTMLElement, files: GameFiles): void {
     const textarea = body.querySelector<HTMLTextAreaElement>('#ed-eex-text')!;
     const applyBtn = body.querySelector<HTMLButtonElement>('#ed-eex-apply')!;
     const dirtyLabel = body.querySelector<HTMLSpanElement>('#ed-eex-dirty')!;
+    const lockedPanel = body.querySelector<HTMLDivElement>('#ed-eex-locked')!;
     const errBox = body.querySelector<HTMLDivElement>('#ed-error')!;
     const findInput = body.querySelector<HTMLInputElement>('#ed-eex-find')!;
     const replaceInput = body.querySelector<HTMLInputElement>('#ed-eex-replace')!;
@@ -415,16 +421,45 @@ function mountMain(wrap: HTMLElement, files: GameFiles): void {
 
     let currentName = '';
     let currentSectionIdx = 0;
+    // disassembleSection 이 "원본 바이트 보존" 문자열에 매긴 ~#N 토큰 -> 실제 바이트. 같은 섹션을
+    // 다시 보여줄 때마다 새로 채우고, "적용"을 누를 때 반드시 이 표와 짝을 맞춰 다시 파싱한다
+    // (eexWriter.ts RawTable 설명 참고) — 안 맞으면 그 극소수 문자열만 바이트가 깨진다.
+    let currentRawTable: RawTable = [];
 
     function refreshDirtyLabel(): void {
       dirtyLabel.textContent = currentName && state.eexDirty.has(currentName.toUpperCase()) ? '(수정됨)' : '';
     }
 
+    /** ~#N 토큰이 붙은 문자열(화면에 보이는 글자를 고쳐도 토큰을 안 지우면 저장 시 원본 바이트가
+     * 그대로 유지되는 것들)을 옆에 간단히 안내한다 — 거의 항상 비어 있다(실제 데이터 기준 파일당
+     * 0~1개 안팎). CP932 로도 읽어 봐서 화면 값과 다르면 참고용으로 같이 보여준다(비용이 싸서). */
+    function renderLockedPanel(sec: WSection): void {
+      const locked = collectLockedStrings(sec);
+      if (locked.length === 0) {
+        lockedPanel.innerHTML = '';
+        return;
+      }
+      const items = locked
+        .map((l, i) => {
+          const alt = decodeCp932(l.raw, 'replace');
+          const hint = alt !== l.value ? `CP932로 읽으면: ${escapeAttr(alt)}` : '원본 그대로(재인코드 불일치 없음)';
+          return `<li title="${hint}">~#${i}: "${escapeHtml(l.value)}"</li>`;
+        })
+        .join('');
+      lockedPanel.innerHTML = `<p class="ekd5-editor-note">이 섹션엔 원본 바이트를 그대로 보존한 문자열이 ${locked.length}개 있다
+        (본문에 <code>~#N</code> 토큰으로 표시). 토큰을 남겨 두면 위 글자를 고쳐도 저장되는 바이트는 원본 그대로이고,
+        토큰을 지우고 "적용"하면 보이는 글자 그대로 다시 인코드해서 저장한다. 목록에 마우스를 올리면 CP932 로 읽은 참고값을 보여준다.</p>
+        <ul class="ekd5-ed-locked-list">${items}</ul>`;
+    }
+
     function showSection(idx: number): void {
       const doc = state.eexDocs.get(currentName)!;
-      textarea.value = disassembleSection(doc.sections[idx]!);
+      const sec = doc.sections[idx]!;
+      currentRawTable = [];
+      textarea.value = disassembleSection(sec, currentRawTable);
       currentSectionIdx = idx;
-      info.textContent = `섹션 ${idx}/${doc.sections.length - 1}, 트리거 ${doc.sections[idx]!.triggers.length}개`;
+      info.textContent = `섹션 ${idx}/${doc.sections.length - 1}, 트리거 ${sec.triggers.length}개`;
+      renderLockedPanel(sec);
     }
 
     loadBtn.addEventListener('click', () => {
@@ -456,7 +491,7 @@ function mountMain(wrap: HTMLElement, files: GameFiles): void {
         // "파싱된 트리 그대로"를 override 로 저장해 둔다 — 파일을 쓸 때
         // encodeEexFileFromParsedSections 가 그 트리를 그대로 쓴다(flat 본문으로 되돌릴 필요가
         // 없다, buildEexBytes 참고).
-        const parsed = parseSectionText(textarea.value);
+        const parsed = parseSectionText(textarea.value, currentRawTable);
         markEexSectionOverride(currentName, currentSectionIdx, parsed.triggers);
         state.eexDirty.add(currentName);
         updateDirtyCount();
@@ -526,8 +561,9 @@ function mountMain(wrap: HTMLElement, files: GameFiles): void {
       // override 없는 섹션은 지금 doc.sections[i] 를 텍스트로 냈다가 다시 파싱해 트리 형태로
       // 맞춘다(전체 바꾸기로 atom.value 만 바뀐 섹션 포함) — encodeEexFileFromParsedSections 가
       // ParsedSection(트리 보유) 하나의 형태만 받기 때문이다.
-      const text = disassembleSection(sec);
-      return parseSectionText(text);
+      const table: RawTable = [];
+      const text = disassembleSection(sec, table);
+      return parseSectionText(text, table);
     });
     return encodeEexFileFromParsedSections(doc, parsedSections);
   }

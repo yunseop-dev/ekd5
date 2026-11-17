@@ -462,13 +462,21 @@ export function setString(atom: WAtom, text: string): void {
 
 // ---------- 텍스트(어셈블리 리스팅) 포맷: 파싱 <-> 출력 왕복 ----------
 
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+/** 문자열 인자 하나의 "원본 바이트를 글자만 다시 인코드해서 그대로 복원할 수 있는가"를 가린다.
+ * 실제 데이터(117파일/469섹션, tools/golden.py 기준) 12,360개 문자열 중 12,357개는 true 다 —
+ * 그래서 대부분의 대사 줄은 텍스트 포맷에 hex 꼬리가 전혀 안 붙는다. false 인 나머지(깨진 바이트가
+ * txt() 에서 U+FFFD 로 치환돼 되돌릴 수 없는 경우 등)만 ~#N 토큰으로 원본 바이트를 보존한다. */
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
-function unhex(s: string): Uint8Array {
-  const out = new Uint8Array(s.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substring(i * 2, i * 2 + 2), 16);
-  return out;
+function needsLock(raw: Uint8Array, value: string): boolean {
+  try {
+    return !bytesEqual(txtEncode(value), raw);
+  } catch {
+    return true;
+  }
 }
 function escapeStr(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
@@ -488,23 +496,35 @@ function unescapeStr(s: string): string {
   return out;
 }
 
-function fmtAtom(a: WAtom): string {
+/** fmtAtom 이 "원본 바이트를 꼭 보존해야 하는" 문자열을 만났을 때, 텍스트 포맷에 긴 hex 를
+ * 그대로 박는 대신 짧은 토큰(`~#N`)만 남기고 실제 바이트는 이 표(파일/섹션 하나를 디스어셈블하는
+ * 동안 disassembleSection/disassembleFile 이 채움)에 넣어 둔다. parseSectionText/parseFileText
+ * 는 반드시 "같은" 표 인스턴스를 받아야 토큰을 원본 바이트로 되찾을 수 있다 — 디스어셈블과 파싱을
+ * 따로 호출하면서 표를 안 이어주면(또는 매번 새로 만들면) 그 소수의 문자열만 깨진다. */
+export type RawTable = Uint8Array[];
+
+function fmtStringAtom(a: WAtom, table: RawTable): string {
+  const text = `"${escapeStr(a.value as string)}"`;
+  if (!a.raw || !needsLock(a.raw, a.value as string)) return text; // 대부분(12,357/12,360)은 꼬리 없이 깔끔
+  const idx = table.length;
+  table.push(a.raw);
+  return `${text}~#${idx}`;
+}
+
+function fmtAtom(a: WAtom, table: RawTable): string {
   if (a.omit) return `omit(${a.tag})`;
   if (a.value === undefined) return `#${a.tag}`; // ty===1 raw 통과(값 없이 태그 자리가 곧 값)
-  if (a.tag === 5) {
-    const raw = a.raw ?? txtEncode(a.value as string);
-    return `"${escapeStr(a.value as string)}"~${hex(raw)}`;
-  }
+  if (a.tag === 5) return fmtStringAtom(a, table);
   return String(a.value);
 }
-function fmtArg(a: WArg): string {
-  if (Array.isArray(a)) return `[${a.map(fmtArg).join(', ')}]`;
-  return fmtAtom(a);
+function fmtArg(a: WArg, table: RawTable): string {
+  if (Array.isArray(a)) return `[${a.map((x) => fmtArg(x, table)).join(', ')}]`;
+  return fmtAtom(a, table);
 }
-function fmtInstrCall(ins: WInstr): string {
-  if (ins.op === 1) return `${fmtInstrCall(ins.cond!)}`; // IF 는 블록 문법에서만 등장(여기 안옴)
+function fmtInstrCall(ins: WInstr, table: RawTable): string {
+  if (ins.op === 1) return fmtInstrCall(ins.cond!, table); // IF 는 블록 문법에서만 등장(여기 안옴)
   const name = NAME[ins.op] ?? `op${ins.op.toString(16)}`;
-  const argStr = ins.args.map(fmtArg).join(', ');
+  const argStr = ins.args.map((a) => fmtArg(a, table)).join(', ');
   return `${name}(${argStr})`;
 }
 
@@ -513,17 +533,17 @@ function indentLines(lines: string[], n: number): string[] {
   return lines.map((l) => pad + l);
 }
 
-function fmtStmts(stmts: WStmt[], depth: number): string[] {
+function fmtStmts(stmts: WStmt[], depth: number, table: RawTable): string[] {
   const out: string[] = [];
   for (const s of stmts) {
     if (s.kind === 'stmt') {
-      out.push(...indentLines([fmtInstrCall(s.instr)], depth));
+      out.push(...indentLines([fmtInstrCall(s.instr, table)], depth));
       continue;
     }
     s.branches.forEach((br, i) => {
-      const head = i === 0 ? `IF ${fmtInstrCall(br.cond!)} {` : 'ELSE {';
+      const head = i === 0 ? `IF ${fmtInstrCall(br.cond!, table)} {` : 'ELSE {';
       out.push(...indentLines([head], depth));
-      out.push(...fmtStmts(br.body, depth + 1));
+      out.push(...fmtStmts(br.body, depth + 1, table));
       out.push(...indentLines(['}'], depth));
     });
   }
@@ -531,28 +551,44 @@ function fmtStmts(stmts: WStmt[], depth: number): string[] {
 }
 
 /** 섹션 하나를 어셈블리 텍스트로. eex_decode.py dump 스타일(이름 붙은 opcode, 블록 들여쓰기)을
- * 본떴지만 괄호 문법이라 파싱이 결정적이다. */
-export function disassembleSection(sec: WSection): string {
+ * 본떴지만 괄호 문법이라 파싱이 결정적이다. table 은 호출자가 들고 있다가 짝이 되는
+ * parseSectionText/parseFileText 호출에 그대로 다시 넘겨야 한다(위 RawTable 설명 참고). */
+export function disassembleSection(sec: WSection, table: RawTable): string {
   const out: string[] = [];
   sec.triggers.forEach((t) => {
     out.push(`TRIGGER {`);
-    out.push(...indentLines([`LABEL ${fmtInstrCall(t.label)}`], 1));
-    t.conds.forEach((c) => out.push(...indentLines([`WHEN ${fmtInstrCall(c)}`], 1)));
+    out.push(...indentLines([`LABEL ${fmtInstrCall(t.label, table)}`], 1));
+    t.conds.forEach((c) => out.push(...indentLines([`WHEN ${fmtInstrCall(c, table)}`], 1)));
     out.push(...indentLines(['BODY {'], 1));
-    out.push(...fmtStmts(buildBlocks(t.body), 2));
+    out.push(...fmtStmts(buildBlocks(t.body), 2, table));
     out.push(...indentLines(['}'], 1));
     out.push('}');
   });
   return out.join('\n') + '\n';
 }
 
-export function disassembleFile(doc: WDoc): string {
-  return doc.sections.map((s, i) => `SECTION ${i} {\n${disassembleSection(s)}}\n`).join('\n');
+export function disassembleFile(doc: WDoc, table: RawTable): string {
+  return doc.sections.map((s, i) => `SECTION ${i} {\n${disassembleSection(s, table)}}\n`).join('\n');
+}
+
+/** 섹션 하나 안에서 "원본 바이트를 보존해야만 바이트가 맞는" 문자열만 추려 돌려준다(에디터가
+ * 토큰 옆에 참고용 안내를 붙일 때 씀 — disassembleSection 이 토큰을 매기는 순서와 같다). */
+export function collectLockedStrings(sec: WSection): Array<{ value: string; raw: Uint8Array }> {
+  const out: Array<{ value: string; raw: Uint8Array }> = [];
+  const visit = (a: WAtom): void => {
+    if (a.tag === 5 && a.raw && needsLock(a.raw, a.value as string)) out.push({ value: a.value as string, raw: a.raw });
+  };
+  sec.triggers.forEach((t) => {
+    walkInstrAtoms(t.label, visit);
+    t.conds.forEach((c) => walkInstrAtoms(c, visit));
+    t.body.forEach((b) => walkInstrAtoms(b, visit));
+  });
+  return out;
 }
 
 // ---- 파서 ----
 
-type Tok = { k: 'ident' | 'num' | 'str' | 'sym'; v: string; raw?: Uint8Array };
+type Tok = { k: 'ident' | 'num' | 'str' | 'sym'; v: string; lockIdx?: number };
 
 function tokenize(text: string): Tok[] {
   const toks: Tok[] = [];
@@ -561,6 +597,14 @@ function tokenize(text: string): Tok[] {
     const c = text[i]!;
     if (/\s/.test(c)) {
       i++;
+      continue;
+    }
+    // /* ... */ 주석: fmtStringAtom 이 안 붙이고, 에디터가 "원본 보존" 안내를 옆 패널에 보여줄 때만
+    // 쓴다 — 그래도 텍스트 안에 수동으로 적어 넣어도 파서가 그냥 건너뛰도록 둔다(안내문 보존 불필요).
+    if (c === '/' && text[i + 1] === '*') {
+      let j = i + 2;
+      while (j < text.length && !(text[j] === '*' && text[j + 1] === '/')) j++;
+      i = j + 2;
       continue;
     }
     if (c === '"') {
@@ -576,14 +620,17 @@ function tokenize(text: string): Tok[] {
         }
       }
       j++; // 닫는 "
-      let raw: Uint8Array | undefined;
-      if (text[j] === '~') {
-        let k = j + 1;
-        while (k < text.length && /[0-9a-fA-F]/.test(text[k]!)) k++;
-        raw = unhex(text.substring(j + 1, k));
+      // ~#N : 원본 바이트 보존 토큰(RawTable 의 인덱스). 평범한 대사에는 거의 안 붙는다 —
+      // needsLock()이 true 인 극소수(실제 데이터 12,360개 중 3개)만 해당.
+      let lockIdx: number | undefined;
+      if (text[j] === '~' && text[j + 1] === '#') {
+        let k = j + 2;
+        const start = k;
+        while (k < text.length && /[0-9]/.test(text[k]!)) k++;
+        lockIdx = Number(text.substring(start, k));
         j = k;
       }
-      toks.push({ k: 'str', v: unescapeStr(s), raw });
+      toks.push({ k: 'str', v: unescapeStr(s), lockIdx });
       i = j;
       continue;
     }
@@ -616,8 +663,10 @@ function tokenize(text: string): Tok[] {
 class Parser {
   private pos = 0;
   private readonly toks: Tok[];
-  constructor(toks: Tok[]) {
+  private readonly table: RawTable;
+  constructor(toks: Tok[], table: RawTable) {
     this.toks = toks;
+    this.table = table;
   }
   peek(): Tok | undefined {
     return this.toks[this.pos];
@@ -655,7 +704,10 @@ class Parser {
     }
     if (t.k === 'str') {
       this.next();
-      return { tag: 5, value: t.v, raw: t.raw };
+      if (t.lockIdx === undefined) return { tag: 5, value: t.v };
+      const raw = this.table[t.lockIdx];
+      if (!raw) throw new WBad(`원본 바이트 테이블에 없는 토큰: ~#${t.lockIdx}`);
+      return { tag: 5, value: t.v, raw };
     }
     if (t.k === 'sym' && t.v.startsWith('#')) {
       this.next();
@@ -770,19 +822,21 @@ export function encodeParsedSection(s: ParsedSection): Uint8Array {
   return concat(u16le(s.triggers.length), ...s.triggers.map(encodeParsedTrigger));
 }
 
-/** 섹션 하나의 어셈블리 텍스트를 파싱한다. */
-export function parseSectionText(text: string): ParsedSection {
+/** 섹션 하나의 어셈블리 텍스트를 파싱한다. table 은 이 텍스트를 만든 disassembleSection 호출에
+ * 넘겼던 바로 그 RawTable 이어야 한다(~#N 토큰이 가리키는 원본 바이트를 거기서 되찾는다). */
+export function parseSectionText(text: string, table: RawTable): ParsedSection {
   const toks = tokenize(text);
-  const p = new Parser(toks);
+  const p = new Parser(toks, table);
   const triggers: ParsedTrigger[] = [];
   while (p.peek()) triggers.push(parseTriggerBlock(p));
   return { triggers };
 }
 
-/** 파일 전체 어셈블리 텍스트(SECTION 0 { ... } SECTION 1 { ... } ...)를 파싱해 섹션 바이트 목록을 돌려준다. */
-export function parseFileText(text: string): ParsedSection[] {
+/** 파일 전체 어셈블리 텍스트(SECTION 0 { ... } SECTION 1 { ... } ...)를 파싱해 섹션 바이트 목록을
+ * 돌려준다. table 은 disassembleFile 에 넘겼던 것과 같은 RawTable 이어야 한다. */
+export function parseFileText(text: string, table: RawTable): ParsedSection[] {
   const toks = tokenize(text);
-  const p = new Parser(toks);
+  const p = new Parser(toks, table);
   const sections: ParsedSection[] = [];
   while (p.peek()) {
     p.expectIdent('SECTION');
