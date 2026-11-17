@@ -20,7 +20,8 @@ import {
 import { shouldShowHoverTip } from './hoverTip.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
-import type { FreeRoamSession } from '../vm/executor.js';
+import type { BattleSession } from '../battle/session.js';
+import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
@@ -159,6 +160,8 @@ export class PixiRenderer implements SceneRenderer {
     const dataE5 = await this.files.read('DATA.E5');
     const master = parseMaster(dataE5);
     this.state.loadPersons(master.persons);
+    // 전투 HP·이동 범위용 병과/이동 표. 지형 격자(HEXZMAP)는 gameLoop 이 첫 S 파일 때 읽는다.
+    this.state.loadBattleData(master.classes, master.moveTable, null);
     this.mmapEntries = load(await this.files.read('MMAP.E5'));
     this.pmpaletEntries = load(await this.files.read('PMPALET.E5'));
     this.pmapEntries = load(await this.files.read('PMAP.E5'));
@@ -1076,6 +1079,46 @@ export class PixiRenderer implements SceneRenderer {
     overlay.destroy({ children: true });
     this.closeModal();
     return result;
+  }
+
+  // ---- 전투 루프(phase 1 자리표시) ----
+  // TODO(다음 단계): 실제 전투 화면(HM 배경·유닛 스프라이트·이동 범위·행동 메뉴·턴 종료 버튼·디버그 즉시 승패 버튼)으로 바꾼다.
+  // 지금은 예전 스텁과 똑같이 아군 페이즈 첫머리에 승리/패배 오버레이를 띄우고, 고른 결과를 controls.forceOutcome 으로
+  // 넘긴다(= "즉시 승리/패배" 디버그 경로). AI 페이즈는 유닛을 행동 끝으로만 표시한다.
+
+  /** 진행 중인 전투 세션(beginBattle~endBattle). 다음 단계 화면이 그릴 대상. */
+  battleSession: BattleSession | null = null;
+  /** 현재 페이즈의 조작 핸들 — 디버그 패널/콘솔에서 debugForceBattleOutcome 으로 즉시 승패를 걸 때 쓴다. */
+  private battleControls: BattlePhaseControls | null = null;
+
+  beginBattle(session: BattleSession): void {
+    this.battleSession = session;
+  }
+
+  endBattle(_outcome: 'win' | 'lose'): void {
+    this.battleSession = null;
+    this.battleControls = null;
+  }
+
+  async runBattlePlayerPhase(_session: BattleSession, controls: BattlePhaseControls): Promise<void> {
+    this.battleControls = controls;
+    try {
+      const result = await this.showBattleResultOverlay();
+      controls.forceOutcome(result);
+    } finally {
+      this.battleControls = null;
+    }
+  }
+
+  async runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, _controls: BattlePhaseControls): Promise<void> {
+    session.finishAiUnits(kind);
+  }
+
+  /** 디버그 훅: 진행 중인 전투 페이즈에 즉시 승리/패배를 건다(페이즈 밖이면 false). */
+  debugForceBattleOutcome(result: 'win' | 'lose'): boolean {
+    if (!this.battleControls) return false;
+    this.battleControls.forceOutcome(result);
+    return true;
   }
 
   /** GAME_OVER(0x0e, BattleDefeatSignal): "재시작"(같은 전투 스텁을 다시 선택) 또는 "그만두기"(halt). */

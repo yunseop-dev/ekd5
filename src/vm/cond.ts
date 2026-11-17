@@ -1,5 +1,6 @@
 // IF/트리거 조건 평가. ekd5-analysis.md 4.4("조건으로 쓰이는 명령: 0x05, 0x12, 0x13, 0x02, 0x03").
 import type { Arg, Instruction } from '../data/eex.js';
+import { BattleResult } from '../battle/session.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { GameState } from './state.js';
 
@@ -11,6 +12,13 @@ function tagVal(a: Arg): number {
 function tagStr(a: Arg): string {
   if (Array.isArray(a) && a.length === 2 && typeof a[1] === 'string') return a[1];
   throw new Error(`예상 밖 인자 형태(문자열 기대): ${JSON.stringify(a)}`);
+}
+
+/** 비교(태그 36): 0 = ≥, 1 = <, 그 밖(2) = ==(map 노트 0.7). */
+function compare(cur: number, value: number, cmp: number): boolean {
+  if (cmp === 0) return cur >= value;
+  if (cmp === 1) return cur < value;
+  return cur === value;
 }
 
 /** 조건 명령 하나를 평가한다. CHOICE(0x12)는 부수효과(선택지 표시)를 내고 항상 true를 돌려준다. */
@@ -75,10 +83,73 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
       }
       return false;
     }
-    case 0x42: // COND_VICTORY(ekd5-analysis.md 4.7 7단계: 본문 "적을 전멸시켰다! 우리 군의 승리다!"). gameLoop이 S 파일 실행 전 battleOutcome을 채운다.
-      return state.battleOutcome === 'win';
-    case 0x43: // COND_DEFEAT(본문 "조조는 …에게 패하고 말았다.")
-      return state.battleOutcome === 'lose';
+    case 0x42: {
+      // COND_VICTORY(0x44e6af, 본문 "적을 전멸시켰다! 우리 군의 승리다!"). 강제 결과(디버그·테스트)가 있으면 그것을,
+      // 아니면 "이미 결과가 있으면 참 / 적 총대장 퇴장 / 맵 위 적·제3세력 0명"(battle/victory.ts).
+      if (state.battleOutcome !== null) return state.battleOutcome === 'win';
+      const b = state.battle;
+      return b !== null && (b.result === BattleResult.Win || b.isVictory());
+    }
+    case 0x43: {
+      // COND_DEFEAT(0x44e7a4, 본문 "조조는 …에게 패하고 말았다."): 아군 총대장 퇴장 또는 아군 전멸.
+      if (state.battleOutcome !== null) return state.battleOutcome === 'lose';
+      const b = state.battle;
+      return b !== null && (b.result === BattleResult.Lose || b.isDefeat());
+    }
+    // ---- 전투 조건(state.battle 이 없으면 = 전투 밖이면 거짓) ----
+    case 0x3f: {
+      // COND_TURN(T, 비교): 현재 턴(B+2, 0부터) + 1 과 비교.
+      const b = state.battle;
+      return b !== null && compare(b.turn + 1, tagVal(args[0]!), tagVal(args[1]!));
+    }
+    case 0x40: {
+      // COND_PHASE(p): 0 아군, 1 우군, 2 적군.
+      const b = state.battle;
+      return b !== null && b.phase === tagVal(args[0]!);
+    }
+    case 0x36: {
+      // COND_PERSON_STAT(장수, k, 값, 비교): k = 7 이면 그 장수 전투 유닛의 현재 HP. 실제 S 파일 565+4회 전부 k = 7.
+      const b = state.battle;
+      if (b === null) return false;
+      const k = tagVal(args[1]!);
+      if (k !== 7) {
+        // k ≤ 6 = 장수 능력치(0x407127) — 실제 데이터에 사용례가 없어 아직 연결하지 않았다.
+        state.logUnimplemented(op, at);
+        return false;
+      }
+      const u = b.unitOfPerson(tagVal(args[0]!));
+      return u !== null && compare(u.hp, tagVal(args[2]!), tagVal(args[3]!));
+    }
+    case 0x41: {
+      // COND_UNIT_COUNT(진영필터, N, 비교, 영역사용, x1, y1, x2, y2): 맵 위 유닛 수(0x44e93d).
+      const b = state.battle;
+      if (b === null) return false;
+      const useArea = tagVal(args[3]!) !== 0;
+      const rect = useArea ? { x1: tagVal(args[4]!), y1: tagVal(args[5]!), x2: tagVal(args[6]!), y2: tagVal(args[7]!) } : undefined;
+      return compare(b.countUnits(tagVal(args[0]!), rect), tagVal(args[1]!), tagVal(args[2]!));
+    }
+    case 0x25: {
+      // COND_UNIT_AT(유닛, x, y): 그 칸의 맵 위 유닛이 지정과 맞는가(0x45d36a, 0x400~0x402 특수값).
+      const b = state.battle;
+      if (b === null) return false;
+      const u = b.unitAt(tagVal(args[1]!), tagVal(args[2]!));
+      return u !== null && b.matchesRef(u, tagVal(args[0]!));
+    }
+    case 0x26: {
+      // COND_UNIT_IN_AREA(유닛, x1, y1, x2, y2): 지정과 맞는 맵 위 유닛이 사각형(양 끝 포함) 안에 있는가(0x45d49e).
+      const b = state.battle;
+      if (b === null) return false;
+      const [x1, y1, x2, y2] = [tagVal(args[1]!), tagVal(args[2]!), tagVal(args[3]!), tagVal(args[4]!)];
+      return b
+        .onMapUnitsMatching(tagVal(args[0]!))
+        .some((u) => u.x >= Math.min(x1, x2) && u.x <= Math.max(x1, x2) && u.y >= Math.min(y1, y2) && u.y <= Math.max(y1, y2));
+    }
+    case 0x2e: {
+      // COND_ADJACENT(유닛A, 유닛B, 태그38): 상하좌우 인접(0x45cfc3).
+      // 추정: 셋째 인자(1: 158회, 0: 70회)의 뜻은 미확인(0x45cfc3 미분석) — 지금은 무시하고 인접만 본다.
+      const b = state.battle;
+      return b !== null && b.isAdjacent(tagVal(args[0]!), tagVal(args[1]!));
+    }
     default:
       state.logUnimplemented(op, at);
       return false;

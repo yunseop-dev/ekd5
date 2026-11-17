@@ -1,6 +1,7 @@
 // VM이 기대하는 장면 렌더러 인터페이스. 실제 구현은 PixiRenderer(src/scene/pixiRenderer.ts),
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
-import type { FreeRoamSession } from '../vm/executor.js';
+import type { BattleSession } from '../battle/session.js';
+import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 
 export interface SceneRenderer {
   /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투(로그만). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
@@ -45,8 +46,33 @@ export interface SceneRenderer {
   /** 미구현 opcode 로그(디버거 패널용). name은 NAME 테이블 값. */
   logUnimplemented(op: number, name: string, at: number): void;
 
-  /** S 파일(전투) 진입: 승리/패배 오버레이. */
+  /**
+   * 승리/패배를 고르는 오버레이(디버그 "즉시 승리/패배"). 전투 루프가 생긴 뒤로는 gameLoop 이 S 파일을 못 읽었을 때의
+   * 대체 경로와, 실제 전투 화면이 없는 renderer 의 자리표시(runBattlePlayerPhase 안에서 forceOutcome 으로 연결)에만 쓴다.
+   */
   showBattleResultOverlay(): Promise<'win' | 'lose'>;
+
+  // ---- 전투(S 파일, executor.ts runBattleSection) ----
+
+  /**
+   * 전투 세션이 만들어졌다(戦前処理의 SCENE_SETUP 모드 3 직전에 불린다 — 바로 뒤 sceneSetup(3, …) 에서 이 세션의 맵을
+   * 그리면 된다). 세션 객체는 전투 내내 같은 것이고, 스크립트 op(등장·퇴장·이동)가 유닛 상태를 직접 바꾸므로
+   * 화면은 매 프레임 session.units 를 읽어 그리면 된다.
+   */
+  beginBattle(session: BattleSession): Promise<void> | void;
+  /** 전투 루프가 끝났다(戦後処理 섹션 직전). */
+  endBattle(outcome: 'win' | 'lose'): void;
+  /**
+   * 아군(플레이어) 페이즈. 유닛 선택 → session.moveRangeOf / applyMove → 행동 메뉴(대기 = session.markActionDone)
+   * → `await controls.unitActionDone()` 을 반복하고, "턴 종료"를 누르거나 `controls.ended` 가 되면 resolve 한다.
+   * 계약은 executor.ts BattlePhaseControls 주석 참고.
+   */
+  runBattlePlayerPhase(session: BattleSession, controls: BattlePhaseControls): Promise<void>;
+  /**
+   * 우군(kind='ally', 배너 없음)/적군(kind='enemy', "적군 차례" 배너) AI 페이즈. phase 1 은 AI 가 없다 —
+   * session.finishAiUnits(kind) 로 즉시 행동 끝 표시만 하고 resolve 하면 된다(AI 가 생기면 유닛 행동마다 unitActionDone).
+   */
+  runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, controls: BattlePhaseControls): Promise<void>;
   /** GAME_OVER(0x0e, BattleDefeatSignal) 처리: 원작은 대부분의 전투에서 패배 = 게임 오버다(ekd5-analysis.md 4.7).
    * 세이브/타이틀 복귀 대신 같은 전투를 다시 선택할 수 있게 "재시작"을 고를 수 있다. */
   showGameOver(): Promise<'retry' | 'quit'>;

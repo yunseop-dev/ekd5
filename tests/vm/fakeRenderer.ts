@@ -1,5 +1,6 @@
 // 테스트용 SceneRenderer: 모든 연출을 즉시 완료하고 호출을 기록한다.
-import type { FreeRoamSession } from '../../src/vm/executor.js';
+import type { BattleSession } from '../../src/battle/session.js';
+import type { BattlePhaseControls, FreeRoamSession } from '../../src/vm/executor.js';
 import type { SceneRenderer } from '../../src/scene/renderer.js';
 
 export interface FakeRendererOptions {
@@ -15,8 +16,16 @@ export interface FakeRendererOptions {
    * (whole-story 자동 진행·기존 전체 파일 실행 테스트가 이 기본값에 의존한다).
    */
   freeRoamDriver?: (session: FreeRoamSession) => Promise<void>;
-  /** showBattleResultOverlay가 순서대로 돌려줄 결과. 기본은 항상 'win'(기존 동작 유지). */
+  /**
+   * 전투 결과 큐. battleDriver 가 없을 때 플레이어 페이즈마다 하나씩 꺼내 controls.forceOutcome 으로 "즉시 승리/패배"를
+   * 건다(= 예전 S 파일 실행 전 승패 오버레이와 같은 결과). showBattleResultOverlay 도 같은 큐를 쓴다. 기본은 항상 'win'.
+   */
   battleResults?: ('win' | 'lose')[];
+  /**
+   * 플레이어 페이즈 구동(헤드리스 전투 시나리오용). 주면 battleResults 대신 매 아군 페이즈마다 불린다 — 유닛 HP·위치를
+   * 바꾸고 `await controls.unitActionDone()` 으로 트리거 검사를 돌리는 식. 그냥 resolve 하면 "턴 종료".
+   */
+  battleDriver?: (session: BattleSession, controls: BattlePhaseControls) => Promise<void>;
   /** showGameOver가 순서대로 돌려줄 선택. 기본은 항상 'quit'(기존 동작 유지 — 즉시 멈춤). */
   gameOverAnswers?: ('retry' | 'quit')[];
 }
@@ -40,6 +49,7 @@ export class FakeRenderer implements SceneRenderer {
   private battleResultIdx = 0;
   private readonly gameOverAnswers: ('retry' | 'quit')[];
   private gameOverIdx = 0;
+  private readonly battleDriver: ((session: BattleSession, controls: BattlePhaseControls) => Promise<void>) | null;
 
   constructor(opts: FakeRendererOptions = {}) {
     this.choiceAnswers = opts.choiceAnswers ?? [];
@@ -47,6 +57,7 @@ export class FakeRenderer implements SceneRenderer {
     this.freeRoamDriver = opts.freeRoamDriver ?? defaultFreeRoamDriver;
     this.battleResults = opts.battleResults ?? [];
     this.gameOverAnswers = opts.gameOverAnswers ?? [];
+    this.battleDriver = opts.battleDriver ?? null;
   }
 
   private log(method: string, args: unknown[]): void {
@@ -175,11 +186,33 @@ export class FakeRenderer implements SceneRenderer {
   logUnimplemented(op: number, name: string, at: number): void {
     this.unimplementedOps.push({ op, name, at });
   }
-  async showBattleResultOverlay(): Promise<'win' | 'lose'> {
-    this.log('showBattleResultOverlay', []);
+  private nextBattleResult(): 'win' | 'lose' {
     const result = this.battleResults[this.battleResultIdx] ?? 'win';
     this.battleResultIdx += 1;
     return result;
+  }
+  async showBattleResultOverlay(): Promise<'win' | 'lose'> {
+    this.log('showBattleResultOverlay', []);
+    return this.nextBattleResult();
+  }
+  beginBattle(session: BattleSession): void {
+    this.log('beginBattle', [session.mapIndex]);
+  }
+  endBattle(outcome: 'win' | 'lose'): void {
+    this.log('endBattle', [outcome]);
+  }
+  async runBattlePlayerPhase(session: BattleSession, controls: BattlePhaseControls): Promise<void> {
+    this.log('runBattlePlayerPhase', [session.turn]);
+    if (this.battleDriver) {
+      await this.battleDriver(session, controls);
+      return;
+    }
+    // 기본: 유닛은 아무도 움직이지 않고 "즉시 승리/패배"(기존 테스트가 기대하는 항상 승리 진행).
+    controls.forceOutcome(this.nextBattleResult());
+  }
+  async runBattleAiPhase(kind: 'ally' | 'enemy', session: BattleSession, _controls: BattlePhaseControls): Promise<void> {
+    this.log('runBattleAiPhase', [kind, session.turn]);
+    session.finishAiUnits(kind);
   }
   async showGameOver(): Promise<'retry' | 'quit'> {
     this.log('showGameOver', []);

@@ -2,6 +2,7 @@
 // 시나리오 점프 입력, 미구현 opcode 로그.
 import { NAME } from '../data/eex.js';
 import type { Instruction } from '../data/eex.js';
+import type { BattlePhaseControls } from '../vm/executor.js';
 import type { GameLoopHooks } from './gameLoop.js';
 import type { GameState } from '../vm/state.js';
 
@@ -31,6 +32,9 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
       <button id="dbg-jump-btn">이 번호로 점프</button>
     </div>
     <div id="dbg-freeroam-wrap" style="display:none"><b>자유 행동 입력 대기</b>: <ul id="dbg-freeroam"></ul></div>
+    <div id="dbg-battle-wrap" style="display:none"><b>전투</b>: <span id="dbg-battle">-</span>
+      <div class="ekd5-row"><button id="dbg-battle-win">즉시 승리</button><button id="dbg-battle-lose">즉시 패배</button></div>
+    </div>
     <div><b>미구현 opcode</b>: <ul id="dbg-unimpl"></ul></div>
     <details><summary>플래그 256개</summary><div id="dbg-flags" class="ekd5-flags"></div></details>
   `;
@@ -51,6 +55,14 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
   const freeRoamWrap = el.querySelector<HTMLElement>('#dbg-freeroam-wrap')!;
   const freeRoamList = el.querySelector<HTMLElement>('#dbg-freeroam')!;
 
+  const battleWrap = el.querySelector<HTMLElement>('#dbg-battle-wrap')!;
+  const battleEl = el.querySelector<HTMLElement>('#dbg-battle')!;
+  // 전투 중 "즉시 승리/패배": 전투 루프의 controls.forceOutcome 을 건다. 화면이 지금 플레이어 입력을 기다리는 중이면
+  // renderer 가 controls.ended 를 보고 페이즈를 끝내야 루프가 마무리된다(PixiRenderer 자리표시는 오버레이 선택이 우선).
+  let battleControls: BattlePhaseControls | null = null;
+  el.querySelector<HTMLButtonElement>('#dbg-battle-win')!.addEventListener('click', () => battleControls?.forceOutcome('win'));
+  el.querySelector<HTMLButtonElement>('#dbg-battle-lose')!.addEventListener('click', () => battleControls?.forceOutcome('lose'));
+
   const flagBoxes: HTMLSpanElement[] = [];
   for (let i = 0; i < 256; i++) {
     const b = document.createElement('span');
@@ -67,6 +79,8 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     faceFlagsEl.textContent = `0x${state.faceFlags.toString(16).padStart(2, '0')}`;
     ageStageEl.textContent = String(state.ageStage);
     for (let i = 0; i < 256; i++) flagBoxes[i]!.classList.toggle('on', state.flags[i] === true);
+    const b = state.battle;
+    if (b) battleEl.textContent = `맵 ${b.mapIndex} · 턴 ${b.turn + 1}/${b.setup.turnLimit} · 페이즈 ${b.phase}`;
   }
   const timer = setInterval(refreshState, 200);
 
@@ -99,6 +113,10 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
       const sortieLi = document.createElement('li');
       sortieLi.textContent = '출진 버튼 사용 가능';
       freeRoamList.appendChild(sortieLi);
+    },
+    onBattle(_session, controls) {
+      battleControls = controls;
+      battleWrap.style.display = controls ? '' : 'none';
     },
     onScenario(n, fileName) {
       nEl.textContent = String(n);
