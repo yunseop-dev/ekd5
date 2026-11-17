@@ -48,9 +48,23 @@ export function parsePersons(block0: Uint8Array): Person[] {
   return out;
 }
 
-/** 아이템 레코드(25B). 이름은 최대 17B, 나머지는 이후 마일스톤에서 다룬다. */
+/**
+ * 아이템 레코드(25B, 마스터 오프셋). ekd5-battle-notes-formula.md 0.8 + 실제 DATA.E5 값으로 검증(town-shop
+ * M2): type(<14 무기/<18 방어구/<63 보조구/≥63 소모품), price(255=비매품 — 모든 uniqueFlag=1 항목 + 능력치
+ * 열매가 255다[확인, 실측]), icon(ITEM.E5 엔트리 번호, name과 1:1), power(Lv1 보정값/보조 효과값/회복량),
+ * effectCode(무기·방어구 전용 특수효과, uniqueFlag일 때만 유효, 255=없음), effectVal(그 효과 값),
+ * growPerLevel(레벨당 위력 증가), uniqueFlag(1=고유 장비, 최대 레벨 9 — 그 밖 일반 장비는 3).
+ */
 export interface Item {
   name: string;
+  type: number; // +0x11
+  effectCode: number; // +0x12(=마스터 0x12), uniqueFlag일 때만 유효, 255=없음
+  price: number; // +0x13(=마스터 0x13 그대로). 255 = 비매품(구입·매각 불가 — 고유 장비·열매류 전부 255)
+  icon: number; // +0x14(=마스터 0x14) ITEM.E5 엔트리 번호
+  power: number; // +0x15
+  effectVal: number; // +0x16
+  growPerLevel: number; // +0x17
+  uniqueFlag: number; // +0x18. 1 = 고유(최대 레벨 9), 0 = 일반(최대 레벨 3)
   raw: Uint8Array;
 }
 
@@ -60,7 +74,18 @@ export function parseItems(block1: Uint8Array): Item[] {
   const out: Item[] = [];
   for (let i = 0; i < n; i++) {
     const r = block1.subarray(i * RECORD, (i + 1) * RECORD);
-    out.push({ name: cp949z(r.subarray(0, 17)), raw: r });
+    out.push({
+      name: cp949z(r.subarray(0, 17)),
+      type: r[0x11]!,
+      effectCode: r[0x12]!,
+      price: r[0x13]!,
+      icon: r[0x14]!,
+      power: r[0x15]!,
+      effectVal: r[0x16]!,
+      growPerLevel: r[0x17]!,
+      uniqueFlag: r[0x18]!,
+      raw: r,
+    });
   }
   return out;
 }

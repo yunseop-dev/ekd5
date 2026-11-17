@@ -58,6 +58,23 @@ export function decodeMmap(mmapE5: Uint8Array, entryIdx: number): Uint8Array {
   return load(mmapE5)[entryIdx]!.subarray(0, MMAP_W * MMAP_H);
 }
 
+const ITEM_ICON_W = 32;
+const ITEM_ICON_H = 32;
+
+/**
+ * ITEM.E5 엔트리(이미 Ls12 unpack됨) 하나에서 32×32 인덱스 아이콘을 꺼낸다(Ls12 104엔트리×1024B =
+ * 32×32×8bpp[확인, 크기 일치]). 팔레트는 PMPALET.E5 0번을 쓴다 — 얼굴·유닛 스프라이트와 같은 전역
+ * 팔레트(`ekd5-analysis.md` 3.9 "0~173번은 맵 팔레트 114개에서 모두 같다")를 그대로 따른 것으로,
+ * 아이콘 전용 팔레트 번호를 가리키는 별도 근거는 찾지 못했다[추정].
+ */
+export function decodeItemIconFromEntries(itemE5Entries: Uint8Array[], idx: number): Uint8Array {
+  return itemE5Entries[idx]!.subarray(0, ITEM_ICON_W * ITEM_ICON_H);
+}
+
+export function decodeItemIcon(itemE5: Uint8Array, idx: number): Uint8Array {
+  return decodeItemIconFromEntries(load(itemE5), idx);
+}
+
 /** FACE.E5 번호(0x407997 Person_GetFaceIndex). 조조(pid=0)는 0~7, 그 외는 마스터 0x0D~0x0E + 7.
  * 얼굴 변형(의상이 아니라 표정·상태)을 반영하지 않는 옛 버전 — VM에서는 faceIndexFor를 쓴다. */
 export function faceIndex(pid: number, personsBlock: Uint8Array): number {

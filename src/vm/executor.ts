@@ -9,6 +9,7 @@ import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
+import { grantItem } from '../town/inventory.js';
 
 /** 마을 자유 행동(`ユーザーやりとり`) 섹션이 입력 대기 상태일 때 디버거/UI에 보이는 요약. */
 export interface FreeRoamWaitInfo {
@@ -110,8 +111,9 @@ export interface FreeRoamSession extends FreeRoamWaitInfo {
    * 같은 대상에게 여러 번 불러도 매번 트리거가 다시 실행된다(일회성 아님). */
   talkTo(personId: number): Promise<void>;
   /** 출진 확정: COND_SORTIE_CMD(0x07) 트리거(SET_GAME_MODE 0 → TALK → SORTIE_DLG(hide) → FADE_OUT → BGM 정지 → RETURN_TO_GAME)를
-   * 실행하고 끝날 때까지 기다린다. */
-  sortie(): Promise<void>;
+   * 실행하고 끝날 때까지 기다린다. selectedIds를 주면(장수 선택 대화상자가 확정한 명단) state.applySortieSelection으로
+   * 출진 목록을 만들고, 주지 않으면(기존 호출부 호환) state.buildSortieList()로 합류 순서대로 채운다. */
+  sortie(selectedIds?: number[]): Promise<void>;
 }
 
 function tagVal(a: Arg): number {
@@ -323,10 +325,17 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       await renderer.showMessage(`${state.personName(person)}이(가) 참가했습니다.`);
       break;
     }
-    case 0x3d:
-      // ITEM_GET
-      await renderer.showMessage('아이템을 손에 넣었습니다!');
+    case 0x3d: {
+      // ITEM_GET(태그23 아이템ID, 태그73/38/2 — 수량으로 보이는 필드 포함 나머지 3개는 R/S 파일
+      // 실측상 0·1·0xFFFF·1024~1027 등으로 뒤섞여 있어 의미가 불확실하다[미확인] — "아이템 1개를
+      // 받는다"로 단순화한다(scan_items.ts로 R/S 전체 104건을 훑어 itemId=a(0)이 실제 이름과
+      // 항상 맞음을 확인했다[확인]). args가 비어 있으면(테스트가 표식으로 쓰는 합성 명령) 건너뛴다.
+      const itemId = args.length > 0 ? a(0) : undefined;
+      const name = itemId !== undefined ? state.items[itemId]?.name : undefined;
+      if (itemId !== undefined) grantItem(state, itemId, 1);
+      await renderer.showMessage(name ? `${name}을(를) 손에 넣었습니다!` : '아이템을 손에 넣었습니다!');
       break;
+    }
     case 0x39:
       // LEVEL_UP
       await renderer.showMessage(`${state.personName(a(0))} 레벨 ${a(1)}이(가) 되었다!`);
@@ -388,13 +397,19 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       break;
     case 0x59: {
       // BATTLE_REWARD(ekd5-analysis.md 4.5 "0x59 BATTLE_REWARD?"): tag4 모드 + (아이템ID tag23, 수량/레벨 tag73) × 3.
-      // 아이템 마스터 연결은 M1 범위 밖이라 ITEM_GET(0x3d)과 같은 수준의 일반 메시지로 대신한다(0xFFFF=빈칸 생략).
+      // town-shop M2: 전리품도 창고에 더한다(0xFFFF=빈칸 생략). 실측(scan_items.ts, S_00~57 전체)으로
+      // itemId=a(1+slot*2) 위치가 실제 보상 아이템 이름과 맞음을 확인했다[확인].
       let gotAny = false;
+      const names: string[] = [];
       for (let slot = 0; slot < 3; slot++) {
         const itemId = a(1 + slot * 2);
-        if (itemId !== 0xffff) gotAny = true;
+        if (itemId === 0xffff) continue;
+        gotAny = true;
+        grantItem(state, itemId, 1);
+        const name = state.items[itemId]?.name;
+        if (name) names.push(name);
       }
-      if (gotAny) await renderer.showMessage('전리품을 손에 넣었다!');
+      if (gotAny) await renderer.showMessage(names.length > 0 ? `전리품을 손에 넣었다! (${names.join(', ')})` : '전리품을 손에 넣었다!');
       break;
     }
     case 0x22:
@@ -491,9 +506,10 @@ async function runFreeRoamSection(triggers: Trigger[], ctx: ExecCtx): Promise<vo
       }
       ctx.renderer.restoreDir(personId);
     },
-    async sortie() {
+    async sortie(selectedIds?: number[]) {
       // 출진 확정 시점의 동료로 출진 목록을 다시 만든다(패널을 연 뒤 말 걸기로 합류한 동료 포함, 0x41aac4).
-      ctx.state.buildSortieList();
+      if (selectedIds) ctx.state.applySortieSelection(selectedIds);
+      else ctx.state.buildSortieList();
       ctx.state.sortieRequested = true;
       await selectAndRun(triggers, ctx);
     },

@@ -5,10 +5,12 @@ import { attackCells } from '../battle/attackRange.js';
 import type { MoveRangeResult } from '../battle/move.js';
 import { type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
-import { faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
+import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
-import { parseMaster } from '../data/master.js';
+import { parseMaster, type Item } from '../data/master.js';
 import { extractBitmapResource } from '../data/peResources.js';
+import { bagCount, buyItem, effectiveEquip, equipItem, sellItem, unequipItem } from '../town/inventory.js';
+import { canClassEquip, equipSlotOf, isTradable, itemKind, sellPrice, type EquipSlotKind } from '../town/items.js';
 import {
   type Dir,
   type PmapGrid,
@@ -175,8 +177,12 @@ export class PixiRenderer implements SceneRenderer {
   private freeRoamResolve: (() => void) | null = null;
   private talkBusy = false;
   private sortieForcedIds: number[] = [];
+  private sortieExcludedIds: number[] = [];
   private exeBytes: Uint8Array | null | undefined; // undefined=아직 안 읽음, null=없음(폴백)
   private buttonTextureCache = new Map<number, Texture | null>();
+  // ---- 구입/매각/장비(town-shop M2, ekd5-scene-notes.md 9.8) ----
+  private itemE5Entries: Uint8Array[] | null = null;
+  private itemIconTextureCache = new Map<number, Texture | null>();
   private hoverTipBg = new Graphics();
   private hoverTipText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 13 }) });
   /** 대사창/선택지/출진 선택/장 전환/엔딩 같은 모달이 떠 있는 동안 1 이상(hoverTip.ts shouldShowHoverTip).
@@ -240,6 +246,7 @@ export class PixiRenderer implements SceneRenderer {
     const dataE5 = await this.files.read('DATA.E5');
     const master = parseMaster(dataE5);
     this.state.loadPersons(master.persons);
+    this.state.loadItems(master.items);
     // 전투 HP·이동 범위용 병과/이동 표. 지형 격자(HEXZMAP)는 gameLoop 이 첫 S 파일 때 읽는다.
     this.state.loadBattleData(master.classes, master.moveTable, null);
     this.mmapEntries = load(await this.files.read('MMAP.E5'));
@@ -859,6 +866,24 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
+  /** ITEM.E5(32×32 아이콘, PMPALET.E5 0번 팔레트, gfx.ts decodeItemIconFromEntries) → 텍스처. 없으면 null. */
+  private async getItemIconTexture(itemId: number): Promise<Texture | null> {
+    if (this.itemIconTextureCache.has(itemId)) return this.itemIconTextureCache.get(itemId)!;
+    try {
+      if (!this.itemE5Entries) this.itemE5Entries = load(await this.files.read('ITEM.E5'));
+      const item = this.state.items[itemId];
+      const icon = item ? item.icon : itemId;
+      const indexed = decodeItemIconFromEntries(this.itemE5Entries, icon);
+      const pal = this.pmpaletEntries ? paletteFromEntry(this.pmpaletEntries[0]!) : DEFAULT_PAL;
+      const tex = indexedToTexture(indexed, pal, 32, 32, 0);
+      this.itemIconTextureCache.set(itemId, tex);
+      return tex;
+    } catch {
+      this.itemIconTextureCache.set(itemId, null);
+      return null;
+    }
+  }
+
   /**
    * 버튼 4개 스펙: 오른쪽→왼쪽(매각 590·구입 540·장비 490·출진 440), y 390~440, 50×50(그림 48×48).
    * 비트맵 리소스 id 341~344는 EKD5.EXE에서 직접 읽어 확인(각 그림에 한글 라벨이 그려져 있다):
@@ -897,8 +922,9 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /** SORTIE_DLG(0x06): 표시(오른쪽→왼쪽 200ms 간격으로 나타남) 또는 제거. */
-  async setTownPanel(visible: boolean, _maxCount: number, forced: number[], _excluded: number[]): Promise<void> {
+  async setTownPanel(visible: boolean, _maxCount: number, forced: number[], excluded: number[]): Promise<void> {
     this.sortieForcedIds = forced;
+    this.sortieExcludedIds = excluded;
     this.hideHoverTip(); // 패널이 사라지거나(히트 테스트 자체가 꺼짐) 새로 뜨는 중에는 말풍선을 보여주지 않는다(Track A 1번).
     if (!visible) {
       this.townPanelVisible = false;
@@ -927,34 +953,109 @@ export class PixiRenderer implements SceneRenderer {
       void this.openSortieDialog();
       return;
     }
+    if (key === 'buy') {
+      void this.openBuyDialog();
+      return;
+    }
+    if (key === 'sell') {
+      void this.openSellDialog();
+      return;
+    }
+    if (key === 'equip') {
+      void this.openEquipDialog();
+      return;
+    }
     const label = this.townButtonSpecs.find((s) => s.key === key)?.label ?? key;
     void this.showCaptionText(`(${label}: 미구현)`);
   }
 
-  /** 출진 버튼 → "장수 선택"(결정/취소). 결정이면 session.sortie()까지 기다려 enterFreeRoam을 resolve한다. */
+  /**
+   * 출진 버튼 → "장수 선택"(ekd5-scene-notes.md 9.6/9.8): 조조 + 동료 전원을 목록으로 보여 준다.
+   * 강제(tag56) 명단은 체크된 채 잠겨(클릭 무시) 있고, 제외(tag57) 명단은 회색으로 흐리게 표시해
+   * 고를 수 없다. 나머지는 클릭으로 체크/해제하되 선택 수가 최대 출진 수(tag4)를 넘지 못한다.
+   * 결정하면 고른 명단을 session.sortie(ids)에 넘겨 출진 목록을 만든다.
+   */
   private async openSortieDialog(): Promise<void> {
     if (!this.freeRoamSession) return;
     this.openModal();
     this.townPanelContainer.eventMode = 'none';
+    const forced = new Set(this.sortieForcedIds.filter((id) => id !== 0 && id !== 0xffff));
+    const excluded = new Set(this.sortieExcludedIds.filter((id) => id !== 0xffff));
+    const max = Math.max(1, this.state.sortieMaxCount || 1);
+    const roster: number[] = [];
+    if (!excluded.has(0)) roster.push(0);
+    for (const id of this.state.partyMembers) if (!roster.includes(id)) roster.push(id);
+    // 선택 상태: 강제는 항상 포함, 제외는 항상 빠짐, 그 밖은 토글 가능(초기에는 비워 둠 — 맨 처음 화면은
+    // "강제 인원만 체크된" 상태로 시작한다. 사용자가 더 추가해 최대 수까지 채울 수 있다).
+    const selected = new Set<number>(roster.filter((id) => id === 0 || forced.has(id)));
+
+    const PAGE_ROWS = 14;
+    let page = 0;
     const overlay = new Container();
-    const bg = new Graphics().rect(0, 0, 320, 220).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
-    const title = new Text({ text: '장수 선택', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 18 }) });
-    title.position.set(16, 12);
-    const candidateIds = this.sortieForcedIds.filter((id) => id !== 0 && id !== 0xffff);
-    const names = candidateIds.length ? candidateIds.map((id) => this.state.personName(id)).join(', ') : '(목록 없음)';
-    const body = new Text({ text: names, style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 14, wordWrap: true, wordWrapWidth: 288 }) });
-    body.position.set(16, 48);
+    const bg = new Graphics().rect(0, 0, 360, 400).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
+    const title = new Text({ text: `장수 선택 (최대 ${max}명)`, style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 16 }) });
+    title.position.set(16, 10);
+    const rowsLayer = new Container();
+    rowsLayer.position.set(16, 36);
+    const pageText = new Text({ text: '', style: new TextStyle({ fill: 0xcccccc, fontFamily, fontSize: 12 }) });
+    pageText.position.set(16, 338);
+    const prevBtn = new Text({ text: '◀', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 14 }) });
+    prevBtn.position.set(60, 336);
+    prevBtn.eventMode = 'static';
+    prevBtn.cursor = 'pointer';
+    const nextBtn = new Text({ text: '▶', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 14 }) });
+    nextBtn.position.set(80, 336);
+    nextBtn.eventMode = 'static';
+    nextBtn.cursor = 'pointer';
     const okBtn = new Text({ text: '[ 결정 ]', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 16 }) });
-    okBtn.position.set(48, 170);
+    okBtn.position.set(60, 362);
     okBtn.eventMode = 'static';
     okBtn.cursor = 'pointer';
     const cancelBtn = new Text({ text: '[ 취소 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 16 }) });
-    cancelBtn.position.set(190, 170);
+    cancelBtn.position.set(220, 362);
     cancelBtn.eventMode = 'static';
     cancelBtn.cursor = 'pointer';
-    overlay.addChild(bg, title, body, okBtn, cancelBtn);
-    overlay.position.set(CANVAS_W / 2 - 160, CANVAS_H / 2 - 110);
+    overlay.addChild(bg, title, rowsLayer, prevBtn, nextBtn, pageText, okBtn, cancelBtn);
+    overlay.position.set(CANVAS_W / 2 - 180, CANVAS_H / 2 - 200);
     this.app.stage.addChild(overlay);
+
+    const render = (): void => {
+      rowsLayer.removeChildren();
+      const totalPages = Math.max(1, Math.ceil(roster.length / PAGE_ROWS));
+      page = Math.min(page, totalPages - 1);
+      roster.slice(page * PAGE_ROWS, page * PAGE_ROWS + PAGE_ROWS).forEach((id, i) => {
+        const isForced = id === 0 || forced.has(id);
+        const isExcluded = excluded.has(id) && id !== 0;
+        const isChecked = selected.has(id);
+        const mark = isChecked ? '[v]' : '[ ]';
+        const tag = isForced ? '(강제)' : isExcluded ? '(제외)' : '';
+        const name = this.state.personName(id);
+        const color = isExcluded ? 0x888888 : isForced ? 0xffe08a : 0xffffff;
+        const row = new Text({ text: `${mark} ${name} ${tag}`, style: new TextStyle({ fill: color, fontFamily, fontSize: 14 }) });
+        row.position.set(0, i * 20);
+        if (!isForced && !isExcluded) {
+          row.eventMode = 'static';
+          row.cursor = 'pointer';
+          row.on('pointerdown', () => {
+            if (selected.has(id)) selected.delete(id);
+            else if (selected.size < max) selected.add(id);
+            render();
+          });
+        }
+        rowsLayer.addChild(row);
+      });
+      pageText.text = `${page + 1}/${totalPages} (${selected.size}/${max}명 선택)`;
+    };
+    render();
+    prevBtn.on('pointerdown', () => {
+      page = Math.max(0, page - 1);
+      render();
+    });
+    nextBtn.on('pointerdown', () => {
+      page += 1;
+      render();
+    });
+
     const decided = await new Promise<boolean>((resolve) => {
       okBtn.on('pointerdown', () => resolve(true));
       cancelBtn.on('pointerdown', () => resolve(false));
@@ -967,10 +1068,223 @@ export class PixiRenderer implements SceneRenderer {
     }
     const session = this.freeRoamSession;
     this.freeRoamSession = null;
-    await session!.sortie();
+    await session!.sortie([...selected]);
     this.closeModal();
     this.freeRoamResolve?.();
     this.freeRoamResolve = null;
+  }
+
+  /** 구입/매각/장비 화면 공통 틀: 제목·부제(금 표시 등)·행 목록(동적 refresh)·닫기 버튼. */
+  private async openShopScreen(opts: {
+    title: string;
+    subtitle: () => string;
+    rows: () => { text: string; color?: number; itemId?: number; onSelect?: () => void }[];
+    pageSize?: number;
+  }): Promise<void> {
+    this.openModal();
+    this.townPanelContainer.eventMode = 'none';
+    const pageSize = opts.pageSize ?? 10;
+    let page = 0;
+    const overlay = new Container();
+    const bg = new Graphics().rect(0, 0, 420, 400).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
+    const title = new Text({ text: opts.title, style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 18 }) });
+    title.position.set(16, 10);
+    const subtitle = new Text({ text: '', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 14 }) });
+    subtitle.position.set(16, 36);
+    const rowsLayer = new Container();
+    rowsLayer.position.set(16, 60);
+    const pageText = new Text({ text: '', style: new TextStyle({ fill: 0xcccccc, fontFamily, fontSize: 13 }) });
+    pageText.position.set(300, 358);
+    const prevBtn = new Text({ text: '◀', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+    prevBtn.position.set(16, 356);
+    prevBtn.eventMode = 'static';
+    prevBtn.cursor = 'pointer';
+    const nextBtn = new Text({ text: '▶', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+    nextBtn.position.set(40, 356);
+    nextBtn.eventMode = 'static';
+    nextBtn.cursor = 'pointer';
+    const closeBtn = new Text({ text: '[ 닫기 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 16 }) });
+    closeBtn.position.set(330, 10);
+    closeBtn.eventMode = 'static';
+    closeBtn.cursor = 'pointer';
+    overlay.addChild(bg, title, subtitle, rowsLayer, prevBtn, nextBtn, pageText, closeBtn);
+    overlay.position.set(CANVAS_W / 2 - 210, CANVAS_H / 2 - 200);
+    this.app.stage.addChild(overlay);
+
+    const render = (): void => {
+      subtitle.text = opts.subtitle();
+      const all = opts.rows();
+      const totalPages = Math.max(1, Math.ceil(all.length / pageSize));
+      page = Math.min(page, totalPages - 1);
+      const slice = all.slice(page * pageSize, page * pageSize + pageSize);
+      rowsLayer.removeChildren();
+      if (slice.length === 0) {
+        const empty = new Text({ text: '(목록 없음)', style: new TextStyle({ fill: 0x888888, fontFamily, fontSize: 14 }) });
+        rowsLayer.addChild(empty);
+      }
+      slice.forEach((r, i) => {
+        const rowContainer = new Container();
+        rowContainer.position.set(0, i * 26);
+        if (r.itemId !== undefined) {
+          const icon = new Sprite();
+          icon.width = 20;
+          icon.height = 20;
+          icon.position.set(0, 1);
+          rowContainer.addChild(icon);
+          void this.getItemIconTexture(r.itemId).then((tex) => {
+            if (tex && !icon.destroyed) icon.texture = tex;
+          });
+        }
+        const row = new Text({ text: r.text, style: new TextStyle({ fill: r.color ?? 0xffffff, fontFamily, fontSize: 14 }) });
+        row.position.set(r.itemId !== undefined ? 26 : 0, 0);
+        rowContainer.addChild(row);
+        if (r.onSelect) {
+          row.eventMode = 'static';
+          row.cursor = 'pointer';
+          row.on('pointerdown', () => {
+            r.onSelect!();
+            render();
+          });
+        }
+        rowsLayer.addChild(rowContainer);
+      });
+      pageText.text = `${page + 1}/${totalPages}`;
+    };
+    render();
+    prevBtn.on('pointerdown', () => {
+      page = Math.max(0, page - 1);
+      render();
+    });
+    nextBtn.on('pointerdown', () => {
+      page += 1;
+      render();
+    });
+    await new Promise<void>((resolve) => closeBtn.on('pointerdown', () => resolve()));
+    overlay.destroy({ children: true });
+    this.townPanelContainer.eventMode = 'static';
+    this.closeModal();
+  }
+
+  private itemLabel(item: Item): string {
+    const kindTag = itemKind(item) === 'weapon' ? '[무기]' : itemKind(item) === 'armor' ? '[방어구]' : itemKind(item) === 'aux' ? '[보조구]' : '[소모품]';
+    return `${kindTag} ${item.name}`;
+  }
+
+  /** 구입(0x463cf8 mode=0): 비매품(price=255)이 아닌 아이템 전부(items.ts isTradable) + 가격 + 보유 금. */
+  private async openBuyDialog(): Promise<void> {
+    await this.openShopScreen({
+      title: '구입',
+      subtitle: () => `소지금: ${this.state.gold}`,
+      rows: () =>
+        this.state.items
+          .map((item, id) => ({ item, id }))
+          .filter(({ item }) => isTradable(item))
+          .map(({ item, id }) => ({
+            text: `${this.itemLabel(item)} — ${item.price}금 (보유 ${bagCount(this.state, id)})`,
+            color: this.state.gold >= item.price ? 0xffffff : 0x888888,
+            itemId: id,
+            onSelect: () => {
+              const r = buyItem(this.state, id);
+              if (!r.ok) void this.showCaptionText(`(${r.reason})`);
+            },
+          })),
+    });
+  }
+
+  /** 매각(0x463cf8 mode=1): 창고에 있는 아이템만(보유 0은 목록에서 뺀다). */
+  private async openSellDialog(): Promise<void> {
+    await this.openShopScreen({
+      title: '매각',
+      subtitle: () => `소지금: ${this.state.gold}`,
+      rows: () =>
+        this.state.items
+          .map((item, id) => ({ item, id }))
+          .filter(({ id }) => bagCount(this.state, id) > 0)
+          .map(({ item, id }) => ({
+            text: `${this.itemLabel(item)} — 매각가 ${sellPrice(item)}금 (보유 ${bagCount(this.state, id)})`,
+            itemId: id,
+            onSelect: () => {
+              const r = sellItem(this.state, id);
+              if (!r.ok) void this.showCaptionText(`(${r.reason})`);
+            },
+          })),
+    });
+  }
+
+  /** 장비(0x463c90): 장수 선택 → 슬롯(무기/방어구/보조구) 선택 → 창고에서 장비 가능한 아이템 선택. */
+  private async openEquipDialog(): Promise<void> {
+    const roster = [0, ...this.state.partyMembers].filter((id, i, arr) => arr.indexOf(id) === i);
+    await this.openShopScreen({
+      title: '장비 — 장수 선택',
+      subtitle: () => `소지금: ${this.state.gold}`,
+      rows: () =>
+        roster.map((id) => ({
+          text: this.state.personName(id),
+          onSelect: () => void this.openEquipSlotDialog(id),
+        })),
+    });
+  }
+
+  private async openEquipSlotDialog(personId: number): Promise<void> {
+    const slots: { kind: EquipSlotKind; label: string }[] = [
+      { kind: 'weapon', label: '무기' },
+      { kind: 'armor', label: '방어구' },
+      { kind: 'aux', label: '보조구' },
+    ];
+    await this.openShopScreen({
+      title: `장비 — ${this.state.personName(personId)}`,
+      subtitle: () => {
+        const eq = effectiveEquip(this.state, personId);
+        const nameOf = (id: number) => (id >= 0 ? (this.state.items[id]?.name ?? `#${id}`) : '(없음)');
+        return `무기: ${nameOf(eq.weaponId)}  방어구: ${nameOf(eq.armorId)}  보조구: ${nameOf(eq.accessoryId)}`;
+      },
+      rows: () =>
+        slots.map((s) => ({
+          text: `[${s.label}] 선택/해제`,
+          onSelect: () => void this.openEquipItemPickDialog(personId, s.kind),
+        })),
+    });
+  }
+
+  private async openEquipItemPickDialog(personId: number, slot: EquipSlotKind): Promise<void> {
+    const person = this.state.persons[personId];
+    const cls = person ? this.state.classes[person.classId] : undefined;
+    await this.openShopScreen({
+      title: `${this.state.personName(personId)} — 장비 고르기`,
+      subtitle: () => {
+        const eq = effectiveEquip(this.state, personId);
+        const curId = slot === 'weapon' ? eq.weaponId : slot === 'armor' ? eq.armorId : eq.accessoryId;
+        return `현재: ${curId >= 0 ? (this.state.items[curId]?.name ?? `#${curId}`) : '(없음)'} — [해제]를 고르면 창고로 돌아간다`;
+      },
+      rows: () => {
+        const rows: { text: string; color?: number; itemId?: number; onSelect?: () => void }[] = [
+          {
+            text: '[해제]',
+            onSelect: () => {
+              const r = unequipItem(this.state, personId, slot);
+              if (!r.ok) void this.showCaptionText(`(${r.reason})`);
+            },
+          },
+        ];
+        this.state.items.forEach((item, id) => {
+          if (equipSlotOf(item) !== slot) return;
+          if (bagCount(this.state, id) <= 0) return;
+          const wearable = slot === 'aux' || !cls || canClassEquip(cls, item);
+          rows.push({
+            text: `${item.name} (보유 ${bagCount(this.state, id)})${wearable ? '' : ' — 장비 불가'}`,
+            color: wearable ? 0xffffff : 0x888888,
+            itemId: id,
+            onSelect: wearable
+              ? () => {
+                  const r = equipItem(this.state, personId, id);
+                  if (!r.ok) void this.showCaptionText(`(${r.reason})`);
+                }
+              : undefined,
+          });
+        });
+        return rows;
+      },
+    });
   }
 
   /** 자유 행동 섹션 진입: 출진 다이얼로그가 session.sortie()를 끝낼 때까지 resolve하지 않는다. */
