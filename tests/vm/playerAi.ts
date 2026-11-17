@@ -19,11 +19,12 @@ import { castAt, resolveItemUse } from '../../src/battle/battleActions.js';
 import { critChance, physDamage, physHitChance, resolveAttack } from '../../src/battle/combat.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from '../../src/battle/combatStats.js';
 import { familyOf, isRangedFamily } from '../../src/battle/family.js';
+import { IMPASSABLE, moveCostRow } from '../../src/battle/move.js';
 import { equipEffectValue, hasEquipEffect, resolveConsumable } from '../../src/battle/items.js';
 import type { Rng } from '../../src/battle/rng.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import { HP_DAMAGE_TACTIC_IDS, tacticDamage, tacticHeal, tacticHitChance, terrainAllowsTarget } from '../../src/battle/tactics.js';
-import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from '../../src/battle/types.js';
+import { Ailment, type BattleUnit, DIR_OFFSETS, NO_PERSON, UnitStatus, isAllySide } from '../../src/battle/types.js';
 import { isDefeat, type Rect } from '../../src/battle/victory.js';
 import type { BattlePhaseControls } from '../../src/vm/executor.js';
 import type { GameState } from '../../src/vm/state.js';
@@ -246,6 +247,9 @@ async function currentGoals(session: BattleSession, state: GameState): Promise<G
   // 붙이기 목표의 상대(b)가 적이면 집중 대상에서 빼지 않는다(포박 대상은 HP 0 으로 만들면 안 될 수도 있다 —
   // S_32 장노는 "포박"(인접), S_41 유선은 "쓰러뜨림 또는 인접"). 둘 다 다가가는 게 우선이라 kill 에도 넣어 둔다.
   for (const a of goals.adjacent) if (a.b >= 26) goals.kill.add(a.b);
+  // 구역에 데려가야 하는 장수(S_24 곽가 등)도 보호 대상이다 — 패배 트리거에 없어도(S_24 는 곽가가 쓰러지면 목표가
+  // "원상 격파"로 바뀔 뿐) 그 장수를 잃으면 승리 조건이 사라진다.
+  for (const p of goals.reach.keys()) if (p < 0x400) goals.protect.add(p);
   return goals;
 }
 
@@ -268,6 +272,59 @@ interface PhaseCtx {
   urgency: number;
   /** riskAt 메모(유닛 하나가 행동할 때마다 비운다). */
   riskMemo: Map<string, number>;
+  /** 목표 칸까지 지형 거리장(병과 계열·목표 칸별, 페이즈 하나 동안 유지). */
+  fieldMemo?: Map<string, Uint16Array>;
+}
+
+/**
+ * 목표 칸까지 "실제로 걸어서" 드는 이동 비용(유닛은 무시, 지형 비용만 — 다익스트라). 맨해튼 거리로 다가가면
+ * 강·절벽 너머 목표 앞에서 멈춘다 — S_24 에서 원상(22,1)을 향하던 아군이 남동쪽 (22,18) 막다른 곳에 모여
+ * 25턴을 다 보냈다(lab 추적). 못 가는 칸은 맨해튼×4 로 둔다.
+ */
+function walkDist(ctx: PhaseCtx, U: BattleUnit, from: Cell, goal: Cell): number {
+  const g = ctx.session.grid;
+  if (!g) return dist(from, goal);
+  const costs = moveCostRow(ctx.session.getMoveTable(), U.classId);
+  const key = `${familyOf(U.classId)}:${goal.x},${goal.y}`;
+  ctx.fieldMemo ??= new Map();
+  let field = ctx.fieldMemo.get(key);
+  if (!field) {
+    const n = g.w * g.h;
+    field = new Uint16Array(n).fill(0xffff);
+    const gi = goal.y * g.w + goal.x;
+    field[gi] = 0;
+    // 작은 맵(수백 칸)이라 단순 버킷 큐로 충분하다.
+    const buckets: number[][] = [[gi]];
+    for (let d = 0; d < buckets.length; d++) {
+      const b = buckets[d];
+      if (!b) continue;
+      for (const c of b) {
+        if (field[c] !== d) continue;
+        const cx = c % g.w;
+        const cy = (c - cx) / g.w;
+        // 들어가는 칸이 아니라 나오는 칸 비용으로 센다(목표에서 거꾸로 퍼지므로 — 대칭에 가깝게 보고 충분).
+        const k0 = costs[g.terrain[c]!] ?? IMPASSABLE;
+        const k = c === gi ? 1 : k0;
+        if (k >= IMPASSABLE) continue;
+        for (const [dx, dy] of DIR_OFFSETS) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+          const ni = ny * g.w + nx;
+          const nk = costs[g.terrain[ni]!] ?? IMPASSABLE;
+          if (nk >= IMPASSABLE) continue;
+          const nd = d + k;
+          if (nd < field[ni]!) {
+            field[ni] = nd;
+            (buckets[nd] ??= []).push(ni);
+          }
+        }
+      }
+    }
+    ctx.fieldMemo.set(key, field);
+  }
+  const v = field[from.y * g.w + from.x]!;
+  return v === 0xffff ? dist(from, goal) * 4 : v;
 }
 
 function unitValue(ctx: PhaseCtx, T: BattleUnit): number {
@@ -329,6 +386,15 @@ function goalCellFor(ctx: PhaseCtx, U: BattleUnit): { goal: Cell | null; weight:
   const anyRect = ctx.goals.reach.get(UNIT_ANY_ALLY);
   if (anyRect) return { goal: nearestPointInRect(U, anyRect), weight: 6 };
   const enemies = ctx.session.units.filter((e) => e.status === UnitStatus.OnMap && !isAllySide(e.slot) && e.personId !== NO_PERSON);
+  // 호위: 데려가야 할 장수가 맵 위에 있으면 나머지는 그 장수에게 가장 가까운 적부터 친다(길을 연다).
+  for (const p of ctx.goals.reach.keys()) {
+    if (p >= 0x400 || p === U.personId) continue;
+    const esc = ctx.session.unitOfPerson(p);
+    if (!esc || esc.status !== UnitStatus.OnMap || ctx.goals.protect.has(U.personId)) continue;
+    const foe = enemies.reduce<BattleUnit | null>((b, e) => (!b || dist(e, esc) < dist(b, esc) ? e : b), null);
+    if (foe && dist(foe, esc) <= 8) return { goal: { x: foe.x, y: foe.y }, weight: 4 };
+    return { goal: nearestPointInRect(esc, ctx.goals.reach.get(p)!), weight: 4 };
+  }
   if (ctx.goals.defend.length > 0) {
     // 막을 칸에 가장 가까운 적을 노린다(그 적이 칸에 닿기 전에).
     const d = ctx.goals.defend[0]!;
@@ -349,7 +415,7 @@ function positionScore(ctx: PhaseCtx, U: BattleUnit, cell: Cell, extraRisk: numb
   if (risk >= hp * 0.9) s -= protectedUnit ? 5000 : 120 * (1 - 0.5 * ctx.urgency);
   s -= (risk / hp) * (protectedUnit ? 150 : 45) * (1 - 0.6 * ctx.urgency);
   const { goal, weight } = goalCellFor(ctx, U);
-  if (goal) s -= weight * (1 + ctx.urgency) * dist(cell, goal);
+  if (goal) s -= weight * (1 + ctx.urgency) * walkDist(ctx, U, cell, goal);
   const own = ctx.goals.reach.get(U.personId) ?? ctx.goals.reach.get(UNIT_ANY_ALLY);
   if (own && inRect(cell.x, cell.y, own)) s += 400;
   s += (terrEff(ctx.session, U, cell) - 10) * 1.5;
@@ -396,7 +462,7 @@ function planUnit(ctx: PhaseCtx, U: BattleUnit, state: GameState): Plan | null {
       for (const A of allies) {
         if (A.hp >= A.maxHp) continue;
         const h = tacticHeal(id, su, A, statsOf(session, A, ctx.cache), NO_RNG, false);
-        const urgent = A.hp < A.maxHp * 0.5 ? 1.6 : 1;
+        const urgent = A.hp < A.maxHp * 0.5 ? 2.2 : 1;
         const prot = ctx.goals.protect.has(A.personId) ? 1.5 : 1;
         const v = (60 * Math.min(h, A.maxHp - A.hp)) / A.maxHp * urgent * prot;
         if (v > 3) m.set(A.slot, v);
@@ -451,7 +517,7 @@ function planUnit(ctx: PhaseCtx, U: BattleUnit, state: GameState): Plan | null {
   }
 
   // 회복 도구: HP 가 낮으면 가장 안전한 칸에서 자기에게 쓴다.
-  if (U.hp < U.maxHp * 0.45) {
+  if (U.hp < U.maxHp * 0.55) {
     const heal = bestHealItem(session, U);
     if (heal) {
       let safest: Cell = cells[0]!;
