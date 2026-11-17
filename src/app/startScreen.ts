@@ -1,11 +1,16 @@
-// 시작 화면: 데이터 폴더 선택(드래그&드롭 또는 <input webkitdirectory>) + 시나리오 번호.
+// 시작 화면: 데이터 폴더 선택(드래그&드롭 또는 <input webkitdirectory>) + 시나리오 번호 + 이어하기.
+import { setUserBgmFiles } from '../scene/bgmFolder.js';
 import type { GameFiles } from '../data/fs.js';
+import type { SerializedGameState } from './saveData.js';
+import { SAVE_SLOT_COUNT, loadSlots } from './saveStorage.js';
 import { BrowserGameFiles } from './browserFiles.js';
 import { DevServerGameFiles } from './devDataFiles.js';
 
 export interface StartResult {
   files: GameFiles;
   scenarioN: number;
+  /** "이어하기"로 골랐으면 그 슬롯의 GameState 스냅샷(직렬화된 것, main.ts가 deserializeGameState로 되먹인다). */
+  resumeState?: SerializedGameState;
 }
 
 /** webkitdirectory 사용 시 TS DOM 타입에 없는 속성이 있어 보강한다. */
@@ -30,7 +35,14 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
         <label>시작 시나리오 번호(n, 짝수=R_xx, 홀수=S_xx): <input id="ekd5-scenario" type="number" value="0" min="0" /></label>
       </div>
       <div id="ekd5-status"></div>
-      <button id="ekd5-start-btn" disabled>시작</button>
+      <button id="ekd5-start-btn" disabled>시작(새 게임)</button>
+      <div class="ekd5-row">
+        <label>BGM 폴더(선택, Track02.mp3 등 — 없으면 무음): <input id="ekd5-bgm-input" type="file" multiple style="display:none" /></label>
+        <button id="ekd5-bgm-btn">BGM 폴더 선택</button>
+        <span id="ekd5-bgm-status"></span>
+      </div>
+      <h2>이어하기</h2>
+      <div id="ekd5-continue-list"></div>
     `;
     root.appendChild(wrap);
 
@@ -101,5 +113,54 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
       const scenarioN = Number(scenarioInput.value) || 0;
       resolve({ files, scenarioN });
     });
+
+    // ---- BGM 폴더(선택) ----
+    const bgmBtn = wrap.querySelector<HTMLButtonElement>('#ekd5-bgm-btn')!;
+    const bgmInput = wrap.querySelector<HTMLInputElement>('#ekd5-bgm-input')!;
+    const bgmStatus = wrap.querySelector<HTMLSpanElement>('#ekd5-bgm-status')!;
+    bgmInput.setAttribute('webkitdirectory', '');
+    bgmBtn.addEventListener('click', () => bgmInput.click());
+    bgmInput.addEventListener('change', () => {
+      if (bgmInput.files && bgmInput.files.length > 0) {
+        setUserBgmFiles(new BrowserGameFiles(bgmInput.files));
+        bgmStatus.textContent = `${bgmInput.files.length}개 파일 등록됨`;
+      }
+    });
+
+    // ---- 이어하기(localStorage 세이브 슬롯) ----
+    const continueList = wrap.querySelector<HTMLDivElement>('#ekd5-continue-list')!;
+    function renderContinueList(): void {
+      continueList.innerHTML = '';
+      const slots = loadSlots();
+      const any = slots.some((s) => s !== null);
+      if (!any) {
+        continueList.textContent = '(저장된 슬롯 없음)';
+        return;
+      }
+      for (let i = 0; i < SAVE_SLOT_COUNT; i++) {
+        const slot = slots[i];
+        if (!slot) continue;
+        const row = document.createElement('div');
+        row.className = 'ekd5-row';
+        const date = (() => {
+          try {
+            return new Date(slot.savedAt).toLocaleString('ko-KR');
+          } catch {
+            return slot.savedAt;
+          }
+        })();
+        row.innerHTML = `<button data-idx="${i}">슬롯 ${i} 이어하기</button> <span>${slot.fileLabel} · ${slot.chapterLabel} · 금 ${slot.gold} · 간웅도 ${slot.kanyuudo} · ${date}</span>`;
+        const btn = row.querySelector('button')!;
+        btn.addEventListener('click', () => {
+          if (!files) {
+            status.textContent = '먼저 원본 데이터 폴더를 선택하세요(이어하기도 데이터 파일이 필요합니다).';
+            return;
+          }
+          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState });
+        });
+        continueList.appendChild(row);
+      }
+    }
+    renderContinueList();
   });
 }

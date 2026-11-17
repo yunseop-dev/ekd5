@@ -44,6 +44,8 @@ import {
   unitWalkFrame,
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
+import { audioSettings } from './audioSettings.js';
+import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { shouldShowHoverTip } from './hoverTip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
@@ -215,6 +217,7 @@ export class PixiRenderer implements SceneRenderer {
     this.hoverTipText.visible = false;
     const canvas = this.app.canvas as HTMLCanvasElement;
     canvas.addEventListener('pointerdown', (e) => {
+      audioSettings.unlock(); // 브라우저 오토플레이 정책: 첫 사용자 제스처에서 한 번 해제 시도(소리 섹션 참고)
       this.clickSeq += 1;
       this.handleTownPointerDown(e);
       this.handleBattlePointerDown(e);
@@ -777,20 +780,34 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   // ---- 소리 ----
+  // 볼륨/음소거/오토플레이 잠금 해제는 audioSettings.ts(전역 싱글턴)가 맡는다 — 여기서는 새로 만든
+  // HTMLAudioElement를 registerAudio()에 등록만 해 주면 이후 변경이 자동 반영된다.
 
-  private async loadAudio(name: string): Promise<HTMLAudioElement | null> {
-    const cached = this.audioCache.get(name);
+  /** altFiles가 있으면(사용자 BGM 폴더, bgmFolder.ts) 기본 데이터 폴더에서 못 찾았을 때 거기서도 찾는다. */
+  private async loadAudio(name: string, altFiles?: GameFiles | null): Promise<HTMLAudioElement | null> {
+    const cacheKey = altFiles ? `alt:${name}` : name;
+    const cached = this.audioCache.get(cacheKey);
     if (cached) return cached;
-    try {
-      const bytes = await this.files.read(name);
-      const blob = new Blob([new Uint8Array(bytes)]);
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      this.audioCache.set(name, audio);
-      return audio;
-    } catch {
-      return null;
+    const sources: GameFiles[] = altFiles ? [this.files, altFiles] : [this.files];
+    for (const src of sources) {
+      try {
+        const bytes = await src.read(name);
+        const blob = new Blob([new Uint8Array(bytes)]);
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audioSettings.registerAudio(audio);
+        this.audioCache.set(cacheKey, audio);
+        return audio;
+      } catch {
+        continue;
+      }
     }
+    return null;
+  }
+
+  /** 디버그 패널용(getAudioDebugInfo 대신 PixiRenderer를 직접 참조하는 쪽이 읽는다, main.ts). */
+  get currentBgmTrack(): number {
+    return this.bgmTrackNo;
   }
 
   playBgm(track: number): void {
@@ -802,10 +819,21 @@ export class PixiRenderer implements SceneRenderer {
     if (track === this.bgmTrackNo) return;
     this.bgmTrackNo = track;
     void (async () => {
-      const name = `track_${String(track).padStart(2, '0')}.ogg`;
-      const audio = (await this.loadAudio(name)) ?? (await this.loadAudio(`track_${String(track).padStart(2, '0')}.mp3`));
+      const userBgm = getUserBgmFiles();
+      let audio: HTMLAudioElement | null = null;
+      // 사용자가 BGM 폴더를 골랐으면 그 쪽 파일명 규칙(Track02.mp3 등, bgmFolder.ts)을 먼저 시도한다.
+      if (userBgm) {
+        for (const name of userBgmFileCandidates(track)) {
+          audio = await this.loadAudio(name, userBgm);
+          if (audio) break;
+        }
+      }
+      if (!audio) {
+        const name = `track_${String(track).padStart(2, '0')}.ogg`;
+        audio = (await this.loadAudio(name)) ?? (await this.loadAudio(`track_${String(track).padStart(2, '0')}.mp3`));
+      }
       this.bgmTrack?.pause();
-      if (!audio) return;
+      if (!audio) return; // BGM은 원작 CD-DA라 데이터 폴더/사용자 폴더 둘 다 없으면 조용히 무음(ekd5-scene-notes.md 5절)
       this.bgmTrack = audio;
       audio.loop = true;
       void audio.play().catch(() => undefined);
@@ -819,6 +847,7 @@ export class PixiRenderer implements SceneRenderer {
       const audio = await this.loadAudio(file);
       if (!audio) return;
       const el = mode === 0 || mode === 1 || mode === 255 ? audio : (audio.cloneNode(true) as HTMLAudioElement);
+      if (el !== audio) audioSettings.registerAudio(el); // 복제본은 새 엘리먼트라 따로 등록해야 볼륨/음소거가 먹는다
       el.loop = mode === 0;
       // 한 번 재생(mode 1)을 연달아 부르면(유닛 돌아보기 SE06 등) 처음부터 다시 울린다.
       if (mode === 1) el.currentTime = 0;

@@ -1,7 +1,8 @@
 // 디버거 패널: 현재 파일/섹션/트리거/명령 오프셋, 256 플래그, 간웅도, 금, 시나리오 번호,
-// 시나리오 점프 입력, 미구현 opcode 로그.
+// 시나리오 점프 입력, 미구현 opcode 로그, 소리(BGM 트랙·볼륨·음소거).
 import { NAME } from '../data/eex.js';
 import type { Instruction } from '../data/eex.js';
+import { audioSettings } from '../scene/audioSettings.js';
 import type { BattlePhaseControls } from '../vm/executor.js';
 import type { GameLoopHooks } from './gameLoop.js';
 import type { GameState } from '../vm/state.js';
@@ -12,7 +13,9 @@ export interface DebugPanelHandle {
   destroy: () => void;
 }
 
-export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanelHandle {
+/** getBgmTrack: 디버거에 보여줄 "지금 재생 중인 BGM 트랙 번호" 조회 함수(main.ts가 renderer.currentBgmTrack을 넘긴다).
+ * BGM은 원작 CD-DA라 파일이 없을 수 있으니, 트랙 번호 자체는 보여 주되 "소리 남/무음"은 별도 표시한다. */
+export function mountDebugPanel(root: HTMLElement, state: GameState, getBgmTrack?: () => number): DebugPanelHandle {
   root.innerHTML = '';
   const el = document.createElement('div');
   el.className = 'ekd5-debug';
@@ -30,6 +33,12 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     <div class="ekd5-row">
       <input id="dbg-jump" type="number" value="0" min="0" style="width:4em" />
       <button id="dbg-jump-btn">이 번호로 점프</button>
+    </div>
+    <div class="ekd5-row"><b>BGM 트랙</b>: <span id="dbg-bgm">-(CD 오디오 없음)</span></div>
+    <div class="ekd5-row">
+      <label>볼륨 <input id="dbg-volume" type="range" min="0" max="100" value="100" /></label>
+      <button id="dbg-mute-btn">음소거</button>
+      <span id="dbg-unlocked"></span>
     </div>
     <div id="dbg-freeroam-wrap" style="display:none"><b>자유 행동 입력 대기</b>: <ul id="dbg-freeroam"></ul></div>
     <div id="dbg-battle-wrap" style="display:none"><b>전투</b>: <span id="dbg-battle">-</span>
@@ -72,12 +81,32 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     flagBoxes.push(b);
   }
 
+  // ---- 소리(BGM 트랙 표시 + 볼륨/음소거, audioSettings.ts 전역 싱글턴) ----
+  const bgmEl = el.querySelector<HTMLElement>('#dbg-bgm')!;
+  const volumeInput = el.querySelector<HTMLInputElement>('#dbg-volume')!;
+  const muteBtn = el.querySelector<HTMLButtonElement>('#dbg-mute-btn')!;
+  const unlockedEl = el.querySelector<HTMLElement>('#dbg-unlocked')!;
+  volumeInput.value = String(Math.round(audioSettings.volume * 100));
+  volumeInput.addEventListener('input', () => audioSettings.setVolume(Number(volumeInput.value) / 100));
+  muteBtn.addEventListener('click', () => audioSettings.toggleMuted());
+  const unsubscribeAudio = audioSettings.onChange((s) => {
+    volumeInput.value = String(Math.round(s.volume * 100));
+    muteBtn.textContent = s.muted ? '음소거 해제' : '음소거';
+    unlockedEl.textContent = s.unlocked ? '' : '(아직 클릭 안 함 — 오토플레이 막혀 있을 수 있음)';
+  });
+  muteBtn.textContent = audioSettings.muted ? '음소거 해제' : '음소거';
+  unlockedEl.textContent = audioSettings.unlocked ? '' : '(아직 클릭 안 함 — 오토플레이 막혀 있을 수 있음)';
+
   function refreshState(): void {
     kanyuudoEl.textContent = String(state.kanyuudo);
     goldEl.textContent = String(state.gold);
     nEl.textContent = String(state.scenarioN);
     faceFlagsEl.textContent = `0x${state.faceFlags.toString(16).padStart(2, '0')}`;
     ageStageEl.textContent = String(state.ageStage);
+    if (getBgmTrack) {
+      const t = getBgmTrack();
+      bgmEl.textContent = t < 0 ? '정지' : `${t}(원작 CD 트랙 ${t + 2}번, 파일 없으면 무음)`;
+    }
     for (let i = 0; i < 256; i++) flagBoxes[i]!.classList.toggle('on', state.flags[i] === true);
     const b = state.battle;
     if (b) battleEl.textContent = `맵 ${b.mapIndex} · 턴 ${b.turn + 1}/${b.setup.turnLimit} · 페이즈 ${b.phase}`;
@@ -143,6 +172,7 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     },
     destroy() {
       clearInterval(timer);
+      unsubscribeAudio();
     },
   };
 }

@@ -2,6 +2,10 @@
 // Milestone 2: ?editor 쿼리로 들어오면 모드/스크립트 편집기(app/editor.ts)를 대신 띄운다.
 import { Application } from 'pixi.js';
 import './app/style.css';
+import { createSaveAvailabilityTracker } from './app/saveAvailability.js';
+import { createSaveSlot, deserializeGameState } from './app/saveData.js';
+import { saveSlot } from './app/saveStorage.js';
+import { mountSaveUI } from './app/saveUI.js';
 import { mountDebugPanel } from './app/debugPanel.js';
 import { mountEditor } from './app/editor.js';
 import { runGameLoop } from './app/gameLoop.js';
@@ -24,7 +28,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { files, scenarioN } = await mountStartScreen(app);
+  const { files, scenarioN, resumeState } = await mountStartScreen(app);
 
   app.innerHTML = '';
   const gameWrap = document.createElement('div');
@@ -32,9 +36,11 @@ async function main(): Promise<void> {
   const canvasHost = document.createElement('div');
   canvasHost.id = 'ekd5-canvas-host';
   const debugHost = document.createElement('div');
+  const saveHost = document.createElement('div');
   gameWrap.appendChild(canvasHost);
   gameWrap.appendChild(debugHost);
   app.appendChild(gameWrap);
+  app.appendChild(saveHost);
 
   const pixiApp = new Application();
   await pixiApp.init({ width: 640, height: 480, backgroundColor: 0x000000, antialias: false });
@@ -45,11 +51,21 @@ async function main(): Promise<void> {
   const state = new GameState();
   const renderer = new PixiRenderer(pixiApp, files, state);
   await renderer.preload();
-  // 0이 아닌 번호로 바로 시작하는 것도 "점프"다 — 얼굴 플래그·나이 단계를 앞 R 파일들에서 복원한다.
-  if (scenarioN > 0) await restoreStateForScenarioJump(files, state, scenarioN);
-  state.scenarioN = scenarioN;
+  if (resumeState) {
+    // "이어하기": 저장된 스냅샷을 그대로 되먹인다(scenarioN 포함) — 정적 재스캔(restoreStateForScenarioJump)보다
+    // 정확하다(실제로 겪은 분기 그대로다). 저장은 항상 안전 지점(시나리오 경계/자유 행동)에서만 했으므로
+    // 전투 중 상태가 섞여 있을 걱정이 없다(saveAvailability.ts).
+    deserializeGameState(resumeState, state);
+  } else {
+    // 0이 아닌 번호로 바로 시작하는 것도 "점프"다 — 얼굴 플래그·나이 단계를 앞 R 파일들에서 복원한다.
+    if (scenarioN > 0) await restoreStateForScenarioJump(files, state, scenarioN);
+    state.scenarioN = scenarioN;
+  }
 
-  const panel = mountDebugPanel(debugHost, state);
+  const panel = mountDebugPanel(debugHost, state, () => renderer.currentBgmTrack);
+  const saveAvailability = createSaveAvailabilityTracker(panel.hooks);
+  const saveUIHandle = mountSaveUI(saveHost, state, saveAvailability, (cb) => saveAvailability.onChange(cb));
+  void saveUIHandle;
   renderer.onUnimplemented = (op, name, at) => {
     const ul = debugHost.querySelector('#dbg-unimpl');
     if (ul) {
@@ -64,7 +80,7 @@ async function main(): Promise<void> {
   async function startLoop(): Promise<void> {
     if (running) return;
     running = true;
-    await runGameLoop(files, renderer, state, panel.hooks);
+    await runGameLoop(files, renderer, state, saveAvailability.hooks);
     running = false;
   }
 
@@ -103,6 +119,9 @@ async function main(): Promise<void> {
       battleScrollTo: (x: number, y: number) => renderer.debugBattleScrollTo(x, y),
       /** 진행 중인 전투 페이즈에 즉시 승리/패배(디버그 패널 버튼과 같은 경로). */
       battleForce: (result: 'win' | 'lose') => renderer.debugForceBattleOutcome(result),
+      /** Playwright 등에서 저장/안전 여부를 UI 클릭 없이 바로 확인할 때. */
+      saveAvailable: () => saveAvailability.safe,
+      saveToSlot: (i: number) => saveSlot(i, createSaveSlot(state)),
     };
   }
 }
