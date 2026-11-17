@@ -1,6 +1,7 @@
 // 승패·전투 조건 통합: state.battle(BattleSession)을 채운 뒤 유닛 상태를 바꿔 戦中処理 트리거가 올바로 선택·실행되는지.
 // - 실제 S_18(적 총대장 원소=101, 승리 트리거 TEST_FLAGS 꺼짐 0 만): 총대장 Dead → COND_VICTORY 본문(END_BATTLE·flag618).
-// - 같은 파일에서 조조 Dead → COND_DEFEAT 본문(GAME_OVER → BattleDefeatSignal).
+// - 같은 파일에서 조조 Dead → COND_DEFEAT 본문(GAME_OVER → battleOverPending+flag1, 트리거 검사 자체는 정상 반환 —
+//   10.4/10.6: 원작처럼 본문 끝(FLAG_SET·RETURN_TO_GAME)까지 실행된 뒤 runFile 이 섹션이 끝난 직후 BattleDefeatSignal 을 던진다).
 // - 합성 세션(데이터 없이): COND_TURN/PHASE/PERSON_STAT/UNIT_AT/UNIT_IN_AREA/UNIT_COUNT/ADJACENT, 전투 밖이면 거짓,
 //   runBattleSection 의 자연 승리·강제 결과·제한 턴 패배.
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { type BattleSetup, type DeployRecord, Faction, UnitStatus, emptyDeployRe
 import { loadHexzmap } from '../../src/data/battleMap.js';
 import { type Instruction, type Trigger, section, sections } from '../../src/data/eex.js';
 import { parseMaster } from '../../src/data/master.js';
-import { BattleDefeatSignal, checkBattleTriggers, runBattleSection, runSection } from '../../src/vm/executor.js';
+import { BattleDefeatSignal, checkBattleTriggers, runBattleSection, runFile, runSection } from '../../src/vm/executor.js';
 import { evalCond } from '../../src/vm/cond.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
@@ -61,12 +62,45 @@ describe.skipIf(!hasDataDir)('S_18 승패 트리거(실제 데이터)', () => {
     expect(state.flags[618]).toBe(true);
   });
 
-  it('조조(아군 총대장)를 Dead 로 바꾸면 COND_DEFEAT 본문의 GAME_OVER 가 BattleDefeatSignal 로 빠져나간다', async () => {
+  it('조조(아군 총대장)를 Dead 로 바꾸면 COND_DEFEAT 본문이 끝까지 실행되고 battleOverPending·flag1 이 선다(10.4)', async () => {
     const { state, renderer, session, battleTriggers } = await prepareBattle('S_18.EEX');
     session.unitOfPerson(0)!.status = UnitStatus.Dead;
-    await expect(checkBattleTriggers(battleTriggers, { state, renderer })).rejects.toBeInstanceOf(BattleDefeatSignal);
+    // checkBattleTriggers 자체는 BattleDefeatSignal 을 던지지 않고 정상 반환한다 — 원작처럼 GAME_OVER
+    // 뒤의 FLAG_SET(1,1)/RETURN_TO_GAME 까지 같은 본문 안에서 실행된다(10.4 [확인]).
+    await checkBattleTriggers(battleTriggers, { state, renderer });
+    expect(state.battleOverPending).toBe(true);
+    expect(state.flags[1]).toBe(true);
     expect(session.result).toBe(BattleResult.Lose);
     expect(renderer.dialogTexts.some((t) => t.includes('패하고 말았다'))).toBe(true);
+  });
+
+  it('runFile: 조조가 패배 트리거로 쓰러지면 섹션이 끝난 직후 BattleDefeatSignal 을 던진다(戦後処理·다음 섹션은 실행 안 됨)', async () => {
+    const state = new GameState();
+    const master = parseMaster(readFile('DATA.E5'));
+    state.loadPersons(master.persons);
+    state.loadBattleData(master.classes, master.moveTable, loadHexzmap(readFile('HEXZMAP.E5')));
+    state.sortieList = [0];
+    const renderer = new FakeRenderer();
+    let killed = false;
+    await expect(
+      runFile(readFile('S_18.EEX'), {
+        state,
+        renderer,
+        debug: {
+          onBattle(session) {
+            // 戦前処理 직후, 첫 트리거 검사 전(executor.ts DebugHooks.onBattle 계약) — 여기서 조조를 죽여
+            // 첫 COND_DEFEAT 검사가 바로 참이 되게 한다.
+            if (session && !killed) {
+              killed = true;
+              session.unitOfPerson(0)!.status = UnitStatus.Dead;
+            }
+          },
+        },
+      }, 'S_18.EEX'),
+    ).rejects.toBeInstanceOf(BattleDefeatSignal);
+    expect(killed).toBe(true);
+    expect(state.battle?.result).toBe(BattleResult.Lose);
+    expect(state.battleOverPending).toBe(false); // runFile 이 던지기 전에 비웠다
   });
 
   it('runBattleSection: 플레이어가 적 총대장을 쓰러뜨리면(드라이버) 자연 승리로 끝난다 — 승패를 미리 정하지 않음', async () => {
