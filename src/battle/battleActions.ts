@@ -6,7 +6,7 @@ import { familyOf, isMageFamily } from './family.js';
 import { planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
@@ -268,6 +268,15 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
   return res;
 }
 
+/** 중심 칸 기준 효과 범위를 펼쳐 책략을 시전한다(AI·자동 플레이 공용). 책략이 없으면 null. */
+export function castAt(session: BattleSession, casterSlot: number, tacticId: number, center: { x: number; y: number }): TacticCastResult | null {
+  const tactic = session.getTactics()[tacticId];
+  const g = session.grid;
+  if (!tactic || !g) return null;
+  const cells = tacticAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h);
+  return resolveTacticCast(session, casterSlot, tacticId, cells, session.rng);
+}
+
 // ---- AI 페이즈 실행 ----
 
 export interface AiHooks {
@@ -275,6 +284,8 @@ export interface AiHooks {
   onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
   /** 공격 실행 결과(애니메이션·대미지 표시용). */
   onAttack?(result: AttackResult): Promise<void> | void;
+  /** 책략 실행 결과(AI 가 책략을 골랐을 때). */
+  onTactic?(result: TacticCastResult): Promise<void> | void;
   /** 유닛 하나의 행동이 끝났다 — executor.ts BattlePhaseControls.unitActionDone() 과 연결해 트리거를 돌린다. */
   onUnitActed?(slot: number): Promise<void> | void;
 }
@@ -305,9 +316,10 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
     if (plan.action === 'attack' && plan.targetSlot !== null) {
       const result = resolveAttack(session, slot, plan.targetSlot, session.rng);
       await hooks.onAttack?.(result);
+    } else if (plan.action === 'tactic' && plan.tacticId !== undefined && plan.tacticCenter) {
+      const result = castAt(session, slot, plan.tacticId, plan.tacticCenter);
+      if (result) await hooks.onTactic?.(result);
     }
-    // plan.action === 'tactic' 은 ai.ts planAiAction 이 아직 내놓지 않는다(tacticScore 는 있지만 계획에
-    // 반영되지 않음) — AI 책략 사용은 이번 단계 범위 밖[미구현]. 공격/이동/대기만 한다.
     session.markActionDone(slot);
     await hooks.onUnitActed?.(slot);
   }

@@ -9,11 +9,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveTacticCast, usableTacticIds } from '../../src/battle/battleActions.js';
 import { weatherKindOf } from '../../src/battle/tactics.js';
+import { planAiAction } from '../../src/battle/ai.js';
 import { scriptEquipLevel, scriptEquipToItemId } from '../../src/battle/items.js';
 import { Ailment, emptyDeployRecord, Faction } from '../../src/battle/types.js';
 import { parseMaster } from '../../src/data/master.js';
 import { execBattleOp, finalizeBattle, persistBattleEquip } from '../../src/vm/battleOps.js';
-import { execStmts } from '../../src/vm/executor.js';
+import { execStmts, runFile } from '../../src/vm/executor.js';
 import { GameState } from '../../src/vm/state.js';
 import { runTurnStart } from '../../src/battle/turnStart.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
@@ -240,5 +241,29 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     const r = resolveTacticCast(session, cheng.slot, 10, [{ x: 5, y: 6 }], session.rng);
     expect(r.targets[0]!.hit).toBe(false);
     expect(r.targets[0]!.hpDamage).toBe(0);
+  });
+
+  it('제한 턴 초과로 진 뒤 남은 GAME_OVER 표시가 다음 파일(다시 하기)을 곧바로 게임 오버로 만들지 않는다', async () => {
+    const state = freshState();
+    state.battleOverPending = true; // 제한 턴 초과 경로: 패배 본문 GAME_OVER 가 표시를 세운 채 BattleDefeatSignal 로 빠져나간 상태
+    const bytes = new Uint8Array(readFileSync(join(DATA_DIR, 'R_00.EEX')));
+    await expect(runFile(bytes, { state, renderer: new FakeRenderer() }, 'R_00.EEX')).resolves.toBeUndefined();
+  });
+
+  it('AI 책략(0x43c619 칸 점수 = max(공격, 책략)): 공격 점수 75 미만이면 0 인 책사 계열 적이 책략을 고른다(예전: 아무것도 안 함)', () => {
+    const state = freshState();
+    state.battleGrids = [{ w: 10, h: 10, terrain: new Uint8Array(100).fill(0) }];
+    state.sortieList = [0];
+    state.sortieListBuilt = true;
+    execBattleOp(0x44, [], state);
+    Object.assign(state.battleDeploy!.records[0]!, { x: 2, y: 5 });
+    // 순욱(20, 병과 24 책사: 초열 Lv1)을 적 자리에, 모드 2(제자리) — 거리 2 라 근접 공격은 못 하고 초열(사정 13)만 닿는다.
+    Object.assign(state.battleDeploy!.records[35]!, { ...emptyDeployRecord(), personId: 20, faction: Faction.Enemy, x: 4, y: 5, relLevel: 0, aiMode: 2 });
+    const session = finalizeBattle(state, 0)!;
+    const foe = session.unitOfPerson(20)!;
+    const plan = planAiAction(session, foe.slot, session.rng);
+    expect(plan.action).toBe('tactic');
+    expect(plan.tacticId).toBe(0);
+    expect(plan.tacticCenter).toEqual({ x: 2, y: 5 });
   });
 });

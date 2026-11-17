@@ -711,6 +711,9 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
   if (fileName) ctx.debug?.onFile?.(fileName);
   ctx.state.battle = null;
   ctx.state.battleDeploy = null;
+  // 앞 파일이 제한 턴 초과(runBattleSection 이 패배 본문의 GAME_OVER 로 표시를 세운 채 곧바로 던짐) 등으로 끝났으면
+  // 표시가 남아 있다 — 지우지 않으면 "다시 하기" 뒤 첫 섹션이 끝나자마자 엉뚱하게 게임 오버가 된다.
+  ctx.state.battleOverPending = false;
   let battle: BattleSession | null = null;
   let battleDone = false;
   const offs = sections(data);
