@@ -78,6 +78,44 @@ describe.skipIf(!hasDataDir)('SET_NEXT_SCENARIO/RETURN_TO_GAME/PREBATTLE_44 — 
     expect(off.nextScenarioSet).toBe(false); // flag0이 꺼져 있으면 IF에 들어가지 않는다 — 자연 진행
   });
 
+  it('R_27 섹션5 "적벽 전쟁 A": flag724(곽가 생존)이 꺼져 있으면 SET_NEXT_SCENARIO(55)가 발동한다(+1=56=R_28, S_27 생략) — 켜져 있으면 그대로 이어진다(S_27)', async () => {
+    const data = readFile('R_27.EEX');
+    const offs = sections(data);
+    const trig = section(data, offs[5]!, offs[6]!, true)[0]!;
+
+    const off = new GameState();
+    await runSection([trig], { state: off, renderer: new FakeRenderer() }).catch(() => {});
+    expect(off.nextScenarioSet).toBe(true);
+    expect(off.scenarioN).toBe(55); // +1=56 → R_28.EEX
+
+    const on = new GameState();
+    on.flags[724] = true;
+    await runSection([trig], { state: on, renderer: new FakeRenderer() }).catch(() => {});
+    expect(on.nextScenarioSet).toBe(false); // 724 on → 자연 진행(S_27, 곽가 생존판)
+  });
+
+  it('S_27/S_28 섹션2 戦後処理: flag727/728(전멸승) on이면 SET_NEXT_SCENARIO(59)(+1=60=R_30, 탈출전 S_29 생략) — off면 SET_NEXT_SCENARIO(57)(+1=58=R_29, 그대로 S_29로 이어짐)', async () => {
+    for (const [name, flagNo] of [
+      ['S_27.EEX', 727],
+      ['S_28.EEX', 728],
+    ] as const) {
+      const data = readFile(name);
+      const offs = sections(data);
+      const trig = section(data, offs[2]!, data.length, true)[0]!;
+
+      const on = new GameState();
+      on.flags[flagNo] = true;
+      await runSection([trig], { state: on, renderer: new FakeRenderer() }).catch(() => {});
+      expect(on.nextScenarioSet).toBe(true);
+      expect(on.scenarioN).toBe(59); // +1=60 → R_30.EEX
+
+      const off = new GameState();
+      await runSection([trig], { state: off, renderer: new FakeRenderer() }).catch(() => {});
+      expect(off.nextScenarioSet).toBe(true);
+      expect(off.scenarioN).toBe(57); // +1=58 → R_29.EEX(→ S_29 화용도로 이어짐)
+    }
+  });
+
   it('RETURN_TO_GAME이 IF 블록 안에서 실행되면 그 블록을 닫는 END에서 섹션이 넘어가고 바깥 본문의 나머지는 실행되지 않는다(S_10 @0x254a, FLAG_SET(31,1)이 실행되면 안 됨)', async () => {
     // S_10 section1 trigger3: 자기 조건(COND_UNIT_IN_AREA)이 evalCond 미구현이라 항상 거짓이므로
     // conds를 비워 본문만 직접 실행한다(선택 자체가 아니라 본문의 제어 흐름을 검증하는 테스트).

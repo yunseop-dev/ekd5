@@ -7,6 +7,12 @@ export interface FakeRendererOptions {
   /** showChoice가 호출될 때마다 순서대로 돌려줄 0-based 선택 인덱스. */
   choiceAnswers?: number[];
   /**
+   * 선택지 본문(줄)으로 분기하는 콜백 — choiceAnswers보다 먼저 시도된다. 숫자를 돌려주면 그 인덱스를 쓰고,
+   * undefined/생략이면 choiceAnswers(없으면 idx0) 로 넘어간다. 전체 플레이(whole-story류)에서 특정 전투
+   * 하나의 CHOICE만 골라잡고 나머지는 기본값(idx0)으로 두고 싶을 때 쓴다 — 선택지 "순번"을 몰라도 된다.
+   */
+  chooseByText?: (lines: string[], speakerId: number) => number | undefined;
+  /**
    * movePerson 호출을 자동으로 완료 처리할지(기본 true — 대부분 테스트는 걷기 완료를 기다릴 필요가 없다).
    * false면 waitForActorsIdle()이 finishMoves()를 부를 때까지 멈춘다(0x1e/0x32 대기 테스트용).
    */
@@ -41,6 +47,7 @@ export class FakeRenderer implements SceneRenderer {
   readonly unimplementedOps: { op: number; name: string; at: number }[] = [];
   private choiceAnswers: number[];
   private choiceIdx = 0;
+  private readonly chooseByText: ((lines: string[], speakerId: number) => number | undefined) | null;
   private readonly autoFinishMoves: boolean;
   private readonly freeRoamDriver: (session: FreeRoamSession) => Promise<void>;
   private pendingMoveResolvers: (() => void)[] = [];
@@ -53,6 +60,7 @@ export class FakeRenderer implements SceneRenderer {
 
   constructor(opts: FakeRendererOptions = {}) {
     this.choiceAnswers = opts.choiceAnswers ?? [];
+    this.chooseByText = opts.chooseByText ?? null;
     this.autoFinishMoves = opts.autoFinishMoves ?? true;
     this.freeRoamDriver = opts.freeRoamDriver ?? defaultFreeRoamDriver;
     this.battleResults = opts.battleResults ?? [];
@@ -96,6 +104,8 @@ export class FakeRenderer implements SceneRenderer {
   }
   async showChoice(lines: string[], speakerId: number): Promise<number> {
     this.log('showChoice', [lines, speakerId]);
+    const byText = this.chooseByText?.(lines, speakerId);
+    if (byText !== undefined) return byText;
     const idx = this.choiceAnswers[this.choiceIdx] ?? 0;
     this.choiceIdx += 1;
     return idx;
