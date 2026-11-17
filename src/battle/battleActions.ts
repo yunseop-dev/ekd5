@@ -8,6 +8,7 @@ import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
 import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
+import { weatherChange } from './weather.js';
 import { healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
@@ -78,8 +79,9 @@ export function resolveTacticCast(
 
   if (WEATHER_IDS.has(tacticId)) {
     const next = tacticWeatherChange(tacticId, session.setup.climate);
-    if (next !== null) {
-      session.setup.weatherStage = next;
+    // 날씨 책략(`0x4262c8`)은 목표 단계가 지금과 다를 때만 Weather_Change(목표)를 부르고, 그 안에서 난수를 한 번 쓴다(weather.ts).
+    if (next !== null && next !== session.setup.weatherStage) {
+      weatherChange(session.setup, session.rng, next);
       result.weatherChangedTo = next;
     }
     return result;
