@@ -5,6 +5,7 @@ import type { Tactic } from '../../src/data/master.js';
 import { buildEquipment } from '../../src/battle/items.js';
 import { ScriptedRng } from '../../src/battle/rng.js';
 import {
+  allStatUpIndices,
   buffTierTransition,
   canCast,
   debuffStatIndex,
@@ -145,6 +146,14 @@ describe('능력 증감 단계 전이(0.5)', () => {
     expect(debuffStatIndex(23, false)).toBe(3); // 둔병 -> 순발
     expect(debuffStatIndex(27, true)).toBe(2); // 압박 + 책략가 -> 정신
     expect(debuffStatIndex(27, false)).toBe(0); // 압박 + 비책략가 -> 공격
+  });
+});
+
+describe('61 기합·63 패기(별도 처리기, 0.5)', () => {
+  it('기합은 공격 단계만, 패기는 공격·방어·순발·사기 4종', () => {
+    expect(allStatUpIndices(61)).toEqual([0]);
+    expect(allStatUpIndices(63)).toEqual([0, 1, 3, 4]);
+    expect(allStatUpIndices(0)).toBeNull();
   });
 });
 

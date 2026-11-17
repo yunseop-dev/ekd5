@@ -290,13 +290,24 @@ export function debuffStatIndex(id: number, targetIsMage: boolean): number | nul
   return null;
 }
 
-/** 상승 id → 대상 stat 인덱스(이동은 5번 슬롯, buffs 배열 기준). */
+/** 상승 id → 대상 stat 인덱스(이동은 5번 슬롯, buffs 배열 기준). 61·63 은 allStatUpIndices() 로 따로 처리한다. */
 export function buffStatIndex(id: number, casterIsMage: boolean): number | null {
   if (id === 48) return 5; // 강행 → 이동
   if (id === 49 || id === 50) return 3; // 연병 → 순발
   if (id === 51 || id === 52) return 4; // 고양 → 사기
   if (id === 53 || id === 54) return casterIsMage ? 2 : 0; // 분기
   if (id === 55 || id === 56) return 1; // 견고 → 방어
+  return null;
+}
+
+/**
+ * 61 기합·63 패기(0x426358, "별도 처리기"): 기합은 자기 공격 단계만, 패기는 공격·방어·순발·사기
+ * 4종 모두 상승(노트 "패기 코드 0xAF는 4종 모두 상승"). 둘 다 buffTierTransition() 을 각 인덱스에 적용한다.
+ * 추정: 기합이 정확히 "공격"인지는 0x422aba 의 "61 기합은 공격 단계≥4면 불가" 검증 조건에서만 역산했다.
+ */
+export function allStatUpIndices(id: number): readonly number[] | null {
+  if (id === 61) return [0];
+  if (id === 63) return [0, 1, 3, 4];
   return null;
 }
 
