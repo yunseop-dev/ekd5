@@ -1,0 +1,252 @@
+// 전투 설정·유닛 조작 opcode(0x44~0x54). 근거: ekd5-battle-notes-map.md 0.2/0.3/0.7, 2.3~2.5.
+// 戦前処理 동안은 GameState.battleDeploy(배치 레코드 115칸 빌더)를 채우고, SCENE_SETUP(모드 3)에서
+// finalizeBattle()이 BattleSession 으로 굳힌다. 그 뒤(戦前処理 나머지 연출·戦中処理)는 세션 유닛을 직접 바꾼다.
+// battle 레이어(src/battle/*)는 EEX 를 모르므로 Arg 해석은 전부 여기서 한다.
+import { BattleResult, BattleSession, UNIT_REF_ANY, UNIT_REF_ANY_ALLY, UNIT_REF_ANY_ENEMY } from '../battle/session.js';
+import {
+  ALLY_NPC_SLOT_END,
+  type BattleSetup,
+  type DeployRecord,
+  Faction,
+  NO_PERSON,
+  SLOT_COUNT,
+  SORTIE_SLOT_END,
+  UnitStatus,
+  emptyDeployRecord,
+} from '../battle/types.js';
+import type { Arg } from '../data/eex.js';
+import type { GameState } from './state.js';
+
+const NONE = 0xffff;
+
+/** 태그 값. 생략(['omit', 태그])·형태 불일치는 0xFFFF(= 스크립트 기본값)로 본다. */
+function val(a: Arg | undefined): number {
+  if (Array.isArray(a) && a.length === 2 && typeof a[0] === 'number' && typeof a[1] === 'number') return a[1];
+  if (typeof a === 'number') return a;
+  return NONE;
+}
+
+/** loop 서브프로그램 한 행(Arg[]). 원소가 1개뿐이면 decoder 가 펼쳐 두므로 배열로 되돌린다. */
+function row(a: Arg | undefined): Arg[] {
+  if (Array.isArray(a) && a.length > 0 && Array.isArray(a[0])) return a as Arg[];
+  return a === undefined ? [] : [a];
+}
+
+function defaultSetup(): BattleSetup {
+  // 추정: BATTLE_SETUP 이 오기 전 기본값. 실제 S 파일 58개는 전부 0x44 직후 0x45 를 부른다.
+  return { turnLimit: 20, levelOffsetTag: 0, enemyLeader: null, allyLeader: null, climate: 0, weatherStage: 1 };
+}
+
+function builder(state: GameState): NonNullable<GameState['battleDeploy']> {
+  if (!state.battleDeploy) {
+    state.battleDeploy = { records: Array.from({ length: SLOT_COUNT }, emptyDeployRecord), setup: defaultSetup() };
+  }
+  return state.battleDeploy;
+}
+
+/** 0x46/0x47 의 "숨김" 태그 38: 1 = 숨김. 추정: 0xFFFF(생략, 0x47 에 73회)은 기본값 = 보임(S_00 장보·장량이 처음부터 맵 위). */
+const flagOn = (v: number): boolean => v !== 0 && v !== NONE;
+
+/** 0x46/0x47 한 행 → 배치 레코드. idx = 진영 태그를 뺀 공통 11인자 시작 위치. */
+function fillUnitRecord(rec: DeployRecord, r: Arg[], factionVal: number | null, faction: Faction): void {
+  const off = factionVal === null ? 0 : 1; // 0x47 은 장수 다음에 진영 태그가 하나 더 있다
+  const person = val(r[0]);
+  rec.personId = person;
+  if (person === NONE) return;
+  rec.faction = faction;
+  rec.hidden = flagOn(val(r[1 + off]));
+  rec.x = val(r[2 + off]);
+  rec.y = val(r[3 + off]);
+  rec.scriptDir = val(r[4 + off]) & 3;
+  const v = val(r[5 + off]);
+  rec.relLevel = v === NONE ? 0 : v;
+  const stage = val(r[6 + off]);
+  rec.classStageMode = stage === NONE ? 2 : stage; // 기본 2(map 노트 0.3)
+  const ai = val(r[7 + off]);
+  rec.aiMode = ai === NONE ? 1 : ai; // +0xc 기본 1
+  rec.aiTargetPerson = val(r[8 + off]);
+  rec.aiTargetX = val(r[9 + off]) === NONE ? 0 : val(r[9 + off]);
+  rec.aiTargetY = val(r[10 + off]) === NONE ? 0 : val(r[10 + off]);
+}
+
+/** 이 파일의 전투 맵 번호를 파일 이름(S_xx)에서 얻는다. SCENE_SETUP 모드 3 이 없을 때의 대체값. */
+export function mapIndexFromFileName(name: string | undefined): number {
+  const m = name ? /S_(\d+)/i.exec(name) : null;
+  return m ? Number(m[1]) : 0;
+}
+
+/** 배치 빌더 → BattleSession. 빌더가 없으면 null. */
+export function finalizeBattle(state: GameState, mapIndex: number): BattleSession | null {
+  const b = state.battleDeploy;
+  if (!b) return null;
+  const session = BattleSession.create({
+    records: b.records,
+    setup: b.setup,
+    mapIndex,
+    grid: state.battleGrids?.[mapIndex] ?? null,
+    persons: state.persons,
+    classes: state.classes,
+    moveTable: state.moveTable,
+  });
+  state.battle = session;
+  state.battleDeploy = null;
+  return session;
+}
+
+/** 단일/사각형 선택(태그 44): 0·0xFFFF = 장수 하나(특수값 0x400~0x402 포함), 그 밖 = 사각형 + 진영 필터. */
+function selectUnits(session: BattleSession, sel: number, person: number, rect: [number, number, number, number], filter: number) {
+  if (sel === 0 || sel === NONE) {
+    if (person === UNIT_REF_ANY || person === UNIT_REF_ANY_ALLY || person === UNIT_REF_ANY_ENEMY) {
+      return session.units.filter((u) => session.matchesRef(u, person));
+    }
+    const u = session.units.find((v) => v.personId === person && v.status !== UnitStatus.Empty);
+    return u ? [u] : [];
+  }
+  return session.unitsInRect({ x1: rect[0], y1: rect[1], x2: rect[2], y2: rect[3] }, filter);
+}
+
+/**
+ * 전투 opcode 하나를 처리한다. 처리했으면 true(executor 의 default 로그로 떨어지지 않게).
+ * 전투 밖(세션·빌더 모두 없음)에서 유닛 조작 op 가 오면 아무 것도 하지 않는다(디버그 강제 승패 경로 등).
+ */
+export function execBattleOp(op: number, args: Arg[], state: GameState): boolean {
+  const a = (i: number) => val(args[i]);
+  switch (op) {
+    case 0x44: {
+      // BATTLE_INIT(0x414600): 전투 지역 플래그 256개 = 0, 배치 레코드 115개 비우기, 출진 목록을 슬롯 0부터.
+      state.clearEventFlags();
+      state.battle = null;
+      state.battleDeploy = null;
+      const b = builder(state);
+      state.sortieList.slice(0, SORTIE_SLOT_END).forEach((id, i) => {
+        const rec = b.records[i]!;
+        rec.personId = id;
+        rec.faction = Faction.Player;
+      });
+      return true;
+    }
+    case 0x45: {
+      // BATTLE_SETUP: [38,38,4 제한턴,62 보정,50,2 적총대장,50,2 아군총대장,71 기후,34 날씨]
+      const b = builder(state);
+      const leader = (v: number) => (v === NONE ? null : v);
+      b.setup = {
+        turnLimit: a(2) === NONE ? 20 : a(2),
+        levelOffsetTag: a(3) === NONE ? 0 : a(3),
+        enemyLeader: leader(a(5)),
+        allyLeader: leader(a(7)),
+        climate: a(8) === NONE ? 0 : a(8),
+        weatherStage: a(9) === NONE ? 1 : a(9),
+      };
+      return true;
+    }
+    case 0x46: {
+      // ALLY_UNITS20(테이블 이름 ENEMY_UNITS 는 틀림): 20행 × 11인자, 슬롯 15~34, 항상 우군.
+      const b = builder(state);
+      for (let r = 0; r < 20; r++) {
+        const rec = emptyDeployRecord();
+        fillUnitRecord(rec, row(args[r]), null, Faction.Ally);
+        b.records[SORTIE_SLOT_END + r] = rec;
+      }
+      return true;
+    }
+    case 0x47: {
+      // ENEMY_UNITS80(테이블 이름 UNIT_TABLE80): 80행 × 12인자, 슬롯 35~114. 둘째 인자 1 = 우군, 그 밖 = 적군.
+      const b = builder(state);
+      for (let r = 0; r < 80; r++) {
+        const cells = row(args[r]);
+        const rec = emptyDeployRecord();
+        const side = val(cells[1]);
+        fillUnitRecord(rec, cells, side, side === 1 ? Faction.Ally : Faction.Enemy);
+        b.records[ALLY_NPC_SLOT_END + r] = rec;
+      }
+      return true;
+    }
+    case 0x4a: {
+      // SORTIE_LIST(최대 수, 강제×5, 제외×5): 출진 목록만 만든다(0x41aac4). S_00 하나만 쓴다.
+      state.buildSortieList(a(0), [a(1), a(2), a(3), a(4), a(5)], [a(6), a(7), a(8), a(9), a(10)]);
+      return true;
+    }
+    case 0x4b: {
+      // SORTIE_POS(슬롯, x, y, 방향, 숨김): 장수가 있고 진영 비트 0(아군)인 슬롯만. 나중 값이 이긴다.
+      const b = state.battleDeploy;
+      const slot = a(0);
+      const rec = b?.records[slot];
+      if (rec && rec.personId !== NO_PERSON && rec.faction === Faction.Player) {
+        rec.x = a(1);
+        rec.y = a(2);
+        rec.scriptDir = a(3) & 3;
+        rec.hidden = flagOn(a(4));
+      }
+      return true;
+    }
+    case 0x48: {
+      // UNIT_EQUIP(장수, 무기, 무기Lv, 방어구, 방어구Lv, 보조구): 배치 레코드 +0x14~ 에 적는다 [추정, map 노트 0.3].
+      // 이번 단계는 장비가 능력치에 반영되지 않는다(phase 2) — 값만 보관.
+      const b = state.battleDeploy;
+      const rec = b?.records.find((r) => r.personId === a(0));
+      if (rec) {
+        rec.equip = [a(1), a(3), a(5)];
+        rec.equipLevel = [a(2), a(4)];
+      }
+      return true;
+    }
+    case 0x4e: {
+      // UNIT_SET_AI(선택모드, 장수, x1,y1,x2,y2, 진영필터, AI모드, 목표장수, 목표x, 목표y). 모드는 스크립트 값(0~6).
+      const mode = a(7);
+      if (mode === NONE) return true;
+      if (state.battle) {
+        for (const u of selectUnits(state.battle, a(0), a(1), [a(2), a(3), a(4), a(5)], a(6))) state.battle.setAi(u, mode, a(8), a(9), a(10));
+      } else if (state.battleDeploy) {
+        // 세션 전(배치 단계): 레코드의 AI 를 바꾼다. 사각형 선택은 배치 좌표 기준.
+        for (const rec of state.battleDeploy.records) {
+          if (rec.personId === NO_PERSON) continue;
+          const sel = a(0);
+          const hit =
+            sel === 0 || sel === NONE
+              ? rec.personId === a(1)
+              : rec.x >= Math.min(a(2), a(4)) && rec.x <= Math.max(a(2), a(4)) && rec.y >= Math.min(a(3), a(5)) && rec.y <= Math.max(a(3), a(5));
+          if (!hit) continue;
+          rec.aiMode = mode;
+          rec.aiTargetPerson = a(8);
+          rec.aiTargetX = a(9);
+          rec.aiTargetY = a(10);
+        }
+      }
+      return true;
+    }
+    case 0x4c: {
+      // UNIT_APPEAR(테이블 이름 PLAY_WAV 는 틀림): (모드 tag64, 장수, 슬롯). 숨김(상태 1) 유닛을 맵에 올린다.
+      // 추정: 모드 0 = 장수로 지정(1212회), 모드 1 = 아군 출진 슬롯 번호로 지정(장수 칸은 0xFFFF 이거나 무시, S_00
+      // "曹操軍登場"의 (1, 0xFFFF, 0) 직후 조조가 PERSON_MOVE 로 움직인다).
+      const s = state.battle;
+      if (!s) {
+        const rec = state.battleDeploy?.records.find((r, i) => (a(0) === 1 ? i === a(2) : r.personId === a(1)));
+        if (rec) rec.hidden = false;
+        return true;
+      }
+      if (a(0) === 1) s.appear(a(2));
+      else s.appearPerson(a(1));
+      return true;
+    }
+    case 0x53: {
+      // UNIT_WITHDRAW(선택모드, 장수, x1,y1,x2,y2, 진영필터, 방식 tag38).
+      // 추정: 마지막 태그 38 = 1 이면 사망(상태 4), 0 이면 퇴각(상태 3) — S_00 에서 HP 0 이 된 적장(장보·장량)은 1,
+      // 이야기상 물러나는 관군·유비 삼형제는 0 이다.
+      const s = state.battle;
+      if (!s) return true;
+      const dead = a(7) === 1;
+      for (const u of selectUnits(s, a(0), a(1), [a(2), a(3), a(4), a(5)], a(6))) s.withdraw(u.slot, dead);
+      return true;
+    }
+    case 0x54:
+      // WITHDRAW_ZERO_HP_UNITS: HP 0 유닛 일괄 퇴장(0x44ec5a).
+      state.battle?.withdrawZeroHp();
+      return true;
+    case 0x49:
+      // END_BATTLE(0x417bac): B.result = 2. 전투 루프는 이 트리거 본문이 끝나면 빠져나간다.
+      if (state.battle) state.battle.result = BattleResult.Win;
+      return true;
+    default:
+      return false;
+  }
+}
