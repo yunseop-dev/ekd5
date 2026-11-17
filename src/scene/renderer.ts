@@ -4,7 +4,7 @@ import type { BattleSession } from '../battle/session.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 
 export interface SceneRenderer {
-  /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투(로그만). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
+  /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투 맵(바로 앞 beginBattle 세션의 맵). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
   sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> | void;
 
   /** 화자 있는 대사창(TALK 0x14 블록 하나). speakerId가 undefined면 이름을 못 찾은 경우. */
