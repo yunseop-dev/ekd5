@@ -67,13 +67,13 @@ describe.skipIf(!hasDataDir)('S_00 배치(戦前処理 → BattleSession)', () =
     expect(session.grid).not.toBeNull();
   });
 
-  it('출진: SORTIE_LIST(최대 1) → 슬롯 0 조조, SORTIE_POS (7,0) 방향1(→왼쪽) 숨김', async () => {
+  it('출진: SORTIE_LIST(최대 1) → 슬롯 0 조조, SORTIE_POS (7,0) 방향1(오른쪽) 숨김', async () => {
     const { snap, state } = await deployS00();
     const cao = snap[0]!;
     expect(cao.personId).toBe(0);
     expect(cao.faction).toBe(Faction.Player);
     expect([cao.x, cao.y]).toEqual([7, 0]);
-    expect(cao.dir).toBe(3); // 스크립트 1 → 런타임 3(왼쪽)
+    expect(cao.dir).toBe(1); // 스크립트 1 = 런타임 1(오른쪽, 항등 — 0x44bca7·0x44bc68)
     expect(cao.status).toBe(UnitStatus.Waiting);
     expect(cao.aiMode).toBe(7);
     expect(cao.level).toBe(state.persons[0]!.level);
@@ -90,7 +90,7 @@ describe.skipIf(!hasDataDir)('S_00 배치(戦前処理 → BattleSession)', () =
     expect(liubei.faction).toBe(Faction.Ally);
     expect([liubei.x, liubei.y]).toEqual([14, 1]);
     expect(liubei.status).toBe(UnitStatus.Waiting);
-    expect(liubei.dir).toBe(2); // 스크립트 3 → 런타임 2(아래)
+    expect(liubei.dir).toBe(3); // 스크립트 3 = 런타임 3(왼쪽)
     expect(liubei.level).toBe(unitLevel(L0, 6));
     expect([byPerson(snap, 3).x, byPerson(snap, 3).y]).toEqual([13, 2]);
     expect([byPerson(snap, 33).x, byPerson(snap, 33).y]).toEqual([13, 1]);

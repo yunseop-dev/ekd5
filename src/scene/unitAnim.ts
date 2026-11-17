@@ -2,6 +2,7 @@
 // 근거: EKD5.EXE `0x45976f`(op 0x50 본체, 연출 13가지), `0x440c8f`(유닛 그리기 — 상태 아이콘·독 색), `0x454724`(맵 오브젝트),
 // `0x45701f`(칸을 화면 가운데로). 시간 단위: 1틱 = 50 ms(`0x4036a0(n)` = n틱 대기).
 import type { Direction } from '../battle/types.js';
+import { atkFrame, spcFacingFrame } from '../battle/facing.js';
 import { CELL_PX, BATTLE_VIEW_H, BATTLE_VIEW_W } from './battleView.js';
 
 /** 연출 한 장면: 어느 파일의 몇 번 프레임을 얼마 동안. */
@@ -26,16 +27,6 @@ export interface UnitAnimPlan {
 
 const TICK = 50;
 
-/** UNIT_SPC 방향 프레임(`0x45976f` 연출 2): 위 1, 오른쪽 2(반전), 아래 0, 왼쪽 2. */
-function spcDir(dir: Direction): { frame: number; flip: boolean } {
-  return dir === 0 ? { frame: 1, flip: false } : dir === 2 ? { frame: 0, flip: false } : { frame: 2, flip: dir === 1 };
-}
-
-/** UNIT_ATK 방향 묶음 첫 프레임: 아래 0~3, 위 4~7, 옆(왼쪽) 8~11, 오른쪽은 옆을 반전. */
-function atkBase(dir: Direction): { base: number; flip: boolean } {
-  return dir === 0 ? { base: 4, flip: false } : dir === 2 ? { base: 0, flip: false } : { base: 8, flip: dir === 1 };
-}
-
 /**
  * UNIT_ANIM(0x50) 연출 번호 → 프레임 순서. 원작 표(`0x45b10d`, 13칸):
  *  0 평소 모습으로 되돌림 · 1 SPC 4(만세) · 2 SPC 방향(막기) · 3 SPC 3(맞음) · 4 MOV 9(지침) · 5 ATK 방향 첫 장(무기 듦)
@@ -46,8 +37,9 @@ function atkBase(dir: Direction): { base: number; flip: boolean } {
  * 1~5·9·10 은 SE08 을 한 번 울린다. 그 밖의 번호는 아무것도 그리지 않는다.
  */
 export function unitAnimPlan(anim: number, dir: Direction): UnitAnimPlan | null {
-  const sd = spcDir(dir);
-  const ab = atkBase(dir);
+  // 방향별 그림은 battle/facing.ts 표 하나에서(SPC 2 = `0x45b141`, ATK = `0x45b151`/`0x45b161`/`0x45b171`).
+  const sd = spcFacingFrame(dir);
+  const atk = (i: number) => atkFrame(dir, i);
   switch (anim) {
     case 0:
       return { frames: [], restore: true };
@@ -60,20 +52,21 @@ export function unitAnimPlan(anim: number, dir: Direction): UnitAnimPlan | null 
     case 4:
       return { frames: [{ file: 'mov', frame: 9, flip: false, ms: 0, se: 8 }], restore: false };
     case 5:
-      return { frames: [{ file: 'atk', frame: ab.base, flip: ab.flip, ms: 0, se: 8 }], restore: false };
+      return { frames: [{ file: 'atk', ...atk(0), ms: 0, se: 8 }], restore: false };
     case 6: {
-      const frames: UnitAnimFrame[] = [0, 1, 2, 3].map((i) => ({ file: 'atk', frame: ab.base + i, flip: ab.flip, ms: TICK }));
+      const frames: UnitAnimFrame[] = [0, 1, 2, 3].map((i) => ({ file: 'atk', ...atk(i), ms: TICK }));
       frames[0]!.se = 7;
       frames[3]!.ms = 0;
       return { frames, restore: false };
     }
     case 7: {
       const frames: UnitAnimFrame[] = [];
-      for (let r = 0; r < 2; r++) for (let i = 0; i < 4; i++) frames.push({ file: 'atk', frame: ab.base + i, flip: ab.flip, ms: 2 * TICK, se: i === 0 ? 7 : undefined });
+      for (let r = 0; r < 2; r++) for (let i = 0; i < 4; i++) frames.push({ file: 'atk', ...atk(i), ms: 2 * TICK, se: i === 0 ? 7 : undefined });
       return { frames, restore: true };
     }
     case 8: {
       // 첫 묶음: 버퍼 앞 = 옆 걷기 4·5 반전(오른쪽), 뒤 = 4·5(왼쪽). 둘째 묶음: 앞 = 위 2·3, 뒤 = 아래 0·1. i 0~3 앞, 4~7 뒤.
+      // (`0x45a597`: 파일에서 새로 읽은 MOV 0x8d00(4·5)를 뒤집어 앞에, 그대로 뒤에 / 0x7b00(2·3) 앞, 0x6900(0·1) 뒤.)
       const frames: UnitAnimFrame[] = [];
       const half = (a: [number, boolean], b: [number, boolean], se: number): void => {
         for (let i = 0; i < 8; i++) {
@@ -102,6 +95,7 @@ export function unitAnimPlan(anim: number, dir: Direction): UnitAnimPlan | null 
       };
     case 11:
     case 12: {
+      // `0x45ab83`/`0x45ae92`: 파일에서 새로 읽은 MOV 6(앞) · 8(왼옆) · 7(뒤) · 8 반전(오른옆) — 유닛 방향과 무관.
       const spin: [number, boolean][] = [
         [6, false],
         [8, false],

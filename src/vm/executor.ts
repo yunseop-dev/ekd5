@@ -5,6 +5,7 @@ import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
 import { runTurnStart } from '../battle/turnStart.js';
+import type { Direction } from '../battle/types.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
@@ -252,8 +253,9 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       const x = a(3);
       const y = a(4);
       const dir = a(5);
-      // 전투 중이면 유닛 위치도 옮긴다. 추정: 태그 43 은 마을 액터 방향 체계라 전투 방향으로는 쓰지 않고, 이동 방향을 바라보게 한다.
-      state.battle?.moveUnitTo(person, x, y, null);
+      // 전투 중이면 유닛 위치도 옮긴다(`0x4156d3` → `0x45b467`). 이동 뒤 태그 43 이 0~3 이면 그 방향(런타임 값 그대로,
+      // `0x4069f0`)을 바라보고, 0xFFFF 등이면 마지막 걸음 방향을 둔다.
+      state.battle?.moveUnitTo(person, x, y, dir <= 3 ? (dir as Direction) : null);
       renderer.movePerson(person, x, y, dir);
       break;
     }

@@ -2,6 +2,7 @@
 // Pixi 의존 없음(테스트 가능). 근거: ekd5-battle-notes-map.md 0.1(화면)·0.6/3.1(배너·턴 표시)·0.8/4(스프라이트).
 import type { BattleUnit, Direction } from '../battle/types.js';
 import type { RGB } from '../data/gfx.js';
+import { type FacingFrame, movDoneFrame, movPair, movWalkFrame } from '../battle/facing.js';
 
 /** 맵 뷰: 화면 (0, 56)에 640×400(`0x44f660` blit(0, 0x38, 0x280, 0x190)). */
 export const BATTLE_VIEW_X = 0;
@@ -11,41 +12,27 @@ export const BATTLE_VIEW_H = 400;
 /** 칸 한 변(px). HM 타일·UNIT_MOV 프레임 모두 48×48. */
 export const CELL_PX = 48;
 
-export interface SpriteFrame {
-  /** UNIT_MOV 프레임 번호 0~10. */
-  frame: number;
-  /** 좌우 반전(오른쪽을 볼 때 옆모습 4·5). */
-  flip: boolean;
-}
+/** UNIT_MOV 프레임 번호 0~10 + 좌우 반전(battle/facing.ts 표). */
+export type SpriteFrame = FacingFrame;
 
-/** 런타임 방향 → 프레임 쌍(`0x440685` 표 `0x4406d2`): 0 위 → 쌍 1, 1 오른쪽 → 쌍 2, 2 아래 → 쌍 0, 3 왼쪽 → 쌍 2. */
-export function dirPair(dir: Direction): 0 | 1 | 2 {
-  return dir === 0 ? 1 : dir === 2 ? 0 : 2;
-}
-
-/** 걷기/대기 프레임(쌍·2 + 0/1). 반전은 옆모습(쌍 2)이 오른쪽(방향 1)을 볼 때만. */
-function pairFrame(dir: Direction, alt: number): SpriteFrame {
-  const pair = dirPair(dir);
-  return { frame: pair * 2 + (alt & 1), flip: dir === 1 };
-}
+/** 런타임 방향 → 프레임 쌍(battle/facing.ts movPair, `0x4406d2`). */
+export const dirPair = movPair;
 
 /**
  * 맵 위 유닛의 현재 프레임(`0x4406e4`):
  * - 기진(HP < 최대 HP/5) → 9
- * - 행동 끝/이동 끝 → 6 + 쌍(정지 자세)
+ * - 행동 끝/이동 끝 → 6 + 쌍(정지 자세). 오른쪽이면 8 도 반전(`0x441e95` 가 캐시의 4·5 와 8 을 함께 뒤집는다).
  * - 그 밖 → 쌍·2 + (전투 틱 & 1) 대기 애니메이션
- * 반전은 프레임 4·5에만 건다(map 노트 4: `0x441e95`가 캐시의 프레임 4·5만 0x1200B 단위로 뒤집는다) — 그래서 오른쪽을
- * 보는 유닛도 정지 자세(8)는 왼쪽 옆모습이다. 원작 그대로 둔다.
  */
 export function unitStillFrame(u: Pick<BattleUnit, 'dir' | 'hp' | 'maxHp' | 'actionDone' | 'moveDone'>, tick: number): SpriteFrame {
   if (u.maxHp > 0 && u.hp * 5 < u.maxHp) return { frame: 9, flip: false };
-  if (u.actionDone || u.moveDone) return { frame: 6 + dirPair(u.dir), flip: false };
-  return pairFrame(u.dir, tick);
+  if (u.actionDone || u.moveDone) return movDoneFrame(u.dir);
+  return movWalkFrame(u.dir, tick);
 }
 
 /** 걷기 애니메이션 프레임: 쌍·2 + (걸음 수/2 & 1). */
 export function unitWalkFrame(dir: Direction, step: number): SpriteFrame {
-  return pairFrame(dir, step >> 1);
+  return movWalkFrame(dir, step >> 1);
 }
 
 /** 한 칸 이동 방향(이웃 칸 기준). 같은 칸이면 null. */

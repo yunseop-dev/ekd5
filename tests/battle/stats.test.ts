@@ -135,7 +135,7 @@ describe('initUnit', () => {
     const u = initUnit({ slot: 40, rec, person: caocao, classes, level: 10 });
     expect(u.hp).toBe(145);
     expect(u.maxHp).toBe(145);
-    expect(u.dir).toBe(0); // 스크립트 2 → 위
+    expect(u.dir).toBe(2); // 스크립트 2 = 아래(항등)
     expect(u.aiMode).toBe(3); // 스크립트 0 → 내부 3
     expect(u.status).toBe(UnitStatus.OnMap);
     expect(u.buffs).toEqual([3, 3, 3, 3, 3, 3]);

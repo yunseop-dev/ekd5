@@ -15,7 +15,7 @@ function rec(personId: number, x: number, y: number, faction: Faction, scriptDir
 
 function setup(): { state: GameState; s: BattleSession; r: FakeRenderer } {
   const records = Array.from({ length: 115 }, emptyDeployRecord);
-  records[0] = rec(0, 5, 5, Faction.Player); // 조조, 스크립트 방향 0 → 런타임 1(오른쪽)
+  records[0] = rec(0, 5, 5, Faction.Player, 1); // 조조, 스크립트 방향 1 = 런타임 1(오른쪽, 항등)
   records[15] = rec(32, 5, 2, Faction.Ally); // 유비: 조조 바로 위 3칸
   records[35] = rec(146, 8, 6, Faction.Enemy); // 장보: 오른쪽 3, 아래 1
   records[36] = rec(147, 9, 9, Faction.Enemy);
