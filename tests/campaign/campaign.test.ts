@@ -30,6 +30,17 @@ interface BattleRecord {
   forced: boolean;
   chengLevel: number | null;
   chengExp: number | null;
+  /** 강제 승리 사유(defeat = 곧 패배, escort = 호위 대상 사망 직전, turnLimit = 마지막 턴) */
+  forcedReason?: string;
+  /** 출진 장수 "id:레벨" (전투 끝 기준) */
+  sortie: string[];
+  /** 전투 시작 때 맵 위·숨김 적의 평균 레벨 / 수 */
+  enemyAvgLevel: number;
+  enemyCount: number;
+  /** 전투 끝 때 남은 적(맵 위) 수 */
+  enemyLeft: number;
+  /** 출진 장수 중 퇴각·사망한 수 */
+  playerLost: number;
 }
 
 interface CampaignResult {
@@ -47,7 +58,8 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
   state.nextBattleSeed = seed;
   const router = new RouteChoiceDriver(choices);
   const battles: BattleRecord[] = [];
-  const forced = new Set<BattleSession>();
+  const forced = new Map<BattleSession, string>();
+  let startInfo = { enemyAvgLevel: 0, enemyCount: 0 };
   let liveSession: BattleSession | null = null;
   let haltReason: string | null = null;
 
@@ -56,7 +68,7 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
   // 공격 하나가 끝날 때마다(onAttack, controls.unitActionDone보다 먼저) 다시 검사해야 그 공격이
   // COND_DEFEAT 트리거로 번지기 전에 강제 승리로 끊을 수 있다(playerAi.ts createAggressivePlayerDriver
   // 주석과 같은 순서).
-  const safetyNet = createForcedWinSafetyNet({ onForcedWin: (s) => forced.add(s) });
+  const safetyNet = createForcedWinSafetyNet({ onForcedWin: (s, reason) => forced.set(s, `${reason}@T${s.turn + 1}`) });
   const renderer = new FakeRenderer({
     chooseByText: router.chooseByText,
     battleDriver: createAggressivePlayerDriver(state, { safetyNet }),
@@ -77,6 +89,9 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
     onScenario: router.onScenario,
     onBattle: (session) => {
       liveSession = session;
+      if (!session) return;
+      const foes = session.units.filter((u) => u.slot >= 35 && u.personId !== 0xffff && u.status !== 0 && u.faction >= 2);
+      startInfo = { enemyAvgLevel: foes.length ? Math.round((foes.reduce((a, u) => a + u.level, 0) / foes.length) * 10) / 10 : 0, enemyCount: foes.length };
     },
     onBattleEnd: (outcome) => {
       const s = liveSession;
@@ -87,8 +102,13 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
         turns: s.turn + 1,
         outcome,
         forced: forced.has(s),
+        forcedReason: forced.get(s),
         chengLevel: s.unitOfPerson(0)?.level ?? null,
         chengExp: s.unitOfPerson(0)?.exp ?? null,
+        sortie: s.units.filter((u) => u.slot < 15 && u.personId !== 0xffff && u.status !== 0).map((u) => `${u.personId}:${u.level}`),
+        ...startInfo,
+        enemyLeft: s.units.filter((u) => u.slot >= 35 && u.status === 2 && u.faction >= 2).length,
+        playerLost: s.units.filter((u) => u.slot < 15 && u.personId !== 0xffff && (u.status === 3 || u.status === 4)).length,
       });
     },
     onHalt: (reason) => {
@@ -108,9 +128,11 @@ function writeReport(results: CampaignResult[]): void {
   writeFileSync(`${OUT_DIR}/results.json`, JSON.stringify(results, null, 2), 'utf-8');
   const lines: string[] = ['# ekd5-web 캠페인 헤드리스 자동 플레이 결과', '', `생성: ${new Date().toISOString()}`, ''];
   for (const r of results) {
-    lines.push(`## ${r.route}`, '', `- 엔딩: GAME_END(${r.endingNumber ?? '없음'}) · 최종 간웅도: ${r.finalKanyuudo} · halt: ${r.haltReason ?? '(정상 종료 없음 — 루프가 아직 돌고 있거나 엔딩으로 끝남)'}`, `- 강제 승리로 때운 전투: ${r.forcedCount}개`, '', '| S파일 | 턴 | 결과 | 강제승리 | 조조 레벨 | 조조 경험치 |', '|---|---|---|---|---|---|');
+    lines.push(`## ${r.route}`, '', `- 엔딩: GAME_END(${r.endingNumber ?? '없음'}) · 최종 간웅도: ${r.finalKanyuudo} · halt: ${r.haltReason ?? '(정상 종료 없음 — 루프가 아직 돌고 있거나 엔딩으로 끝남)'}`, `- 강제 승리로 때운 전투: ${r.forcedCount}개`, '', '| S파일 | 턴 | 결과 | 강제승리(사유) | 조조 레벨 | 조조 경험치 | 출진 평균 Lv(수) | 적 평균 Lv(수) | 남은 적 | 아군 손실 |', '|---|---|---|---|---|---|---|---|---|---|');
     for (const b of r.battles) {
-      lines.push(`| ${b.fileName} | ${b.turns} | ${b.outcome} | ${b.forced ? '예' : ''} | ${b.chengLevel ?? '-'} | ${b.chengExp ?? '-'} |`);
+      const lv = b.sortie.map((x) => Number(x.split(':')[1]));
+      const avg = lv.length ? (lv.reduce((a, c) => a + c, 0) / lv.length).toFixed(1) : '-';
+      lines.push(`| ${b.fileName} | ${b.turns} | ${b.outcome} | ${b.forced ? `예(${b.forcedReason ?? ''})` : ''} | ${b.chengLevel ?? '-'} | ${b.chengExp ?? '-'} | ${avg}(${lv.length}) | ${b.enemyAvgLevel}(${b.enemyCount}) | ${b.enemyLeft} | ${b.playerLost} |`);
     }
     lines.push('');
   }

@@ -98,7 +98,10 @@ export function canCast(
   ctx: CastContext,
   weatherKind: number,
 ): CanCastResult {
-  if (tactic.learnLevel[caster.classId] === 0) return { ok: false, reason: '습득하지 않은 책략' };
+  // 습득 = 병과 습득 레벨이 0 이 아니고 현재 레벨 이하(formula-notes 0.6 레벨업 습득 메시지 "습득 레벨 == 새 Lv",
+  // 0.11 AI 책략 목록 "병과 습득 레벨 ≤ Lv"). 예전에는 레벨을 보지 않아 Lv1 책사가 업화 등 상위 책략을 썼다.
+  const learn = tactic.learnLevel[caster.classId] ?? 0;
+  if (learn === 0 || learn > caster.level) return { ok: false, reason: '습득하지 않은 책략' };
   const stats = statsOf(caster, ctx);
   if (tactic.effectType === TacticEffect.Fire && weatherKind >= 2) return { ok: false, reason: '악천후' };
   if (id === 62 && caster.hp < 3) return { ok: false, reason: 'HP 부족(명상)' };

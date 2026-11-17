@@ -6,7 +6,7 @@ import { familyOf, isMageFamily } from './family.js';
 import { planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
@@ -98,6 +98,12 @@ export function resolveTacticCast(
   for (const cell of targetCells) {
     const target = session.unitAt(cell.x, cell.y);
     if (!target) continue;
+    // 대상 칸 지형 검사(0x422aba): 불·물·바람·땅 계열(효과 종류 0~3)은 허용 지형에서만 효과가 난다(0.5).
+    const terr = session.terrainAt(cell.x, cell.y);
+    if (tactic.effectType <= 3 && terr !== null && !terrainAllowsTarget(tactic.effectType, terr)) {
+      result.targets.push(emptyEffect(target.slot));
+      continue;
+    }
     const targetStats = computeCombatStats(target, classes, items);
     const swapToAlly = isAllySide(caster.slot) === isAllySide(target.slot);
     const eff = emptyEffect(target.slot);
@@ -204,7 +210,8 @@ export function canUseTactic(session: BattleSession, casterSlot: number, tacticI
   const tactic = session.getTactics()[tacticId];
   if (!caster || !tactic) return false;
   const ctx = { classes: session.getClasses(), items: session.getItems(), moveTable: session.getMoveTable(), tactics: session.getTactics() };
-  const weatherKind = session.setup.weatherStage; // 간이: 기후 조견표 없이 weatherStage 를 그대로 "종류"로 쓴다[추정 단순화]
+  // 날씨 종류 = climate[기후][날씨 단계](formula-notes 0.9). 예전에는 단계 번호를 그대로 종류로 써서 맑은 날에도 불 책략이 막혔다.
+  const weatherKind = weatherKindOf(session.setup.climate, session.setup.weatherStage);
   return canCastTactic(tacticId, caster, tactic, ctx, weatherKind).ok;
 }
 

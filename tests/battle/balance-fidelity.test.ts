@@ -7,7 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resolveTacticCast } from '../../src/battle/battleActions.js';
+import { resolveTacticCast, usableTacticIds } from '../../src/battle/battleActions.js';
+import { weatherKindOf } from '../../src/battle/tactics.js';
 import { scriptEquipLevel, scriptEquipToItemId } from '../../src/battle/items.js';
 import { Ailment, emptyDeployRecord, Faction } from '../../src/battle/types.js';
 import { parseMaster } from '../../src/data/master.js';
@@ -210,5 +211,34 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     runTurnStart(session, 'enemy');
     expect(foe.hp).toBe(1);
     foe.aptitudes[4] = luckBackup!;
+  });
+
+  it('책략 습득은 병과 습득 레벨 ≤ 현재 레벨(0.6/0.11), 날씨 종류는 climate[기후][단계](0.9), 불·물·바람·땅은 대상 지형 검사(0x422aba)', () => {
+    const state = freshState();
+    const terrain = new Uint8Array(100).fill(12); // 전부 강(12): 불 불가
+    terrain[5 * 10 + 6] = 0; // (6,5)만 평지
+    state.battleGrids = [{ w: 10, h: 10, terrain }];
+    state.sortieList = [0];
+    state.sortieListBuilt = true;
+    execBattleOp(0x44, [], state);
+    execBattleOp(0x45, [t(38, 0), t(38, 0), t(4, 20), t(62, 52), t(50, 0), t(2, 0xffff), t(50, 0), t(2, 0), t(71, 0), t(34, 1)], state);
+    Object.assign(state.battleDeploy!.records[0]!, { x: 5, y: 5 });
+    Object.assign(state.battleDeploy!.records[35]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Enemy, x: 6, y: 5, relLevel: 0 });
+    Object.assign(state.battleDeploy!.records[36]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Enemy, x: 5, y: 6, relLevel: 0 });
+    const session = finalizeBattle(state, 0)!;
+    const cheng = session.unitOfPerson(0)!; // 군주(병과 0): 선풍(10) Lv1, 소보급(39) Lv6, 패기(63) Lv10
+    cheng.mp = 99;
+    expect(usableTacticIds(session, cheng.slot)).toContain(10);
+    expect(usableTacticIds(session, cheng.slot)).not.toContain(39); // Lv1 < 6
+    cheng.level = 6;
+    expect(usableTacticIds(session, cheng.slot)).toContain(39);
+    // 기후 0, 단계 1 → 종류 0(맑음): 불 책략이 막히지 않는다(예전: 단계 1 을 종류로 읽어도 맑음이었지만 단계 4 면 막혔다).
+    session.setup.weatherStage = 4; // 기후 0 표 [0,0,0,1,2,3] → 종류 2(악천후)
+    expect(weatherKindOf(0, 4)).toBe(2);
+    session.setup.weatherStage = 1;
+    // 선풍(바람, 종류 3)은 강(12)에 효과 없음, 평지(0)엔 있음.
+    const r = resolveTacticCast(session, cheng.slot, 10, [{ x: 5, y: 6 }], session.rng);
+    expect(r.targets[0]!.hit).toBe(false);
+    expect(r.targets[0]!.hpDamage).toBe(0);
   });
 });

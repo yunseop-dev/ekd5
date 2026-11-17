@@ -76,7 +76,7 @@ function nearestPointInRect(from: { x: number; y: number }, r: Rect): { x: numbe
 
 export interface ForcedWinSafetyOptions {
   /** 발동했을 때 알림(캠페인 결과표 기록용, 과제 3 "forced"). */
-  onForcedWin?: (session: BattleSession) => void;
+  onForcedWin?: (session: BattleSession, reason: string) => void;
 }
 
 export interface ForcedWinSafetyNet {
@@ -145,7 +145,8 @@ export function createForcedWinSafetyNet(opts: ForcedWinSafetyOptions = {}): For
       const watchedAboutToDie = !alreadyWinning && session.units.some((u) => u.status === UnitStatus.OnMap && u.personId !== NO_PERSON && watched.includes(u.personId) && u.hp <= 0);
       if (!(aboutToLose || watchedAboutToDie || lastTurn)) return false;
       if (process.env['SAFETY_DEBUG']) console.log(`safetyNet fired map=${session.mapIndex} turn=${session.turn} aboutToLose=${aboutToLose} watchedAboutToDie=${watchedAboutToDie} lastTurn=${lastTurn}`);
-      opts.onForcedWin?.(session);
+      const reason = aboutToLose ? 'defeat' : watchedAboutToDie ? 'escort' : 'turnLimit';
+      opts.onForcedWin?.(session, reason);
       controls.forceOutcome('win');
       return true;
     },
@@ -162,7 +163,7 @@ export interface PlayerAiOptions {
    */
   safetyNet?: ForcedWinSafetyNet;
   /** safetyNet을 안 넘겼을 때만 쓰는 onForcedWin(기본 생성되는 안전망에 그대로 전달). */
-  onForcedWin?: (session: BattleSession) => void;
+  onForcedWin?: (session: BattleSession, reason: string) => void;
   /**
    * 조조(personId 0) 생존 보호(기본 켜짐): 전진하지 않는다 — 지금 칸에서 공격 가능하면 공격, 아니면
    * 적에게서 가장 먼 칸으로 물러난다. 끄면(false) 다른 장수와 똑같이 planAiAction(Aggressive)를 쓴다
