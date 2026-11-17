@@ -34,8 +34,16 @@ const BG_H = 400;
 const CANVAS_W = 640;
 const CANVAS_H = 480;
 
+/** 개발 전용 연출 배속(main.ts `?fast=`). 1이면 원본과 같은 실시간, 커지면 WAIT/타이핑/걷기 등
+ * 모든 sleep 기반 연출이 그만큼 빨리 끝난다. Playwright 등으로 장면을 빠르게 훑어볼 때만 쓴다 — 실제
+ * 플레이 배속 조절 기능이 아니다. */
+let devTimeScale = 1;
+export function setDevTimeScale(scale: number): void {
+  devTimeScale = Math.max(1, scale);
+}
+
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms / devTimeScale));
 }
 
 /** PMPALET.E5 엔트리(이미 Ls12 unpack됨, B,R,G 3바이트×n) -> RGB[256]. gfx.ts palette()와 같은 변환. */
