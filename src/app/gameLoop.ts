@@ -45,6 +45,7 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
     if (state.classes.length === 0 || state.persons.length === 0) {
       const master = parseMaster(await files.read('DATA.E5'));
       if (state.persons.length === 0) state.loadPersons(master.persons);
+      if (state.items.length === 0) state.loadItems(master.items);
       state.loadBattleData(master.classes, master.moveTable, null);
     }
     if (!state.battleGrids) state.battleGrids = loadHexzmap(await files.read('HEXZMAP.E5'));

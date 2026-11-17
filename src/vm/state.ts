@@ -2,7 +2,7 @@
 import type { BattleSession } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
-import type { Class, MoveRow, Person } from '../data/master.js';
+import type { Class, Item, MoveRow, Person } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
 
@@ -126,6 +126,16 @@ export class GameState {
   /** DATA.E5에서 로드한 장수 테이블(이름 조회·디버거 표시용). */
   persons: Person[] = [];
   private personsByName = new Map<string, number>();
+  /** DATA.E5 블록1(아이템 104종, master.ts Item). town/inventory.ts·town/items.ts가 읽는다. */
+  items: Item[] = [];
+  /** 파티 공용 창고(아이템ID -> 보유 개수). 구입·ITEM_GET(0x3d)·BATTLE_REWARD(0x59)가 늘리고,
+   * 매각·장비(town/inventory.ts)가 줄인다. 마스터 기본 장비(장수 레코드 weaponId/armorId)는 여기
+   * 포함되지 않는다 — "창고 재고"가 아니라 "원래부터 들고 있던 것"이기 때문이다. */
+  readonly itemBag = new Map<number, number>();
+
+  loadItems(items: Item[]): void {
+    this.items = items;
+  }
 
   readonly unimplemented = new Map<number, UnimplementedLogEntry>();
 
@@ -210,6 +220,26 @@ export class GameState {
     if (!ex.has(0)) push(0);
     for (const id of forced) if (id !== 0 && id !== 0xffff && this.partyMembers.has(id)) push(id);
     for (const id of this.partyMembers) push(id);
+    this.sortieList = list;
+    this.sortieListBuilt = true;
+    return list;
+  }
+
+  /**
+   * 출진 목록을 "사용자가 고른" 명단(selectedIds)으로 만든다(town-shop M2, 장수 선택 대화상자).
+   * buildSortieList와 규칙은 같되(조조 자동 포함, 강제 명단 우선, 최대 수 상한, 제외 명단 차단),
+   * 나머지 동료는 합류 순서가 아니라 selectedIds 순서로 채운다 — 플레이어가 실제로 선택한 결과다.
+   */
+  applySortieSelection(selectedIds: number[]): number[] {
+    const max = Math.max(1, Math.min(this.sortieMaxCount === 0 ? 1 : this.sortieMaxCount, 15));
+    const ex = new Set(this.sortieExcluded.filter((v) => v !== 0xffff));
+    const list: number[] = [];
+    const push = (id: number) => {
+      if (list.length < max && !list.includes(id) && !ex.has(id)) list.push(id);
+    };
+    if (!ex.has(0)) push(0);
+    for (const id of this.sortieForced) if (id !== 0 && id !== 0xffff && this.partyMembers.has(id)) push(id);
+    for (const id of selectedIds) if (this.partyMembers.has(id)) push(id);
     this.sortieList = list;
     this.sortieListBuilt = true;
     return list;

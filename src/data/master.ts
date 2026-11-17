@@ -57,12 +57,12 @@ export interface Item {
   name: string;
   type: number; // 0x11
   specialEffectCode: number; // 0x12: 무기·방어구 고유 효과 코드(255=없음, type 가 홀수일 때만 유효)
-  price: number; // 0x13 [추정]
-  icon: number; // 0x14
+  price: number; // 0x13. 255 = 비매품(구입·매각 불가 — 고유 장비·열매류 전부 255, town-shop 실측 [확인])
+  icon: number; // 0x14: ITEM.E5 엔트리 번호
   power: number; // 0x15: 무기·방어구 Lv1 보정값 / 보조구 효과 값 / 소모품 회복량(255=전부)
   specialEffectValue: number; // 0x16
   powerGrowth: number; // 0x17: 레벨당 위력 증가(무기·방어구)
-  uniqueFlag: number; // 0x18 [추정]
+  uniqueFlag: number; // 0x18: 1 = 고유(최대 레벨 9), 0 = 일반(최대 레벨 3)
   raw: Uint8Array;
 }
 
