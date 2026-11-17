@@ -4,6 +4,7 @@ import { NAME, section, sections } from '../data/eex.js';
 import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
+import { runTurnStart } from '../battle/turnStart.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
@@ -660,6 +661,8 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       session.startPhase(0);
       await check();
       if (ended()) break;
+      // 아군 페이즈 시작: 슬롯 0~34 턴 시작 처리(상태 회복·증감 감쇠·독·지형 회복, map 노트 0.6 / formula 0.7).
+      runTurnStart(session, 'ally');
       await renderer.runBattlePlayerPhase(session, controls);
       if (ended()) break;
       session.startPhase(1);
@@ -670,6 +673,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       session.startPhase(2);
       await check();
       if (ended()) break;
+      runTurnStart(session, 'enemy'); // 적군 페이즈 시작: 슬롯 35~114 턴 시작 처리
       await renderer.runBattleAiPhase('enemy', session, controls);
       if (ended()) break;
       session.turn += 1;

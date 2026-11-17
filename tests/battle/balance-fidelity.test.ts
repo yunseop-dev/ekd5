@@ -9,11 +9,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveTacticCast } from '../../src/battle/battleActions.js';
 import { scriptEquipLevel, scriptEquipToItemId } from '../../src/battle/items.js';
-import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
+import { Ailment, emptyDeployRecord, Faction } from '../../src/battle/types.js';
 import { parseMaster } from '../../src/data/master.js';
 import { execBattleOp, finalizeBattle, persistBattleEquip } from '../../src/vm/battleOps.js';
 import { execStmts } from '../../src/vm/executor.js';
 import { GameState } from '../../src/vm/state.js';
+import { runTurnStart } from '../../src/battle/turnStart.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
@@ -176,5 +177,38 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     // 두 대상 각각의 값(같은 레벨이므로 같은 값)의 합이 아니라 하나만.
     expect(cheng.exp).toBe(single);
   });
-});
 
+  it('턴 시작 처리(formula 0.7): 성(지형 18) 25% 회복, 독 max(maxHP/10,1) 피해(죽지 않음), 증감 단계 ≥5 는 −1', () => {
+    const state = freshState();
+    const terrain = new Uint8Array(100).fill(0);
+    terrain[5 * 10 + 5] = 18; // (5,5) 성
+    state.battleGrids = [{ w: 10, h: 10, terrain }];
+    state.sortieList = [0];
+    state.sortieListBuilt = true;
+    execBattleOp(0x44, [], state);
+    Object.assign(state.battleDeploy!.records[0]!, { x: 5, y: 5 });
+    Object.assign(state.battleDeploy!.records[35]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Enemy, x: 1, y: 1, relLevel: 0 });
+    const session = finalizeBattle(state, 0)!;
+    const cheng = session.unitOfPerson(0)!;
+    const foe = session.unitOfPerson(474)!;
+    cheng.hp = 10;
+    cheng.buffs[0] = 6;
+    runTurnStart(session, 'ally');
+    expect(cheng.hp).toBe(10 + Math.floor((25 * cheng.maxHp) / 100));
+    expect(cheng.buffs[0]).toBe(5);
+    // 적 쪽은 적군 페이즈 시작에만 처리된다.
+    foe.ailments = Ailment.Poison;
+    foe.hp = 3;
+    runTurnStart(session, 'ally');
+    expect(foe.hp).toBe(3);
+    // 운 자질이 낮은 황건적은 독이 남을 수 있다 — HP 3 ≤ 피해 → HP−1 = 2, 그다음 1 아래로는 안 내려간다.
+    const luckBackup = foe.aptitudes[4];
+    foe.aptitudes[4] = 0; // 해제 확률 0
+    runTurnStart(session, 'enemy');
+    expect(foe.hp).toBe(2);
+    foe.hp = 1;
+    runTurnStart(session, 'enemy');
+    expect(foe.hp).toBe(1);
+    foe.aptitudes[4] = luckBackup!;
+  });
+});
