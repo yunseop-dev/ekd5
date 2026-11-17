@@ -1,4 +1,5 @@
 // 테스트용 SceneRenderer: 모든 연출을 즉시 완료하고 호출을 기록한다.
+import type { DuelCommand } from '../../src/battle/duel.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../../src/vm/executor.js';
 import type { SceneRenderer } from '../../src/scene/renderer.js';
@@ -252,6 +253,10 @@ export class FakeRenderer implements SceneRenderer {
   }
   battleHighlight(slot: number | null): void {
     this.log('battleHighlight', [slot]);
+  }
+
+  async duel(cmd: DuelCommand): Promise<void> {
+    this.log('duel', [cmd]);
   }
   async showGameOver(): Promise<'retry' | 'quit'> {
     this.log('showGameOver', []);

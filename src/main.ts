@@ -134,6 +134,8 @@ async function main(): Promise<void> {
       saveToSlot: (i: number) => saveSlot(i, createSaveSlot(state)),
       /** AI 페이즈 빨리 감기 켜기/끄기(phase 2b, 테스트 전용). */
       battleAiFastForward: (on: boolean) => renderer.setBattleAiFastForward(on),
+      /** 일기토 화면이 떠 있는지(Playwright 스크린샷 시점 확인용). */
+      duelVisible: () => renderer.debugDuelVisible(),
       /** 연출 배속 런타임 조정(?fast= 와 같은 스케일, 1 = 정상 속도). Playwright 스크린샷 검증 전용. */
       timeScale: (n: number) => setDevTimeScale(n),
     };
