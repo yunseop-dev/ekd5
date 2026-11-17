@@ -66,3 +66,42 @@ export function attackCells(pattern: number, x: number, y: number, w: number, h:
   }
   return out;
 }
+
+// ---- 책략 효과 범위(EFFAREA.E5, 0~9). 근거: ekd5-battle-notes-formula.md 0.5(런타임 +0x0D)
+// 와 ekd5-battle-notes-map.md 0.1 그림 표본("0 1칸, 1 십자, 2 3×3, 3 반경2 마름모, 6 반경3 마름모,
+// 4·5 직선형(찌르기)"). 7~9 는 그림·코드 모두 대조하지 못해 1칸(자기 칸만)으로 둔다 [추정].
+
+/** 효과 범위 패턴 0~9 → 중심(선택한 칸) 기준 상대좌표(중심 포함). */
+const EFFECT_AREA_PATTERNS: readonly (readonly Offset[])[] = [
+  [[0, 0]], // 0: 1칸(대상 칸만)
+  [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0]], // 1: 십자(중심 + 상하좌우 1칸)
+  cellsWhere(1, () => true).concat([[0, 0]]), // 2: 3×3
+  [[0, 0], ...ring(1, 2)], // 3: 반경 2 마름모 — 추정: "반경2" = 중심 포함 거리 0~2
+  [[0, 0], [1, 0], [2, 0]], // 4: 직선형(찌르기, 추정: 정면 2칸 — 방향 회전은 호출부 책임)
+  [[0, 0], [1, 0]], // 5: 직선형(찌르기, 추정: 정면 1칸)
+  [[0, 0], ...ring(1, 3)], // 6: 반경 3 마름모
+  [[0, 0]], // 7 [추정: 그림 미대조, 1칸으로 둠]
+  [[0, 0]], // 8 [추정]
+  [[0, 0]], // 9 [추정]
+];
+
+/** 패턴 번호 → 상대좌표 목록(중심 포함). 범위 밖 번호는 중심 1칸. */
+export function effectAreaOffsets(pattern: number): readonly Offset[] {
+  return EFFECT_AREA_PATTERNS[pattern] ?? [[0, 0]];
+}
+
+/** 중심(cx, cy) 기준 효과 범위의 맵 안 칸 목록(맵 크기 w×h, 범위 밖 제외, 중복 제거). */
+export function effectAreaCells(pattern: number, cx: number, cy: number, w: number, h: number): { x: number; y: number }[] {
+  const seen = new Set<number>();
+  const out: { x: number; y: number }[] = [];
+  for (const [dx, dy] of effectAreaOffsets(pattern)) {
+    const x = cx + dx;
+    const y = cy + dy;
+    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+    const key = y * w + x;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ x, y });
+  }
+  return out;
+}

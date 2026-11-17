@@ -1,0 +1,379 @@
+// 책략 해석(시전 가능·명중·피해·회복·증감·상태이상·날씨·재행동). 근거: formula-notes 0.5, §2 근거.
+// 조립 힌트: tactics[id] = DATA.E5 블록5(Tactic, master.ts)를 그대로 쓴다. effectType(0.5 "효과 종류" 표)은
+// 분류·연출용이고, 실제 수식 보정은 id(책략 인덱스 0~67) 기준 표(coef·hitMultiplier 등)로 적용한다.
+import type { Class, Item, MoveRow, Tactic } from '../data/master.js';
+import { effectAreaCells } from './attackRange.js';
+import { type CombatStats, computeCombatStats } from './combatStats.js';
+import { addExp, tacticArmorExp, tacticExp, tacticWeaponExp } from './exp.js';
+import { familyOf } from './family.js';
+import { type Equipment, equipEffectValue, hasEquipEffect } from './items.js';
+import type { Rng } from './rng.js';
+import type { BattleSession } from './session.js';
+import { hitLadder } from './combat.js';
+import { Ailment, type BattleUnit, NO_PERSON } from './types.js';
+
+const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
+
+/** 효과 종류(0.5 표, tactics[id].effectType). */
+export const TacticEffect = {
+  Fire: 0,
+  Water: 1,
+  Earth: 2,
+  Wind: 3,
+  AttackDamage: 4, // 현혹류
+  DrainHp: 5,
+  DrainMp: 6,
+  StatDown: 7,
+  DefenseDown: 8,
+  AgilityDown: 9,
+  MoraleDown: 10,
+  StatUp: 11,
+  DefenseUp: 12,
+  AgilityUp: 13,
+  MoraleUp: 14,
+  Confuse: 15,
+  Poison: 16,
+  Immobile: 17,
+  Silence: 18,
+  HealHp: 19,
+  HealMp: 20,
+  CureStatus: 21,
+  Reaction: 22,
+  WeatherChange: 23,
+  EightFormations: 24,
+  FourBeasts: 25,
+  AllStatUp: 26, // 패기
+  MoveUp: 27,
+} as const;
+
+export interface CastContext {
+  classes: readonly Class[];
+  items: readonly Item[];
+  moveTable: readonly MoveRow[];
+  tactics: readonly Tactic[];
+}
+
+/** session + tactics 표 → CastContext(resolveTactic 류 호출부 편의). */
+export function ctxOf(session: BattleSession, tactics: readonly Tactic[]): CastContext {
+  return { classes: session.getClasses(), items: session.getItems(), moveTable: session.getMoveTable(), tactics };
+}
+
+function statsOf(unit: BattleUnit, ctx: CastContext): CombatStats {
+  return computeCombatStats(unit, ctx.classes, ctx.items);
+}
+
+// ---- 시전 가능(Tactic_CanCast 0x422439) ----
+
+/** 지형 허용(대상 칸 기준, 0.5): 불(0~4)/물(5~9)/바람(10~14)/땅(15~19). 그 밖 효과 종류는 지형 제한 없음. */
+export function terrainAllowsTarget(effectType: number, terrain: number): boolean {
+  if (effectType === TacticEffect.Fire) return [0, 1, 2, 8, 16, 18, 19, 20, 21, 22, 23, 24].includes(terrain);
+  if (effectType === TacticEffect.Water) return [7, 8, 9, 10, 13].includes(terrain);
+  if (effectType === TacticEffect.Wind) return [0, 1, 3, 4, 7, 8, 9, 10, 13].includes(terrain);
+  if (effectType === TacticEffect.Earth) return [3, 4].includes(terrain);
+  return true;
+}
+
+/** 사신 책략(64~67 청룡·주작·현무·백호) 전용 보옥·날씨 조건. */
+function dragonGateOk(id: number, weatherKind: number, casterEquip: Equipment): boolean {
+  if (id === 64) return hasEquipEffect(0x32, casterEquip) && weatherKind >= 2; // 청룡: 보옥 + 악천후
+  if (id === 65) return hasEquipEffect(0x32, casterEquip) && weatherKind === 0; // 주작: 보옥 + 맑음
+  if (id === 66) return hasEquipEffect(0x32, casterEquip) && weatherKind === 1; // 현무: 보옥 + 흐림
+  if (id === 67) return hasEquipEffect(0x32, casterEquip); // 백호: 보옥만
+  return true;
+}
+
+export interface CanCastResult {
+  ok: boolean;
+  reason?: string;
+}
+
+/**
+ * Tactic_CanCast(0x422439): 불 계열(0~4)은 악천후(날씨 종류 ≥ 2)면 불가. 62 명상은 HP≥3 필요.
+ * 64~67 은 dragonGateOk. MP 부족이면 당연히 불가(호출부에서 별도 확인하지만 여기서도 가드).
+ */
+export function canCast(
+  id: number,
+  caster: BattleUnit,
+  tactic: Tactic,
+  ctx: CastContext,
+  weatherKind: number,
+): CanCastResult {
+  if (tactic.learnLevel[caster.classId] === 0) return { ok: false, reason: '습득하지 않은 책략' };
+  const stats = statsOf(caster, ctx);
+  if (tactic.effectType === TacticEffect.Fire && weatherKind >= 2) return { ok: false, reason: '악천후' };
+  if (id === 62 && caster.hp < 3) return { ok: false, reason: 'HP 부족(명상)' };
+  if (id >= 64 && id <= 67 && !dragonGateOk(id, weatherKind, stats.equipment)) return { ok: false, reason: '사신 책략 조건 미충족' };
+  const cost = mpCost(tactic, stats.equipment);
+  if (caster.mp < cost) return { ok: false, reason: 'MP 부족' };
+  return { ok: true };
+}
+
+/** Tactic_PayCost(0x4255a5): cost = mpVal / (0x31 MP절약 있으면 val, 아니면 1). */
+export function mpCost(tactic: Tactic, casterEquip: Equipment): number {
+  const save = equipEffectValue(0x31, casterEquip);
+  return Math.floor(tactic.mpCost / (save && save > 0 ? save : 1));
+}
+
+export function payMpCost(caster: BattleUnit, tactic: Tactic, casterEquip: Equipment): void {
+  caster.mp = sat(caster.mp, mpCost(tactic, casterEquip));
+}
+
+// ---- 책략 명중(Calc_TacticHitChance 0x43d84f) ----
+
+const HIT_MULT_9_10 = new Set([1, 2, 6, 7, 11, 13, 14, 16, 22, 23, 25, 33, 50, 52]);
+const HIT_MULT_4_5 = new Set([3, 8, 18, 24, 26, 27, 29, 31, 34, 35, 37, 54, 56]);
+const HIT_MULT_3_5 = new Set([4, 20, 28, 30, 36]);
+const HIT_MULT_1_2 = new Set([32]);
+const HIT_FIXED_100 = new Set([38, 39, 40, 41, 42, 43, 44, 45, 48, 53, 55, 57, 67]);
+
+/**
+ * Calc_TacticHitChance(0x43d84f): 혼란 대상이면(해일·현혹 제외) 100. a=SPI+MOR, 사다리는 물리와 공식 공유.
+ * id별 배수/고정값 표를 그 뒤에 적용한다. swapToAlly = 원래 적 대상인 책략을 아군에게 쓰는 경우(각성류 판정용,
+ * 어느 조건을 "swap"이라 부르는지는 노트에 구체적 설명이 없어 추정했다 — 아래 46/47 주석 참고).
+ */
+export function tacticHitChance(
+  id: number,
+  caster: BattleUnit,
+  target: BattleUnit,
+  casterStats: CombatStats,
+  targetStats: CombatStats,
+  swapToAlly: boolean,
+): number {
+  const confused = (target.ailments & Ailment.Confusion) !== 0;
+  if (confused && id !== 9 && id !== 21) return 100;
+  const a = casterStats.spi + casterStats.mor;
+  const t = targetStats.spi + targetStats.mor;
+  let p = hitLadder(a, t);
+  const hitBonus = equipEffectValue(0x34, casterStats.equipment);
+  if (hitBonus !== null) p = Math.min(p + hitBonus, 100);
+  const reduce1 = equipEffectValue(0x36, targetStats.equipment);
+  if (reduce1 !== null) p = sat(p, reduce1);
+  const reduce2 = equipEffectValue(0x37, targetStats.equipment);
+  if (reduce2 !== null) p = sat(p, reduce2);
+
+  if (id === 9 || id === 21) {
+    const isTargetKeyLeader = target.personId === 0; // 조조 또는 적 총대장(호출부가 isEnemyLeader 로 보정)
+    if (isTargetKeyLeader) p = 0;
+    else p = id === 9 ? Math.floor(p / 3) : Math.floor(p / 2);
+  } else if (HIT_FIXED_100.has(id)) {
+    p = 100;
+  } else if (id === 46) {
+    // 추정: "swap" = 원래 대상(적)이 아니라 아군에게 쓰는 경우. 상태이상이 없으면 낭비 판정으로 0.
+    p = swapToAlly && (target.ailments & 0x1e) === 0 ? 0 : 100;
+  } else if (id === 47) {
+    p = swapToAlly && (target.ailments & 0x1e) === 0 ? 0 : Math.floor((p * 9) / 10);
+  } else if (HIT_MULT_9_10.has(id)) p = Math.floor((p * 9) / 10);
+  else if (HIT_MULT_4_5.has(id)) p = Math.floor((p * 4) / 5);
+  else if (HIT_MULT_3_5.has(id)) p = Math.floor((p * 3) / 5);
+  else if (HIT_MULT_1_2.has(id)) p = Math.floor(p / 2);
+
+  if (id === 20 && familyOf(caster.classId) === 12) p = Math.floor((p * 3) / 2); // 유혹 + 무희
+
+  return Math.max(0, Math.min(100, p));
+}
+
+// ---- 책략 피해(Calc_TacticDamage 0x43e0ba) ----
+
+const DAMAGE_COEF: Readonly<Record<number, number>> = {
+  0: 7, 1: 9, 2: 5, 3: 7, 4: 9, 5: 7, 6: 9, 7: 5, 8: 7,
+  10: 5, 11: 7, 12: 4, 13: 5, 14: 2, 15: 7, 16: 9, 17: 7, 18: 9, 19: 12,
+  20: 7, 22: 5, 33: 7, 34: 4, 35: 5, 36: 2, 38: 12, 64: 7, 65: 10,
+};
+
+/** HP 피해 책략(흡수 제외 전부) 목록(Tactic_IsHpDamage 0x44bd2c). */
+export const HP_DAMAGE_TACTIC_IDS = new Set<number>([
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 33, 34, 35, 36, 38, 64, 65,
+]);
+/** MP 피해 책략(0x44bdb6): 첩보뿐. */
+export const MP_DAMAGE_TACTIC_ID = 22;
+
+export interface TacticDamageResult {
+  hit: boolean;
+  value: number; // HP 또는(id==22) MP 피해량
+}
+
+/**
+ * Calc_TacticDamage(0x43e0ba): random=true 면 명중 RNG①을 먼저 굴린다. 9(해일)/21(현혹)은 명중하면
+ * 대상 HP 그대로(즉사). 그 밖은 coef 표 기반 공식 + 병과 보정 + 장비 보정 + 분산(RNG②).
+ */
+export function tacticDamage(
+  id: number,
+  caster: BattleUnit,
+  target: BattleUnit,
+  casterStats: CombatStats,
+  targetStats: CombatStats,
+  rng: Rng,
+  random: boolean,
+  swapToAlly: boolean,
+): TacticDamageResult {
+  if (random) {
+    const chance = tacticHitChance(id, caster, target, casterStats, targetStats, swapToAlly);
+    if (!rng.percent(chance)) return { hit: false, value: 0 };
+  }
+  if (id === 9 || id === 21) return { hit: true, value: target.hp }; // 해일·현혹: 명중하면 즉사(HP 전부)
+
+  let d = caster.level + 25;
+  const sc = casterStats.spi;
+  const st = targetStats.spi;
+  d = sc >= st ? d + Math.floor((sc - st) / 3) : sat(d, Math.floor((st - sc) / 3));
+  const coef = DAMAGE_COEF[id] ?? 0;
+  d = Math.floor((d * coef) / 10);
+
+  const tClass = target.classId;
+  if (tClass === 39 || tClass === 42 || tClass === 43) d = Math.floor((d * 11) / 10);
+  else if (tClass === 49 || tClass === 50) d = Math.floor((d * 13) / 10);
+
+  if (id === 20 && familyOf(caster.classId) === 12) d *= 2; // 유혹 + 무희
+
+  const fireBonus = equipEffectValue(0x2f, casterStats.equipment);
+  if (fireBonus !== null && id <= 4) d += Math.floor((d * fireBonus) / 100); // 불 계열(0~4)
+  // 추정/버그 그대로 재현(§7 미해결 1): 0x30(바람계 책략 보조)은 코드상 "효과 종류 2(땅)"을 검사한다.
+  const earthBonus = equipEffectValue(0x30, casterStats.equipment);
+  if (earthBonus !== null && id >= 15 && id <= 19) d += Math.floor((d * earthBonus) / 100);
+
+  const reduce = equipEffectValue(0x3b, targetStats.equipment);
+  if (reduce !== null) d -= Math.floor((d * reduce) / 100);
+
+  d = Math.max(d, 1);
+  if (random) {
+    const r = rng.below(7);
+    d = r > 2 ? d + (r - 2) : Math.max(sat(d, r), 1);
+  }
+  return { hit: true, value: Math.min(d, id === 22 ? target.mp : target.hp) };
+}
+
+// ---- 회복(Calc_TacticHeal 0x43e658) ----
+
+/**
+ * 39 소보급·41 구원대: h = SPI(C)/10 + 40. 40 대보급·42 구원군·43 수송·67 백호: h = SPI(C)/2 + 70.
+ * 이 네 식은 noRandom 이 아니면 "MOR(R) > Rand_Below(200)" 일 때 +(Rand_Below(6)+5) 보너스가 붙는다(R = 받는 유닛).
+ * 38 팔진도·66 현무는 전부 회복(상한만 적용), 44 조언·45 헌책은 MP 회복이라 여기서 0을 돌려준다(tacticMpRestore).
+ */
+export function tacticHeal(
+  id: number,
+  casterStats: CombatStats,
+  target: BattleUnit,
+  targetStats: CombatStats,
+  rng: Rng,
+  random: boolean,
+): number {
+  if (id === 38 || id === 66) return Math.min(target.maxHp - target.hp, target.maxHp);
+  if (id === 44 || id === 45) return 0;
+  let h: number;
+  if (id === 39 || id === 41) h = Math.floor(casterStats.spi / 10) + 40;
+  else if (id === 40 || id === 42 || id === 43 || id === 67) h = Math.floor(casterStats.spi / 2) + 70;
+  else return 0;
+  if (random && targetStats.mor > rng.below(200)) h += rng.below(6) + 5;
+  return Math.min(h, target.maxHp - target.hp);
+}
+
+/** 조언(44)·헌책(45): MP 회복 = 책략 MP 값(0x0F), 상한 maxMP-MP. */
+export function tacticMpRestore(tactic: Tactic, target: BattleUnit): number {
+  return Math.min(tactic.mpCost, target.maxMp - target.mp);
+}
+
+// ---- 능력 증감(Tactic_ApplyBuff 0x42334a/0x441aef) ----
+
+/** 단계 전이: >3 → up6/down3, ==3 → up6/down0, <3 → up3/down0. */
+export function buffTierTransition(current: number, up: boolean): number {
+  if (current > 3) return up ? 6 : 3;
+  if (current === 3) return up ? 6 : 0;
+  return up ? 3 : 0;
+}
+
+/** 하강 id → 대상 stat 인덱스(0 공격·1 방어·2 정신·3 순발·4 사기). isMage 는 대상 병과 기준. */
+export function debuffStatIndex(id: number, targetIsMage: boolean): number | null {
+  if (id === 23 || id === 24) return 3; // 둔병·둔대 → 순발
+  if (id === 25 || id === 26) return 4; // 허탈·염전 → 사기
+  if (id === 27 || id === 28) return targetIsMage ? 2 : 0; // 압박·위압
+  if (id === 29 || id === 30) return 1; // 욕설·도발 → 방어
+  return null;
+}
+
+/** 상승 id → 대상 stat 인덱스(이동은 5번 슬롯, buffs 배열 기준). */
+export function buffStatIndex(id: number, casterIsMage: boolean): number | null {
+  if (id === 48) return 5; // 강행 → 이동
+  if (id === 49 || id === 50) return 3; // 연병 → 순발
+  if (id === 51 || id === 52) return 4; // 고양 → 사기
+  if (id === 53 || id === 54) return casterIsMage ? 2 : 0; // 분기
+  if (id === 55 || id === 56) return 1; // 견고 → 방어
+  return null;
+}
+
+// ---- 상태이상(Tactic_ApplyStatus 0x4234bd) ----
+
+export function statusAilmentFor(id: number): number | null {
+  if (id === 31 || id === 32) return Ailment.Confusion; // 허보·유언
+  if (id === 33 || id === 34) return Ailment.Poison; // 독연·독무
+  if (id === 35 || id === 36) return Ailment.Immobile; // 포박·주박
+  if (id === 37) return Ailment.Silence; // 봉책
+  return null;
+}
+
+/** 46/47(각성·대각성)·67(백호): 상태이상 전부 해제. */
+export function clearsAllAilments(id: number): boolean {
+  return id === 46 || id === 47 || id === 67;
+}
+
+// ---- 날씨(Weather_* 0x44c102/0x44c36a/0x44c345) ----
+
+/** climate[상태+0x11][idx] → 종류(0 맑음, 1 흐림, 2~4 악천후). */
+const CLIMATE_TABLE: readonly (readonly number[])[] = [
+  [0, 0, 0, 1, 2, 3],
+  [0, 0, 0, 0, 1, 2],
+  [0, 1, 2, 2, 3, 3],
+  [0, 0, 1, 1, 4, 4],
+  [0, 1, 4, 4, 4, 4],
+];
+
+export function weatherKindOf(climate: number, weatherIndex: number): number {
+  return CLIMATE_TABLE[climate]?.[weatherIndex] ?? 0;
+}
+
+/** 58 호우: 종류 2~4(악천후) 중 가장 큰 인덱스. 59 맑음: 종류 0의 첫 인덱스. 60 흐림: 종류 1의 첫 인덱스. */
+export function tacticWeatherChange(id: number, climate: number): number | null {
+  const row = CLIMATE_TABLE[climate];
+  if (!row) return null;
+  if (id === 58) {
+    for (let i = row.length - 1; i >= 0; i--) if (row[i]! >= 2) return i;
+    return null;
+  }
+  if (id === 59) return row.findIndex((v) => v === 0) >= 0 ? row.findIndex((v) => v === 0) : null;
+  if (id === 60) return row.findIndex((v) => v === 1) >= 0 ? row.findIndex((v) => v === 1) : null;
+  return null;
+}
+
+// ---- 경험치(Exp_Tactic* 0x423593/0x423923/0x423a3b) ----
+
+export function applyTacticExp(
+  caster: BattleUnit,
+  target: BattleUnit,
+  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other',
+  isEnemyLeader: boolean,
+  casterStats: CombatStats,
+): number {
+  if (caster.faction !== 0 || caster.personId === NO_PERSON) return 0;
+  let exp = tacticExp(caster.level, target.level, kind, isEnemyLeader);
+  exp = Math.floor((exp * Math.max(equipEffectValue(0x1f, casterStats.equipment) ?? 10, 10)) / 10);
+  addExp(caster, exp);
+  return exp;
+}
+
+/** 책략 무기 경험치(0x423923): 무기 보정 능력치가 정신(선·보검, type 10~13)일 때만. */
+export function tacticWeaponExpFor(caster: BattleUnit, target: BattleUnit, casterStats: CombatStats): number {
+  const w = casterStats.equipment.weapon;
+  if (!w || w.item.type < 10 || w.item.type > 13) return 0;
+  return tacticWeaponExp(caster.level, target.level);
+}
+
+/** 책략 방어구 경험치(0x423a3b): 공격 책략이 맞았을 때만(호출부에서 hit 확인 후 호출). */
+export function tacticArmorExpFor(caster: BattleUnit, target: BattleUnit): number {
+  return tacticArmorExp(caster.level, target.level);
+}
+
+// ---- 대상 칸(사정 범위·효과 범위) ----
+
+/** 사정 범위(HITAREA, rangePattern) 안에서 시전자가 닿는 칸. attackRange.ts attackCells 재사용. */
+export { attackCells as tacticRangeCells } from './attackRange.js';
+/** 효과 범위(EFFAREA, areaPattern) 안, 선택한 중심 칸 기준 실제 영향 칸. */
+export { effectAreaCells as tacticAreaCells };

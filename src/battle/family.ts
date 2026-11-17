@@ -26,3 +26,8 @@ export function hasClassStages(classId: number): boolean {
 export function isMageFamily(family: number): boolean {
   return family === 8 || family === 9 || family === 10 || family === 11 || family === 18 || family === 19 || family === 20;
 }
+
+/** 간접(원거리) 계열 IsRanged(0x4421be): 궁병·궁기병·포차. */
+export function isRangedFamily(family: number): boolean {
+  return family === 2 || family === 4 || family === 5;
+}

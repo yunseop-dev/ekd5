@@ -48,9 +48,21 @@ export function parsePersons(block0: Uint8Array): Person[] {
   return out;
 }
 
-/** 아이템 레코드(25B). 이름은 최대 17B, 나머지는 이후 마일스톤에서 다룬다. */
+/**
+ * 아이템 레코드(25B). formula-notes 0.8(마스터 오프셋 기준, 런타임 오프셋은 재배치된다).
+ * type: <14 무기, <18 방어구, <63 보조구, ≥63 소모품 — 보조구·소모품은 이 값 자체가 효과 코드(0x12~0x4C).
+ * raw 는 masterWriter.ts 의 바이트 보존(이름 뒤 미확인 바이트)용으로 그대로 둔다.
+ */
 export interface Item {
   name: string;
+  type: number; // 0x11
+  specialEffectCode: number; // 0x12: 무기·방어구 고유 효과 코드(255=없음, type 가 홀수일 때만 유효)
+  price: number; // 0x13 [추정]
+  icon: number; // 0x14
+  power: number; // 0x15: 무기·방어구 Lv1 보정값 / 보조구 효과 값 / 소모품 회복량(255=전부)
+  specialEffectValue: number; // 0x16
+  powerGrowth: number; // 0x17: 레벨당 위력 증가(무기·방어구)
+  uniqueFlag: number; // 0x18 [추정]
   raw: Uint8Array;
 }
 
@@ -60,7 +72,18 @@ export function parseItems(block1: Uint8Array): Item[] {
   const out: Item[] = [];
   for (let i = 0; i < n; i++) {
     const r = block1.subarray(i * RECORD, (i + 1) * RECORD);
-    out.push({ name: cp949z(r.subarray(0, 17)), raw: r });
+    out.push({
+      name: cp949z(r.subarray(0, 17)),
+      type: r[0x11]!,
+      specialEffectCode: r[0x12]!,
+      price: r[0x13]!,
+      icon: r[0x14]!,
+      power: r[0x15]!,
+      specialEffectValue: r[0x16]!,
+      powerGrowth: r[0x17]!,
+      uniqueFlag: r[0x18]!,
+      raw: r,
+    });
   }
   return out;
 }
@@ -106,9 +129,19 @@ export function parseMoveTable(block4: Uint8Array): MoveRow[] {
   return out;
 }
 
-/** 책략 레코드(70B). 73개 중 68개만 로드된다(0x44 루프, 0x40e21d). 이름 외 필드는 [미확인]. */
+/**
+ * 책략 레코드(70B). 73개 중 68개만 로드된다(0x44 루프, 0x40e21d). formula-notes 0.5(마스터 오프셋).
+ * learnLevel[classId] = 0 이면 그 병과는 못 배운다. raw 는 masterWriter.ts 바이트 보존용.
+ */
 export interface Tactic {
   name: string;
+  effectType: number; // 0x0B: 0~27(0.5 효과 종류 표)
+  targetFaction: number; // 0x0C: 0 적, 1 아군, 2 자기/날씨
+  rangePattern: number; // 0x0D: 사정 범위 = HITAREA 번호
+  areaPattern: number; // 0x0E: 효과 범위 = EFFAREA 번호
+  mpCost: number; // 0x0F: MP 소비량(조언·헌책은 이 값만큼 MP 회복)
+  animation: number; // 0x10 [추정]
+  learnLevel: number[]; // 0x11~0x45, length 53: 병과별 습득 레벨(0 = 못 배움)
   raw: Uint8Array;
 }
 
@@ -118,7 +151,17 @@ export function parseTactics(block5: Uint8Array): Tactic[] {
   const out: Tactic[] = [];
   for (let i = 0; i < LOADED; i++) {
     const r = block5.subarray(i * RECORD, (i + 1) * RECORD);
-    out.push({ name: cp949z(r.subarray(0, 12)), raw: r });
+    out.push({
+      name: cp949z(r.subarray(0, 11)),
+      effectType: r[0x0b]!,
+      targetFaction: r[0x0c]!,
+      rangePattern: r[0x0d]!,
+      areaPattern: r[0x0e]!,
+      mpCost: r[0x0f]!,
+      animation: r[0x10]!,
+      learnLevel: Array.from(r.subarray(0x11, 0x11 + 53)),
+      raw: r,
+    });
   }
   return out;
 }

@@ -1,0 +1,136 @@
+// 경험치·레벨업·아이템 경험치·클래스 업. 근거: formula-notes 0.6.
+// 난수 없음(결정적). combat.ts/tactics.ts 가 공격·책략 결과에서 이 모듈의 식으로 경험치를 구해 addExp() 로 적용한다.
+import type { Class } from '../data/master.js';
+import { hasClassStages } from './family.js';
+import { aptitudeRank } from './stats.js';
+import type { BattleUnit } from './types.js';
+
+/** 경험치 레벨업 대상(장수 0~25)만 — Person_AddExp 의 id>=0x1A 가드. */
+export const EXP_ELIGIBLE_MAX_ID = 25;
+export const MAX_LEVEL = 50;
+
+const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
+
+/**
+ * Exp_PhysAttack(0x403afb): 공격자가 플레이어 부대일 때만 호출한다(호출부 gate, 여기선 식만).
+ * kill: La<Lt ? min(8Δ+32,200) : max(sat(32-4Δ),10), 총대장이면 ×2.
+ * non-kill(명중 포함 빗나감도): La<Lt ? min(2Δ+8,100) : max(sat(8-Δ),1).
+ */
+export function physAttackExp(attackerLevel: number, targetLevel: number, kill: boolean, isEnemyLeader: boolean): number {
+  const d = Math.abs(attackerLevel - targetLevel);
+  let e: number;
+  if (kill) {
+    e = attackerLevel < targetLevel ? Math.min(8 * d + 32, 200) : Math.max(sat(32, 4 * d), 10);
+    if (isEnemyLeader) e *= 2;
+  } else {
+    e = attackerLevel < targetLevel ? Math.min(2 * d + 8, 100) : Math.max(sat(8, d), 1);
+  }
+  return e;
+}
+
+/** Exp_PhysWeapon(0x403cdd): 무기 보정 능력치가 공격(종류≤9, 선·보검 제외)일 때만 호출(호출부 gate). 명중3(La>Lt면2), 빗나감1. */
+export function physWeaponExp(attackerLevel: number, targetLevel: number, hit: boolean): number {
+  if (!hit) return 1;
+  return attackerLevel > targetLevel ? 2 : 3;
+}
+
+/** Exp_PhysArmor(0x403de5): 맞은 쪽이 플레이어 부대일 때만 호출(호출부 gate). 맞으면4(La<Lt면3), 빗나가면1. */
+export function physArmorExp(attackerLevel: number, defenderLevel: number, hit: boolean): number {
+  if (!hit) return 1;
+  return attackerLevel < defenderLevel ? 3 : 4;
+}
+
+/**
+ * Exp_Tactic(0x423593): 진영 0 + HP 피해 책략(첩보 제외)은 물리 kill 식과 같다.
+ * 그 밖(진영0 비피해·진영1 지원): La<Lt? min(4Δ+10,100): max(sat(10-⌊Δ/2⌋,0),5). 진영2(날씨 등): 20.
+ */
+export function tacticExp(
+  attackerLevel: number,
+  targetLevel: number,
+  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other',
+  isEnemyLeader: boolean,
+): number {
+  const d = Math.abs(attackerLevel - targetLevel);
+  if (kind === 'hpDamageKill') return physAttackExp(attackerLevel, targetLevel, true, isEnemyLeader);
+  if (kind === 'hpDamageNonKill') {
+    return attackerLevel < targetLevel ? Math.min(4 * d + 10, 100) : Math.max(sat(10, Math.floor(d / 2)), 5);
+  }
+  return 20;
+}
+
+/** Exp_TacticWeapon(0x423923): 무기 보정 능력치가 정신(선·보검)일 때만(호출부 gate). 3(La>Lt면2). */
+export function tacticWeaponExp(attackerLevel: number, targetLevel: number): number {
+  return attackerLevel > targetLevel ? 2 : 3;
+}
+
+/** Exp_TacticArmor(0x423a3b): 공격 책략이 맞았을 때만(호출부 gate). 4(Lt>La면3). */
+export function tacticArmorExp(attackerLevel: number, defenderLevel: number): number {
+  return defenderLevel > attackerLevel ? 3 : 4;
+}
+
+/**
+ * Person_LevelUp 의 능력치 6종(0~6) 레벨당 성장(stats.ts growthPerLevel 과 같은 식, BattleUnit 기준으로 다시 둠).
+ * 레벨업 자체의 수치 반영에는 쓰지 않는다(아래 levelUp() 주석 참고) — 책략 습득 메시지 등 "그 레벨의 성장폭"을
+ * 보여주고 싶은 호출부를 위해 공개해 둔다.
+ */
+export function growthPerLevelFor(cls: Class, aptitudes: readonly number[], k: number): number {
+  const g = cls.growth[k]!;
+  return k <= 4 ? (g + aptitudeRank(aptitudes[k]!)) >> 1 : g;
+}
+
+/**
+ * Person_LevelUp(0x407758): n = min(n, 50-Lv), Lv += n. 능력치 자체는 저장해 두지 않고
+ * stats.ts cumulativeGrowth(classes, classId, aptitudes, level, k) 로 그때그때 다시 계산하므로(BattleUnit 설계,
+ * types.ts 참고) 여기서는 레벨만 올리면 된다 — growthPerLevelFor 는 호출부가 "책략 습득 메시지" 등에 쓸 수
+ * 있게 남겨 둔다(레벨업 자체의 수치 반영에는 쓰지 않는다).
+ */
+export function levelUp(unit: BattleUnit, n: number): number {
+  const applied = Math.max(0, Math.min(n, MAX_LEVEL - unit.level));
+  unit.level += applied;
+  return applied;
+}
+
+/**
+ * Person_AddExp(0x408d42): id>=26 또는 이미 Lv50 이면 아무것도 안 함.
+ * exp += gained; while exp>=100: exp-=100, LevelUp(1). Lv50 도달 시 exp=0xFF 로 멈춘다.
+ * 돌려주는 값은 실제로 오른 레벨 수(책략 습득 검사 등에 쓸 수 있게).
+ */
+export function addExp(unit: BattleUnit, gained: number): number {
+  if (unit.personId > EXP_ELIGIBLE_MAX_ID || unit.level >= MAX_LEVEL) return 0;
+  let exp = unit.exp + gained;
+  let totalLevels = 0;
+  while (exp >= 100) {
+    exp -= 100;
+    const applied = levelUp(unit, 1);
+    totalLevels += applied;
+    if (unit.level >= MAX_LEVEL) {
+      exp = 0xff;
+      break;
+    }
+    if (applied === 0) break; // 방어적: 레벨이 이미 상한이면 무한루프 방지
+  }
+  unit.exp = exp;
+  return totalLevels;
+}
+
+/** Class_CanEquip 류의 "인수" 조건(0.6 클래스업): 병과 ≤38, 단계=병과%3≠2, Lv≥(단계+1)×15. */
+export function canClassUp(classId: number, level: number): boolean {
+  if (!hasClassStages(classId)) return false;
+  const stage = classId % 3;
+  if (stage === 2) return false;
+  return level >= (stage + 1) * 15;
+}
+
+/** 다음 단계 병과 ID(같은 사슬의 +1). canClassUp() 으로 먼저 확인한다. */
+export function classUp(classId: number): number {
+  return classId + 1;
+}
+
+/** 레벨업 때 습득하는 책략(0.6: 책략 0~67 중 습득 레벨 == 새 Lv 인 것, 0x4078eb). */
+export function tacticsLearnedAt(classId: number, newLevel: number, learnLevels: readonly (readonly number[])[]): number[] {
+  const out: number[] = [];
+  learnLevels.forEach((lv, tacticId) => {
+    if (lv[classId] === newLevel && newLevel > 0) out.push(tacticId);
+  });
+  return out;
+}
