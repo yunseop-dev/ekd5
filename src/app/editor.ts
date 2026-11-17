@@ -585,6 +585,14 @@ function mountMain(wrap: HTMLElement, files: GameFiles): void {
     gameState.scenarioN = scenarioN;
     const renderer = new PixiRenderer(app, files, gameState);
     await renderer.preload();
+    // 개발 전용(운영 빌드엔 없음): Playwright 등으로 미리보기를 자동 조작할 때 쓴다.
+    if (import.meta.env.DEV) {
+      (window as unknown as { __ekd5preview: unknown }).__ekd5preview = {
+        advance: () => app.canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+        dialogText: () => renderer.debugDialogText(),
+        renderer,
+      };
+    }
     await runGameLoop(files, renderer, gameState, {});
   }
 }
