@@ -103,6 +103,8 @@ async function main(): Promise<void> {
       battleScrollTo: (x: number, y: number) => renderer.debugBattleScrollTo(x, y),
       /** 진행 중인 전투 페이즈에 즉시 승리/패배(디버그 패널 버튼과 같은 경로). */
       battleForce: (result: 'win' | 'lose') => renderer.debugForceBattleOutcome(result),
+      /** AI 페이즈 빨리 감기 켜기/끄기(phase 2b, 테스트 전용). */
+      battleAiFastForward: (on: boolean) => renderer.setBattleAiFastForward(on),
     };
   }
 }

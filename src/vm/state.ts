@@ -1,8 +1,8 @@
 // VM 실행 상태. ekd5-analysis.md 3.8(간웅도)·4.7(VAR_OP 대상)·scene-notes.md 참고.
-import type { BattleSession } from '../battle/session.js';
+import type { BattleSession, PersonProgress } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
-import type { Class, MoveRow, Person } from '../data/master.js';
+import type { Class, Item, MoveRow, Person, Tactic } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
 
@@ -102,8 +102,24 @@ export class GameState {
   /** DATA.E5 병과/이동 표(전투 HP·이동 범위용). 비어 있으면 전투 세션이 자리표시 값을 쓴다. */
   classes: Class[] = [];
   moveTable: MoveRow[] = [];
+  /** DATA.E5 아이템/책략 표(phase 2b, 전투 중 장비·책략·도구용). 비어 있으면 그 기능은 비활성화된다. */
+  items: Item[] = [];
+  tactics: Tactic[] = [];
   /** HEXZMAP.E5 지형 격자(전투 58개). null = 아직 안 읽음. */
   battleGrids: BattleGrid[] | null = null;
+
+  /**
+   * 장수 ID(≤25) → 레벨·경험치(phase 2b, 전투 간 영속화). 전투가 끝날 때마다 runFile 이
+   * BattleSession.progressSnapshot() 을 여기 병합하고, 다음 전투는 BattleSession.create 가 이 값을
+   * (마스터 고정 레벨 대신) 출진 장수의 시작 레벨/경험치로 쓴다. GameState 생명주기(게임 세션) 동안만 산다 —
+   * 저장/불러오기(세이브 포맷)에 쓰는 것은 이번 단계 범위 밖이다[미구현].
+   */
+  readonly personProgress: Map<number, PersonProgress> = new Map();
+
+  /** 전투 하나가 끝난 뒤 그 결과를 영속화한다(기존 값을 덮어쓴다 — 더 적은 경험치로 되돌아가지 않는다고 가정). */
+  applyPersonProgress(entries: readonly [number, PersonProgress][]): void {
+    for (const [personId, p] of entries) this.personProgress.set(personId, p);
+  }
 
   /** 말 걸기 상태 플래그([0x4baee8].w & 0x20, `0x41a737 Eex_RunTalkTo`). COND_TALK_TO(0x2d) 평가 중에만 true. */
   talkFlag = false;
@@ -137,11 +153,13 @@ export class GameState {
     });
   }
 
-  /** 전투용 마스터(병과·이동 표)와 지형 격자. gameLoop/PixiRenderer 가 한 번 채운다. */
-  loadBattleData(classes: Class[], moveTable: MoveRow[], grids: BattleGrid[] | null): void {
+  /** 전투용 마스터(병과·이동 표·아이템·책략)와 지형 격자. gameLoop/PixiRenderer 가 한 번 채운다. */
+  loadBattleData(classes: Class[], moveTable: MoveRow[], grids: BattleGrid[] | null, items: Item[] = [], tactics: Tactic[] = []): void {
     this.classes = classes;
     this.moveTable = moveTable;
     if (grids) this.battleGrids = grids;
+    if (items.length) this.items = items;
+    if (tactics.length) this.tactics = tactics;
   }
 
   findPersonByName(name: string): number | undefined {

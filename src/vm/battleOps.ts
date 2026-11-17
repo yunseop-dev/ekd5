@@ -87,6 +87,9 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
     persons: state.persons,
     classes: state.classes,
     moveTable: state.moveTable,
+    items: state.items,
+    tactics: state.tactics,
+    progress: state.personProgress,
   });
   state.battle = session;
   state.battleDeploy = null;
