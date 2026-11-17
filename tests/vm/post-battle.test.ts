@@ -11,18 +11,42 @@
 //       END_BATTLE? → FLAG_SET(0,1) FLAG_SET(파일별 606/607/627,1) FLAG_SET(파일별 706/707/727,1) →
 //       RETURN_TO_GAME → END.
 //     패배 본문: NARRATION_FULL("조조는 …에게 패하고 말았다.") → END_BATTLE? → GAME_OVER?(0x0e) →
-//       FLAG_SET(1,1) → RETURN_TO_GAME → END. GAME_OVER 뒤 두 줄은 과제 지시("대부분의 전투에서
-//       패배 = 게임 오버")에 따라 BattleDefeatSignal로 실행을 즉시 끊어서 실행되지 않는다 — 원작이
-//       정말 거기서 끊는지는 정적 분석만으로 확정하지 못했다[미확인](executor.ts BattleDefeatSignal 주석).
+//       FLAG_SET(1,1) → RETURN_TO_GAME → END. 원작은 GAME_OVER가 1(계속)을 반환해 스크립트를 멈추지
+//       않으므로 이 두 줄도 실제로 실행된다(ekd5-scene-notes.md 10.4 [확인]) — BattleDefeatSignal은
+//       그 섹션이 끝난 직후(전후처리/다음 섹션 직전)에 던져진다(executor.ts BattleDefeatSignal 주석).
 //   section2 "戦後処理" (트리거 1개, 무조건) — PLAY_BGM(정지) → SET_GAME_MODE(0) → FADE_OUT →
 //     (S_27/S_28만) IF 파일별 flag ON → SET_NEXT_SCENARIO(...) ELSE → SET_NEXT_SCENARIO(...).
+//     이 SET_NEXT_SCENARIO는 IF 블록(깊이>0) 안이라 거기서 파일이 즉시 끝나고(10.0/10.3), 실제 다음
+//     파일은 gameLoop이 scenario+1을 적용한 값이다(여기 runFile 단위 테스트는 +1 전 값만 본다).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { section, sections } from '../../src/data/eex.js';
+import { runGameLoop } from '../../src/app/gameLoop.js';
+import { NodeGameFiles } from '../../src/data/fs.js';
 import { BattleDefeatSignal, runFile, runSection } from '../../src/vm/executor.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from './fakeRenderer.js';
+
+/** onScenario에서 n>=stopAt이 되면 던져 runGameLoop을 멈추는 내부 전용 신호. */
+class StopAt {}
+
+/** scenario startN부터 n>=stopAt에 닿을 때까지 돌리고 거쳐 간 (n,fileName) 트레이스를 돌려준다. */
+async function traceFrom(startN: number, stopAt: number, renderer = new FakeRenderer()): Promise<{ n: number; name: string }[]> {
+  const files = new NodeGameFiles(DATA_DIR);
+  const state = new GameState();
+  state.scenarioN = startN;
+  const trace: { n: number; name: string }[] = [];
+  await expect(
+    runGameLoop(files, renderer, state, {
+      onScenario: (n, name) => {
+        trace.push({ n, name });
+        if (n >= stopAt) throw new StopAt();
+      },
+    }),
+  ).rejects.toBeInstanceOf(StopAt);
+  return trace;
+}
 
 function readFile(name: string): Uint8Array {
   const buf = readFileSync(`${DATA_DIR}/${name}`);
@@ -50,43 +74,73 @@ describe.skipIf(!hasDataDir)('S 파일 전후처리(戦後処理) — Track A 2�
     expect(state.nextScenarioSet).toBe(false);
   });
 
-  it('S_06 패배: 패배 내레이션이 나오고 GAME_OVER(0x0e)에서 BattleDefeatSignal로 즉시 중단된다(플래그1/RETURN_TO_GAME은 실행되지 않음)', async () => {
+  it('S_06 패배: 패배 내레이션이 나오고, GAME_OVER(0x0e) 뒤의 FLAG_SET(1,1)/RETURN_TO_GAME까지 실행된 다음(10.4 [확인]) BattleDefeatSignal로 전후처리/다음 섹션이 버려진다', async () => {
     const state = new GameState();
     state.battleOutcome = 'lose';
     const renderer = new FakeRenderer();
     await expect(runFile(readFile('S_06.EEX'), { state, renderer }, 'S_06.EEX')).rejects.toBeInstanceOf(BattleDefeatSignal);
     expect(renderer.dialogTexts.some((t) => t.includes('패배하고 말았다'))).toBe(true);
-    expect(state.flags[1]).toBe(false); // GAME_OVER 뒤 FLAG_SET(1,1)은 실행되지 않는다
+    // 원작은 GAME_OVER가 1(계속)을 반환해 스크립트를 멈추지 않는다 — 뒤의 FLAG_SET(1,1)/RETURN_TO_GAME이
+    // 실제로 실행된 뒤에야 BattleDefeatSignal이 던져진다(10.4). 이전에는(과제 수정 전) 0x0e에서 즉시
+    // throw했기 때문에 flags[1]이 false로 남았었다 — 이제는 true가 맞다.
+    expect(state.flags[1]).toBe(true);
+    expect(state.gameMode).toBe(0); // RETURN_TO_GAME(0x0d)도 실행됐다
   });
 
-  it('S_27(적벽) 승리: 전후처리가 flag727을 보고 SET_NEXT_SCENARIO(59)=S_29로 분기한다', async () => {
+  it('S_27(적벽) 승리: 전후처리가 flag727을 보고 SET_NEXT_SCENARIO(59)를 세운다 — IF 블록(깊이>0) 안이라 파일은 거기서 즉시 끝나고(FileEndSignal), 실제 다음 파일은 gameLoop이 +1을 적용한 60 = R_30이다(10.0/10.3, previously thought 59=S_29 그대로 — runFile만으로는 +1 전 값만 보인다)', async () => {
     const state = new GameState();
     state.battleOutcome = 'win';
     const renderer = new FakeRenderer();
     await runFile(readFile('S_27.EEX'), { state, renderer }, 'S_27.EEX');
     expect(state.flags[727]).toBe(true);
     expect(state.nextScenarioSet).toBe(true);
-    expect(state.scenarioN).toBe(59); // floor(59/2)=29 → S_29.EEX
+    expect(state.scenarioN).toBe(59); // op 0x11이 직접 쓰는 값(k). +1은 gameLoop.advanceScenario의 몫.
   });
 
-  it('S_27 전후처리(戦後処理) 자체의 분기 로직: flag727이 꺼져 있으면 57(S_28)로, 켜져 있으면 59(S_29)로 — 승리만으로 도달 가능한 쪽은 59뿐이다', async () => {
-    // section2만 떼어내 직접 실행 — "if my description of which branch is wrong" 검증: 승리 본문이
-    // 무조건 flag727=1을 세팅하고(위 테스트), 패배는 GAME_OVER로 전후처리 자체에 도달하지 않으므로
-    // (BattleDefeatSignal이 runFile 전체를 끊는다), 57(S_28) 쪽은 이 파일 하나만으로는 도달할 경로가 없다.
-    // 그래도 전후처리 IF/ELSE 자체는 양쪽 다 구현돼 있는지 분기 플래그를 직접 조작해 확인한다.
+  it('S_27 전후처리(戦後処理) 자체의 분기 로직: flag727이 꺼져 있으면 57(→gameLoop+1=58=R_29)로, 켜져 있으면 59(→60=R_30)로 — 승리만으로 도달 가능한 쪽은 59뿐이다', async () => {
+    // section2만 떼어내 직접 실행 — 승리 본문이 무조건 flag727=1을 세팅하고(위 테스트), 패배는 GAME_OVER로
+    // 전후처리 자체에 도달하지 않으므로(BattleDefeatSignal이 runFile 전체를 끊는다), 57(off) 쪽은 이 파일
+    // 하나만으로는 도달할 경로가 없다. 그래도 전후처리 IF/ELSE 자체는 양쪽 다 구현돼 있는지 분기 플래그를
+    // 직접 조작해 확인한다. SET_NEXT_SCENARIO가 IF 블록(깊이1) 안에 있어 runSection이 FileEndSignal을
+    // 던지며 끝난다 — selectAndRun/runFile 경계 밖으로 새는 내부 신호라 여기서는 그냥 잡아서 흘려보낸다.
     const data = readFile('S_27.EEX');
     const offs = sections(data);
     const section2 = section(data, offs[2]!, data.length, true);
 
     const onState = new GameState();
     onState.flags[727] = true;
-    await runSection(section2, { state: onState, renderer: new FakeRenderer() });
+    await runSection(section2, { state: onState, renderer: new FakeRenderer() }).catch(() => {});
     expect(onState.scenarioN).toBe(59);
 
     const offState = new GameState();
     offState.flags[727] = false;
-    await runSection(section2, { state: offState, renderer: new FakeRenderer() });
-    expect(offState.scenarioN).toBe(57); // floor(57/2)=28 → S_28.EEX — 승리 경로로는 도달하지 않는 분기지만 코드는 맞다
+    await runSection(section2, { state: offState, renderer: new FakeRenderer() }).catch(() => {});
+    expect(offState.scenarioN).toBe(57); // gameLoop을 거치면 +1=58 → R_29.EEX(S_28이 아니다)
+  });
+
+  it('gameLoop으로 S_27(n=55)부터 승리로 이어가면 scenario 60 = R_30.EEX에 도달한다(SET_NEXT_SCENARIO(59)+1, previously thought S_29)', async () => {
+    const trace = await traceFrom(55, 60);
+    expect(trace).toEqual([
+      { n: 55, name: 'S_27.EEX' },
+      { n: 60, name: 'R_30.EEX' },
+    ]);
+  });
+
+  it('S_27 전후처리의 반대 분기(flag727 off, SET_NEXT_SCENARIO(57))를 gameLoop으로 그대로 이어가면 scenario 58 = R_29.EEX다(과제 지시의 "S_28 경로" — 실제 목적지는 S_28이 아니라 R_29)', async () => {
+    // 승리만으로는 flag727이 항상 1이 되어 off 분기에 도달하지 않으므로(위 테스트), 상태를 직접 만들어
+    // S_27의 section2(전후처리)만 떼어 실행한 뒤 — 나머지는 gameLoop과 같은 +1 규칙을 그대로 쓴다.
+    const data = readFile('S_27.EEX');
+    const offs = sections(data);
+    const section2 = section(data, offs[2]!, data.length, true);
+    const state = new GameState();
+    state.flags[727] = false;
+    await runSection(section2, { state, renderer: new FakeRenderer() }).catch(() => {});
+    expect(state.scenarioN).toBe(57);
+    expect(state.nextScenarioSet).toBe(true);
+    // gameLoop.advanceScenario과 같은 규칙: 이 파일이 scenario를 세웠으니 그대로 +1.
+    state.scenarioN += 1;
+    expect(state.scenarioN).toBe(58);
+    expect(Math.floor(state.scenarioN / 2)).toBe(29); // 짝수 → R_29.EEX (S_28이 아니다)
   });
 
   it('S_27 패배: BattleDefeatSignal로 중단되어 전후처리(S_28/S_29 분기)에 도달하지 않는다', async () => {

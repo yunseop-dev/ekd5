@@ -71,10 +71,13 @@ async function main(): Promise<void> {
   /** 디버거 점프 입력·window.__ekd5.jump 공용: n 이전 R 파일에서 얼굴 플래그·나이 단계를 복원한 뒤 이어간다. */
   async function jumpTo(n: number): Promise<void> {
     await restoreStateForScenarioJump(files, state, n);
-    state.scenarioN = n;
-    // 실행 중인 파일이 있으면 그 파일이 끝날 때까지 기다렸다가 이 번호로 이어간다(강제 중단은 하지 않음).
-    // 단, 그 파일이 스스로 SET_NEXT_SCENARIO를 호출하면 그 값이 우선한다.
-    state.nextScenarioSet = true;
+    state.scenarioN = n; // 디버거 표시용 — 아래 running 분기가 실제 로드 시점을 정한다.
+    if (running) {
+      // 실행 중인 파일이 있으면 그 파일이 끝날 때까지 기다렸다가 이 번호로 이어간다(강제 중단은 하지
+      // 않음). forceScenarioN은 그 파일이 끝나는 시점(advanceScenario, gameLoop.ts)에 한 번만 소비된다.
+      // 단, 그 파일이 스스로 SET_NEXT_SCENARIO를 호출하면 그 값이 우선한다.
+      state.forceScenarioN = n;
+    }
     void startLoop();
   }
   panel.onJump((n) => void jumpTo(n));
