@@ -30,6 +30,7 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
       <input id="dbg-jump" type="number" value="0" min="0" style="width:4em" />
       <button id="dbg-jump-btn">이 번호로 점프</button>
     </div>
+    <div id="dbg-freeroam-wrap" style="display:none"><b>자유 행동 입력 대기</b>: <ul id="dbg-freeroam"></ul></div>
     <div><b>미구현 opcode</b>: <ul id="dbg-unimpl"></ul></div>
     <details><summary>플래그 256개</summary><div id="dbg-flags" class="ekd5-flags"></div></details>
   `;
@@ -47,6 +48,8 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
   const flagsEl = el.querySelector<HTMLElement>('#dbg-flags')!;
   const jumpInput = el.querySelector<HTMLInputElement>('#dbg-jump')!;
   const jumpBtn = el.querySelector<HTMLButtonElement>('#dbg-jump-btn')!;
+  const freeRoamWrap = el.querySelector<HTMLElement>('#dbg-freeroam-wrap')!;
+  const freeRoamList = el.querySelector<HTMLElement>('#dbg-freeroam')!;
 
   const flagBoxes: HTMLSpanElement[] = [];
   for (let i = 0; i < 256; i++) {
@@ -80,6 +83,22 @@ export function mountDebugPanel(root: HTMLElement, state: GameState): DebugPanel
     onInstr(instr: Instruction) {
       const [at, op] = instr;
       instrEl.textContent = `@${at} 0x${op.toString(16)} ${NAME[op] ?? '?'}`;
+    },
+    onFreeRoam(info) {
+      freeRoamList.innerHTML = '';
+      if (!info) {
+        freeRoamWrap.style.display = 'none';
+        return;
+      }
+      freeRoamWrap.style.display = '';
+      for (const t of info.talkTargets) {
+        const li = document.createElement('li');
+        li.textContent = `말 걸기: ${state.personName(t.personId)}(#${t.personId})${t.label ? ` — ${t.label}` : ''}`;
+        freeRoamList.appendChild(li);
+      }
+      const sortieLi = document.createElement('li');
+      sortieLi.textContent = '출진 버튼 사용 가능';
+      freeRoamList.appendChild(sortieLi);
     },
     onScenario(n, fileName) {
       nEl.textContent = String(n);

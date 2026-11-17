@@ -4,12 +4,14 @@ import type { GameFiles } from '../data/fs.js';
 import { faceIndexFor, toRGBA, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
+import { extractBitmapResource } from '../data/peResources.js';
 import {
   type Dir,
   type PmapGrid,
   buildPath,
   decodeLinearBgFromEntries,
   decodeTownBgFromEntries,
+  dirTowards,
   gridToBg,
   parsePmapFromEntries,
   personFrameFromEntries,
@@ -17,6 +19,7 @@ import {
 } from '../data/town.js';
 import { narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { SceneRenderer } from './renderer.js';
+import type { FreeRoamSession } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
@@ -71,7 +74,8 @@ export class PixiRenderer implements SceneRenderer {
   private bgLayer = new Container();
   private bgSprite = new Sprite();
   private actorLayer = new Container({ sortableChildren: true });
-  private worldLayer = new Container(); // bgLayer+actorLayer, 화면 (0,40)로 offset
+  private mapFaceLayer = new Container();
+  private worldLayer = new Container(); // bgLayer+actorLayer+mapFaceLayer, 화면 (0,40)로 offset
   private uiLayer = new Container();
   private fadeOverlay = new Graphics();
 
@@ -91,6 +95,24 @@ export class PixiRenderer implements SceneRenderer {
   private bgmTrack: HTMLAudioElement | null = null;
   private bgmTrackNo = -1;
 
+  // ---- 마을 자유 행동(9절) ----
+  private activeMoves = new Map<number, Promise<void>>();
+  private talkOriginalDir = new Map<number, Dir>();
+  private townPanelVisible = false;
+  private townPanelContainer = new Container();
+  private townButtons = new Map<string, Container>();
+  private freeRoamSession: FreeRoamSession | null = null;
+  private freeRoamResolve: (() => void) | null = null;
+  private talkBusy = false;
+  private sortieForcedIds: number[] = [];
+  private exeBytes: Uint8Array | null | undefined; // undefined=아직 안 읽음, null=없음(폴백)
+  private buttonTextureCache = new Map<number, Texture | null>();
+  private hoverTipBg = new Graphics();
+  private hoverTipText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 13 }) });
+
+  // ---- 중국 전도 얼굴(0x29~0x2b) ----
+  private mapFaceSlots = new Map<number, { sprite: Sprite; x: number; y: number }>();
+
   readonly unimplementedLog: { op: number; name: string; at: number; count: number }[] = [];
   onUnimplemented: ((op: number, name: string, at: number) => void) | null = null;
 
@@ -102,16 +124,22 @@ export class PixiRenderer implements SceneRenderer {
     this.app = app;
     this.files = files;
     this.state = state;
-    this.worldLayer.addChild(this.bgLayer, this.actorLayer);
+    this.worldLayer.addChild(this.bgLayer, this.actorLayer, this.mapFaceLayer);
     this.bgLayer.addChild(this.bgSprite);
     this.worldLayer.position.set(0, 40);
     this.app.stage.addChild(this.worldLayer, this.uiLayer, this.fadeOverlay);
     this.fadeOverlay.rect(0, 0, CANVAS_W, CANVAS_H).fill(0x000000);
     this.fadeOverlay.alpha = 0;
     this.fadeOverlay.eventMode = 'none';
-    (this.app.canvas as HTMLCanvasElement).addEventListener('pointerdown', () => {
+    this.uiLayer.addChild(this.townPanelContainer, this.hoverTipBg, this.hoverTipText);
+    this.hoverTipBg.visible = false;
+    this.hoverTipText.visible = false;
+    const canvas = this.app.canvas as HTMLCanvasElement;
+    canvas.addEventListener('pointerdown', (e) => {
       this.clickSeq += 1;
+      this.handleTownPointerDown(e);
     });
+    canvas.addEventListener('pointermove', (e) => this.handleTownPointerMove(e));
   }
 
   /** DATA.E5/MMAP/PMPALET/PMAP/PMAPOBJ/FACE를 미리 읽어 둔다. */
@@ -130,6 +158,10 @@ export class PixiRenderer implements SceneRenderer {
 
   async sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> {
     const norm = (v: number) => (v === 0xffff ? 0 : v);
+    // 모드 1(중국 전도) 재진입 시 8칸을 비운다(`0x43541a`). 다른 모드로 나갈 때도 배경이 통째로 다시 그려지며
+    // 얼굴은 화면에 직접 그려진 것이라 사라진다 — 여기서는 스프라이트 레이어라 같은 효과를 내려면 직접 지워야 한다.
+    for (const slot of this.mapFaceSlots.values()) slot.sprite.destroy();
+    this.mapFaceSlots.clear();
     if (mode === 0) {
       const v = norm(vals[0]);
       this.drawBackground(`cg:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v]!));
@@ -232,7 +264,51 @@ export class PixiRenderer implements SceneRenderer {
     const token = (a.moveToken += 1);
     const grid = this.curGrid;
     const path = grid ? buildPath(grid, a.x, a.y, x, y) : [];
-    void this.animateMove(a, path, (dir & 3) as Dir, token);
+    const promise = this.animateMove(a, path, (dir & 3) as Dir, token);
+    this.activeMoves.set(personId, promise);
+    void promise.finally(() => {
+      if (this.activeMoves.get(personId) === promise) this.activeMoves.delete(personId);
+    });
+  }
+
+  /** 0x1e YIELD_FRAME/마지막 0x32: 걷는 중인 액터가 모두 멈출 때까지 기다린다(ekd5-scene-notes.md 9.0). */
+  async waitForActorsIdle(): Promise<void> {
+    while (this.activeMoves.size > 0) {
+      await Promise.all([...this.activeMoves.values()]);
+    }
+  }
+
+  /** 말 건 인물을 조조 쪽으로 돌린다(걷지 않음, 방향만). Grid_DirFromTo(`0x42ac2f`). */
+  turnTowardHero(personId: number): void {
+    const a = this.actors.get(personId);
+    if (!a) return;
+    this.talkOriginalDir.set(personId, a.dir);
+    const hero = this.actors.get(0);
+    if (hero) {
+      const d = dirTowards(a.x, a.y, hero.x, hero.y);
+      if (d !== null) {
+        a.dir = d;
+        this.placeActorVisual(a, poseFrames(a.pose)[0]!);
+      }
+    }
+  }
+
+  restoreDir(personId: number): void {
+    const orig = this.talkOriginalDir.get(personId);
+    this.talkOriginalDir.delete(personId);
+    const a = this.actors.get(personId);
+    if (a && orig !== undefined) {
+      a.dir = orig;
+      this.placeActorVisual(a, poseFrames(a.pose)[0]!);
+    }
+  }
+
+  /** 0x31 마을 모드: 인물 제거(`Town_RemovePerson`, 조조였으면 주인공 액터 해제도 겸한다 — Map에서 지우면 충분). */
+  removePersonTown(personId: number): void {
+    const a = this.actors.get(personId);
+    if (a) a.sprite.destroy();
+    this.actors.delete(personId);
+    this.activeMoves.delete(personId);
   }
 
   private async animateMove(a: ActorVisual, path: { x: number; y: number; dir: Dir }[], finalDir: Dir, token: number): Promise<void> {
@@ -314,10 +390,10 @@ export class PixiRenderer implements SceneRenderer {
     return faceIndexFor(personId, base, this.state.faceFlags, this.state.ageStage);
   }
 
-  private faceTexture(personId: number): Texture | undefined {
+  private faceTexture(personId: number, transparent = false): Texture | undefined {
     const entry = this.faceEntries?.[this.faceIndexForPerson(personId)];
     if (!entry) return undefined;
-    return indexedToTexture(entry.subarray(0, 64 * 80), this.curPalette.length ? this.curPalette : DEFAULT_PAL, 64, 80);
+    return indexedToTexture(entry.subarray(0, 64 * 80), this.curPalette.length ? this.curPalette : DEFAULT_PAL, 64, 80, transparent ? 0 : undefined);
   }
 
   async showDialog(speakerId: number | undefined, speakerName: string, body: string): Promise<void> {
@@ -327,9 +403,9 @@ export class PixiRenderer implements SceneRenderer {
     // 오른쪽(0) = 창 x176·얼굴 창+376·이름 창+16·본문 창+32.
     const side = hasFace ? this.resolveDialogSide(speakerId) : this.dialogSide;
     const winX = side === 1 ? 16 : 176;
-    // 위아래: 화자 액터의 화면 y > 200 → 창 y 56(위), 아니면 278(0x41c632의 328 분기는 [미확인]이라 278 고정).
+    // 위아래: 화자 액터의 화면 y > 200 → 창 y 56(위), 아니면 278/328(명령 버튼판이 떠 있으면 278, 아니면 328 — `0x41c632`).
     const actorY = hasFace ? this.actors.get(speakerId)?.sprite.y ?? 0 : 0;
-    const winY = actorY > 200 ? 56 : 278;
+    const winY = actorY > 200 ? 56 : this.townPanelVisible ? 278 : 328;
     this.dialogBg.clear().rect(0, 0, 448, 96).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
     this.dialogBox.position.set(winX, winY);
     this.dialogFace.visible = hasFace;
@@ -627,6 +703,302 @@ export class PixiRenderer implements SceneRenderer {
     if (found) found.count += 1;
     else this.unimplementedLog.push({ op, name, at, count: 1 });
     this.onUnimplemented?.(op, name, at);
+  }
+
+  // ---- 마을 명령 버튼판(0x06 SORTIE_DLG/TOWN_PANEL, ekd5-scene-notes.md 9.0) ----
+
+  /** EKD5.EXE(PE 리소스)에서 버튼 그림을 읽는다. 없으면 null(호출 쪽이 텍스트로 대체). */
+  private async getButtonTexture(resId: number): Promise<Texture | null> {
+    if (this.buttonTextureCache.has(resId)) return this.buttonTextureCache.get(resId)!;
+    try {
+      if (this.exeBytes === undefined) {
+        try {
+          this.exeBytes = await this.files.read('EKD5.EXE');
+        } catch {
+          this.exeBytes = null;
+        }
+      }
+      const bmp = this.exeBytes ? extractBitmapResource(this.exeBytes, resId, 1042) : null;
+      if (!bmp) {
+        this.buttonTextureCache.set(resId, null);
+        return null;
+      }
+      const source = new BufferImageSource({
+        resource: new Uint8Array(bmp.rgba.buffer, bmp.rgba.byteOffset, bmp.rgba.byteLength),
+        width: bmp.width,
+        height: bmp.height,
+        scaleMode: 'nearest',
+      });
+      const tex = new Texture({ source });
+      this.buttonTextureCache.set(resId, tex);
+      return tex;
+    } catch {
+      this.buttonTextureCache.set(resId, null);
+      return null;
+    }
+  }
+
+  /**
+   * 버튼 4개 스펙: 오른쪽→왼쪽(매각 590·구입 540·장비 490·출진 440), y 390~440, 50×50(그림 48×48).
+   * 비트맵 리소스 id 341~344는 EKD5.EXE에서 직접 읽어 확인(각 그림에 한글 라벨이 그려져 있다):
+   * 341=출진, 342=매각, 343=구입, 344=장비 — 오름차순이 버튼 순서(출진·장비·구입·매각)와 일치하지 않는다[확인, 실제 비트맵으로 대조].
+   */
+  private readonly townButtonSpecs: { key: string; x: number; resId: number; label: string }[] = [
+    { key: 'sell', x: 590, resId: 342, label: '매각' },
+    { key: 'buy', x: 540, resId: 343, label: '구입' },
+    { key: 'equip', x: 490, resId: 344, label: '장비' },
+    { key: 'sortie', x: 440, resId: 341, label: '출진' },
+  ];
+
+  private async buildTownButton(spec: { key: string; x: number; resId: number; label: string }): Promise<Container> {
+    const c = new Container();
+    c.position.set(spec.x, 390);
+    const bg = new Graphics().rect(0, 0, 50, 50).fill({ color: 0x1a1a2e, alpha: 0.9 }).stroke({ color: 0xffe08a, width: 1 });
+    c.addChild(bg);
+    const tex = await this.getButtonTexture(spec.resId);
+    if (tex) {
+      const sp = new Sprite(tex);
+      sp.position.set(1, 1);
+      c.addChild(sp);
+    } else {
+      const t = new Text({ text: spec.label, style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 13 }) });
+      t.anchor.set(0.5);
+      t.position.set(25, 25);
+      c.addChild(t);
+    }
+    c.eventMode = 'static';
+    c.cursor = 'pointer';
+    c.on('pointerdown', (e) => {
+      e.stopPropagation();
+      this.onTownButtonClick(spec.key);
+    });
+    return c;
+  }
+
+  /** SORTIE_DLG(0x06): 표시(오른쪽→왼쪽 200ms 간격으로 나타남) 또는 제거. */
+  async setTownPanel(visible: boolean, _maxCount: number, forced: number[], _excluded: number[]): Promise<void> {
+    this.sortieForcedIds = forced;
+    if (!visible) {
+      this.townPanelVisible = false;
+      this.townPanelContainer.removeChildren();
+      this.townButtons.clear();
+      return;
+    }
+    this.townPanelVisible = true;
+    this.townPanelContainer.removeChildren();
+    this.townButtons.clear();
+    for (const spec of this.townButtonSpecs) {
+      const btn = await this.buildTownButton(spec);
+      btn.visible = false;
+      this.townPanelContainer.addChild(btn);
+      this.townButtons.set(spec.key, btn);
+    }
+    for (const spec of this.townButtonSpecs) {
+      const btn = this.townButtons.get(spec.key)!;
+      btn.visible = true;
+      await sleep(200);
+    }
+  }
+
+  private onTownButtonClick(key: string): void {
+    if (key === 'sortie') {
+      void this.openSortieDialog();
+      return;
+    }
+    const label = this.townButtonSpecs.find((s) => s.key === key)?.label ?? key;
+    void this.showCaptionText(`(${label}: 미구현)`);
+  }
+
+  /** 출진 버튼 → "장수 선택"(결정/취소). 결정이면 session.sortie()까지 기다려 enterFreeRoam을 resolve한다. */
+  private async openSortieDialog(): Promise<void> {
+    if (!this.freeRoamSession) return;
+    this.townPanelContainer.eventMode = 'none';
+    const overlay = new Container();
+    const bg = new Graphics().rect(0, 0, 320, 220).fill({ color: 0x0b1540, alpha: 1 }).stroke({ color: 0xffe08a, width: 2 });
+    const title = new Text({ text: '장수 선택', style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 18 }) });
+    title.position.set(16, 12);
+    const candidateIds = this.sortieForcedIds.filter((id) => id !== 0 && id !== 0xffff);
+    const names = candidateIds.length ? candidateIds.map((id) => this.state.personName(id)).join(', ') : '(목록 없음)';
+    const body = new Text({ text: names, style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 14, wordWrap: true, wordWrapWidth: 288 }) });
+    body.position.set(16, 48);
+    const okBtn = new Text({ text: '[ 결정 ]', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 16 }) });
+    okBtn.position.set(48, 170);
+    okBtn.eventMode = 'static';
+    okBtn.cursor = 'pointer';
+    const cancelBtn = new Text({ text: '[ 취소 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 16 }) });
+    cancelBtn.position.set(190, 170);
+    cancelBtn.eventMode = 'static';
+    cancelBtn.cursor = 'pointer';
+    overlay.addChild(bg, title, body, okBtn, cancelBtn);
+    overlay.position.set(CANVAS_W / 2 - 160, CANVAS_H / 2 - 110);
+    this.app.stage.addChild(overlay);
+    const decided = await new Promise<boolean>((resolve) => {
+      okBtn.on('pointerdown', () => resolve(true));
+      cancelBtn.on('pointerdown', () => resolve(false));
+    });
+    overlay.destroy({ children: true });
+    if (!decided) {
+      this.townPanelContainer.eventMode = 'static';
+      return;
+    }
+    const session = this.freeRoamSession;
+    this.freeRoamSession = null;
+    await session!.sortie();
+    this.freeRoamResolve?.();
+    this.freeRoamResolve = null;
+  }
+
+  /** 자유 행동 섹션 진입: 출진 다이얼로그가 session.sortie()를 끝낼 때까지 resolve하지 않는다. */
+  async enterFreeRoam(session: FreeRoamSession): Promise<void> {
+    this.freeRoamSession = session;
+    return new Promise((resolve) => {
+      this.freeRoamResolve = resolve;
+    });
+  }
+
+  private canvasToStage(e: PointerEvent): { x: number; y: number } {
+    const canvas = this.app.canvas as HTMLCanvasElement;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+  }
+
+  /** 48×64 사각형 히트 테스트, 앞쪽(zIndex 큰 쪽)부터. 버튼판이 떠 있을 때만 한다(`0x42c484`). 조조(0)는 제외. */
+  private hitTestActorAtStage(x: number, y: number): number | null {
+    if (!this.townPanelVisible) return null;
+    let best: { id: number; z: number } | null = null;
+    for (const [id, a] of this.actors) {
+      if (id === 0) continue;
+      const sx = a.sprite.x;
+      const sy = a.sprite.y + 40; // worldLayer offset
+      if (x >= sx && x < sx + 48 && y >= sy && y < sy + 64) {
+        if (!best || a.sprite.zIndex > best.z) best = { id, z: a.sprite.zIndex };
+      }
+    }
+    return best?.id ?? null;
+  }
+
+  private handleTownPointerMove(e: PointerEvent): void {
+    const { x, y } = this.canvasToStage(e);
+    const hit = this.hitTestActorAtStage(x, y);
+    const canvas = this.app.canvas as HTMLCanvasElement;
+    if (hit !== null) {
+      canvas.style.cursor = 'pointer';
+      const a = this.actors.get(hit)!;
+      const name = this.state.personName(hit);
+      this.hoverTipText.text = name;
+      let tipX = a.sprite.x + 48 + 32 - 8;
+      if (tipX + this.hoverTipText.width + 8 > CANVAS_W) tipX = a.sprite.x - this.hoverTipText.width - 48;
+      let tipY = a.sprite.y + 40 - 32;
+      if (tipY < 4) tipY = a.sprite.y + 40 + 68;
+      this.hoverTipBg.clear().rect(0, 0, this.hoverTipText.width + 8, 20).fill({ color: 0x000000, alpha: 0.8 });
+      this.hoverTipBg.position.set(tipX, tipY);
+      this.hoverTipText.position.set(tipX + 4, tipY + 3);
+      this.hoverTipBg.visible = true;
+      this.hoverTipText.visible = true;
+    } else {
+      canvas.style.cursor = 'default';
+      this.hoverTipBg.visible = false;
+      this.hoverTipText.visible = false;
+    }
+  }
+
+  private handleTownPointerDown(e: PointerEvent): void {
+    if (this.talkBusy || !this.freeRoamSession || this.state.gameMode === 0) return;
+    const { x, y } = this.canvasToStage(e);
+    const hit = this.hitTestActorAtStage(x, y);
+    if (hit === null) return;
+    const session = this.freeRoamSession;
+    this.talkBusy = true;
+    void session.talkTo(hit).finally(() => {
+      this.talkBusy = false;
+    });
+  }
+
+  // ---- 중국 전도 얼굴(0x29~0x2b, ekd5-scene-notes.md 9.5) ----
+
+  async mapFaceShow(personId: number, x: number, y: number): Promise<void> {
+    if (this.mapFaceSlots.size >= 8) return; // 칸이 다 차면 표시 무시
+    const texture = this.faceTexture(personId, true);
+    const sprite = new Sprite(texture);
+    sprite.position.set(x, y);
+    sprite.alpha = 0;
+    this.mapFaceLayer.addChild(sprite); // 나중에 표시한 얼굴이 위에 온다(자식 추가 순서 = 그리기 순서)
+    this.mapFaceSlots.set(personId, { sprite, x, y });
+    const steps = 15;
+    for (let i = 1; i <= steps; i++) {
+      sprite.alpha = i / steps;
+      await sleep(FADE_STEP_MS);
+    }
+    sprite.alpha = 1;
+  }
+
+  async mapFaceMove(personId: number, x: number, y: number): Promise<void> {
+    const slot = this.mapFaceSlots.get(personId);
+    if (!slot) return;
+    const dx = x - slot.x;
+    const dy = y - slot.y;
+    const n = Math.max(Math.floor(Math.abs(dx) / 4), Math.floor(Math.abs(dy) / 4));
+    if (n <= 0) {
+      slot.x = x;
+      slot.y = y;
+      slot.sprite.position.set(x, y);
+      return;
+    }
+    const stepX = dx / n;
+    const stepY = dy / n;
+    for (let i = 1; i <= n; i++) {
+      slot.x += stepX;
+      slot.y += stepY;
+      slot.sprite.position.set(Math.round(slot.x), Math.round(slot.y));
+      await sleep(FADE_STEP_MS);
+    }
+    slot.x = x;
+    slot.y = y;
+    slot.sprite.position.set(x, y);
+  }
+
+  async mapFaceHide(personId: number): Promise<void> {
+    const slot = this.mapFaceSlots.get(personId);
+    if (!slot) return;
+    const steps = 16;
+    for (let i = steps - 1; i >= 0; i--) {
+      slot.sprite.alpha = i / steps;
+      await sleep(FADE_STEP_MS);
+    }
+    slot.sprite.destroy();
+    this.mapFaceSlots.delete(personId);
+  }
+
+  // ---- 동영상/엔딩(0x22 PLAY_MOVIE, 0x0f GAME_END) ----
+
+  /** AVI 파일이 없어 짧은 자막으로 대신한다. */
+  async playMovie(n: number): Promise<void> {
+    const names = ['LOGO.AVI', 'OPEN.AVI', 'END.AVI'];
+    await this.showCaptionText(`(동영상: ${names[n] ?? 'AVI'})`);
+  }
+
+  /** GAME_END(0x0f): 엔딩 화면 + "타이틀로" 버튼(실제 AVI·스태프롤은 M1 범위 밖 — 버튼은 새로고침으로 대신한다). */
+  async showEnding(n: number): Promise<void> {
+    const overlay = new Container();
+    const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000, alpha: 0.92 });
+    const title = new Text({ text: `엔딩 ${n}`, style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 28, fontWeight: 'bold' }) });
+    title.anchor.set(0.5);
+    title.position.set(CANVAS_W / 2, CANVAS_H / 2 - 20);
+    const btn = new Text({ text: '[ 타이틀로 ]', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
+    btn.anchor.set(0.5);
+    btn.position.set(CANVAS_W / 2, CANVAS_H / 2 + 40);
+    btn.eventMode = 'static';
+    btn.cursor = 'pointer';
+    overlay.addChild(bg, title, btn);
+    this.app.stage.addChild(overlay);
+    await new Promise<void>((resolve) => {
+      btn.on('pointerdown', () => {
+        resolve();
+        location.reload();
+      });
+    });
   }
 
   // ---- 전투(스텁) ----
