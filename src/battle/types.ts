@@ -10,6 +10,8 @@ export const ALLY_NPC_SLOT_END = 35; // 슬롯 15~34
 export const NO_PERSON = 0xffff;
 /** 점유 격자에서 빈 칸. */
 export const NO_UNIT = 0xff;
+/** 아이템 없음(마스터 무기/방어구 ID 255, formula-notes 0.8). */
+export const NO_ITEM = 255;
 
 /** 아군측 그룹(아군+우군) 여부. Unit_IsAlly(0x406a90) = 슬롯 < 35. */
 export function isAllySide(slot: number): boolean {
@@ -133,6 +135,24 @@ export function emptyDeployRecord(): DeployRecord {
 /** 능력 증감 단계 6종: 공격·방어·정신·순발·사기·이동. 3 = 보통. */
 export type BuffLevels = [number, number, number, number, number, number];
 
+/**
+ * 장비 3칸 + 무기·방어구 경험치(phase 2a 추가, formula-notes 0.8/0.6). id 는 아이템 인덱스,
+ * null = 없음(NO_ITEM). items.ts 의 resolveEquip() 가 배치 레코드·마스터 기본값·자동 장비로 채운다.
+ */
+export interface EquipState {
+  weaponId: number | null;
+  weaponLevel: number;
+  weaponExp: number;
+  armorId: number | null;
+  armorLevel: number;
+  armorExp: number;
+  accessoryId: number | null;
+}
+
+export function emptyEquipState(): EquipState {
+  return { weaponId: null, weaponLevel: 1, weaponExp: 0, armorId: null, armorLevel: 1, armorExp: 0, accessoryId: null };
+}
+
 /** 런타임 전투 유닛(0x4bd3c8 + i·0x24). */
 export interface BattleUnit {
   slot: number;
@@ -159,6 +179,17 @@ export interface BattleUnit {
   /** 장비 효과 플러그(phase 2에서 장비 표로 채움). 기본 꺼짐. */
   chargeMove: boolean; // 0x21 돌격 이동(적토마): ZOC 무시
   roughMove: boolean; // 0x22 험로 이동(적로): 통과 가능한 칸 비용 1
+  /**
+   * 장수 자질 5종(공격·방어·정신·순발·사기 Lv1 값, 불변, phase 2a 추가). Person.aptitudes 사본 —
+   * 전투 중 레벨업으로 능력치가 바뀌어도 stats.ts cumulativeGrowth() 로 그때그때 다시 계산하기 위해 둔다.
+   */
+  aptitudes: [number, number, number, number, number];
+  /** 장수 Lv1 HP/MP 기준값(불변, phase 2a 추가). Person.hpBase/mpBase 사본. */
+  hpBase: number;
+  mpBase: number;
+  /** 경험치(0~99, phase 2a 추가). 레벨업 대상(장수 ID 0~25)만 의미 있다(formula-notes 0.6). */
+  exp: number;
+  equip: EquipState;
 }
 
 /** 전투 전체 설정(op 0x45 BATTLE_SETUP). */

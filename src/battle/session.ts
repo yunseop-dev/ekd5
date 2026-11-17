@@ -3,7 +3,8 @@
 // 스크립트 레이어(src/vm/executor.ts)가 戦前処理 op(0x44~0x4e)로 DeployRecord[] 를 채운 뒤 BattleSession.create()로
 // 굳히고, 전투 루프(runBattleSection)와 화면(SceneRenderer.runBattlePlayerPhase 등)이 이 객체 하나를 함께 본다.
 import type { BattleGrid } from '../data/battleMap.js';
-import type { Class, MoveRow, Person } from '../data/master.js';
+import type { Class, Item, MoveRow, Person } from '../data/master.js';
+import { buildEquipment, equipBonus } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
 import { baseLevel, effectiveMovePower, initUnit, unitLevel } from './stats.js';
 import {
@@ -20,6 +21,7 @@ import {
   TERRAIN_FIRE,
   TERRAIN_SHIP,
   UnitStatus,
+  emptyEquipState,
   isAllySide,
   scriptAiToInternal,
   scriptDirToRuntime,
@@ -52,6 +54,8 @@ export interface BattleSessionInit {
   persons: readonly Person[];
   classes: readonly Class[];
   moveTable: readonly MoveRow[];
+  /** 아이템 표(phase 2a 추가). 생략하면 장비 보정 없이(아이템 없음) 유닛을 만든다(기존 호출부 호환). */
+  items?: readonly Item[];
 }
 
 /** 마스터 데이터가 없을 때 쓰는 자리표시 HP(유닛이 "살아 있게"만 한다 — COND_PERSON_STAT HP==0 오발동 방지). */
@@ -103,6 +107,8 @@ export class BattleSession {
   readonly mapObjects: MapObject[] = [];
   private readonly classes: readonly Class[];
   private readonly moveTable: readonly MoveRow[];
+  /** 아이템 표(phase 2a 추가). combat.ts/tactics.ts/ai.ts 가 getClasses()/getItems()/getMoveTable() 로 읽는다. */
+  private readonly items: readonly Item[];
 
   private constructor(init: BattleSessionInit, units: BattleUnit[], L0: number) {
     this.units = units;
@@ -112,7 +118,25 @@ export class BattleSession {
     this.grid = init.grid ? { w: init.grid.w, h: init.grid.h, terrain: Uint8Array.from(init.grid.terrain) } : null;
     this.classes = init.classes;
     this.moveTable = init.moveTable;
+    this.items = init.items ?? [];
     this.baseLevel = L0;
+  }
+
+  // ---- 전투 로직(phase 2a: combat.ts/tactics.ts/ai.ts)용 마스터 데이터 접근자 ----
+  getClasses(): readonly Class[] {
+    return this.classes;
+  }
+  getItems(): readonly Item[] {
+    return this.items;
+  }
+  getMoveTable(): readonly MoveRow[] {
+    return this.moveTable;
+  }
+  /** (x, y) 칸의 지형 번호. 맵이 없거나 범위 밖이면 null. */
+  terrainAt(x: number, y: number): number | null {
+    const g = this.grid;
+    if (!g || x < 0 || y < 0 || x >= g.w || y >= g.h) return null;
+    return g.terrain[y * g.w + x] ?? null;
   }
 
   /**
@@ -153,7 +177,7 @@ export class BattleSession {
       const level = playerSlot ? (person?.level ?? 1) : unitLevel(L0, rec.relLevel);
       let unit: BattleUnit;
       if (person && classes[person.classId]) {
-        unit = initUnit({ slot, rec, person, classes, level });
+        unit = initUnit({ slot, rec, person, classes, level, items: init.items });
       } else {
         // 마스터가 없거나(헤드리스 테스트) 병과 표가 없으면 HP/MP 를 자리표시 값으로 둔다.
         unit = {
@@ -212,6 +236,11 @@ export class BattleSession {
       aiTargetY: 0,
       chargeMove: false,
       roughMove: false,
+      aptitudes: [0, 0, 0, 0, 0],
+      hpBase: 0,
+      mpBase: 0,
+      exp: 0,
+      equip: emptyEquipState(),
     };
   }
 
@@ -280,8 +309,9 @@ export class BattleSession {
     if (!u || !this.grid || u.status !== UnitStatus.OnMap) return null;
     const cls = this.classes[u.classId];
     if (!cls) return null;
-    // 추정: 장비 이동력 보조는 phase 2(장비 표 연결 후) — 지금은 0.
-    const power = effectiveMovePower(cls.move, 0, u.buffs[5], (u.ailments & 0x02) !== 0);
+    // phase 2a: 장비 이동력 보조(0x20)까지 반영(equipBonus(7, ...)).
+    const equipMoveBonus = equipBonus(7, buildEquipment(u.equip, this.items));
+    const power = effectiveMovePower(cls.move, equipMoveBonus, u.buffs[5], (u.ailments & 0x02) !== 0);
     const occ = buildOccupancy(this.grid.w, this.grid.h, this.units);
     return moveRange(this.grid, occ, u, power, moveCostRow(this.moveTable, u.classId), {
       ignoreZoc: u.chargeMove,
