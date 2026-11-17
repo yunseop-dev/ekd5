@@ -92,6 +92,8 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
     progress: state.personProgress,
     // 파티 공용 창고를 참조로 넘긴다 — 전투 중 도구 소비가 state.itemBag 에 그대로 반영된다(소지품 영속화).
     partyBag: state.itemBag,
+    // 테스트 전용 결정적 시드 훅(state.ts nextBattleSeed 주석). null이면 BattleSession 기본값(비결정적)을 쓴다.
+    seed: state.nextBattleSeed ?? undefined,
   });
   state.battle = session;
   state.battleDeploy = null;

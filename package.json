@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:campaign": "vitest run --config vitest.campaign.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

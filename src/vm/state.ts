@@ -109,6 +109,15 @@ export class GameState {
   battleGrids: BattleGrid[] | null = null;
 
   /**
+   * 다음 전투(finalizeBattle)에 넘길 RNG 시드(테스트 전용 훅). null(기본값)이면 session.ts 기본값
+   * (Date.now() 기반, 비결정적)을 그대로 쓴다 — 실전투 기본 동작은 바뀌지 않는다. 테스트가 전투 전에
+   * 이 값을 채우면 그 전투 하나만 결정적 시드로 돈다(배포 코드는 이 필드를 읽기만 하고 쓰지 않는다).
+   * 헤드리스 자동 플레이 테스트(S_00 실전투 등)가 "1/8 확률로 실패"하던 비결정성(RNG 시드가 매번
+   * Date.now()라서 공격 명중/피해가 실행마다 달랐다)을 없애려고 추가했다.
+   */
+  nextBattleSeed: number | null = null;
+
+  /**
    * 장수 ID(≤25) → 레벨·경험치(phase 2b, 전투 간 영속화). 전투가 끝날 때마다 runFile 이
    * BattleSession.progressSnapshot() 을 여기 병합하고, 다음 전투는 BattleSession.create 가 이 값을
    * (마스터 고정 레벨 대신) 출진 장수의 시작 레벨/경험치로 쓴다. GameState 생명주기(게임 세션) 동안만 산다 —
