@@ -7,17 +7,56 @@ import { splitTalkBlocks } from './dialog.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 
+/** 마을 자유 행동(`ユーザーやりとり`) 섹션이 입력 대기 상태일 때 디버거/UI에 보이는 요약. */
+export interface FreeRoamWaitInfo {
+  talkTargets: { personId: number; label: string | null }[];
+}
+
 export interface DebugHooks {
   onFile?(name: string): void;
   onSection?(index: number, total: number): void;
   onTrigger?(label: string | null): void;
   onInstr?(instr: Instruction): void;
+  /** 자유 행동 섹션 입력 대기 시작/종료(null = 종료). ekd5-rea-hashed-bubble 계획 2절 디버거 요구사항. */
+  onFreeRoam?(info: FreeRoamWaitInfo | null): void;
+}
+
+/** RETURN_TO_GAME(0x0d) 등이 실행 중 신호를 올리는 내부 상태. 외부 호출자는 생략 가능(런타임에 자동 생성). */
+export interface FlowSignals {
+  /** 0x0d RETURN_TO_GAME이 실행됐는지(섹션 넘김 표시, ekd5-scene-notes.md 9.1). */
+  returnToGame: boolean;
 }
 
 export interface ExecCtx {
   state: GameState;
   renderer: SceneRenderer;
   debug?: DebugHooks;
+  /** 내부용 — runSection/runFile이 없으면 만들어 채운다. 외부에서 직접 넘길 필요 없음. */
+  flow?: FlowSignals;
+}
+
+function flowOf(ctx: ExecCtx): FlowSignals {
+  if (!ctx.flow) ctx.flow = { returnToGame: false };
+  return ctx.flow;
+}
+
+/** GAME_END(0x0f) 신호. 실행 스택을 곧바로 빠져나가 runGameLoop까지 전파된다(ekd5-scene-notes.md 9.0). */
+export class GameEndSignal {
+  readonly n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+/** 마을 자유 행동 섹션의 입력 처리 핸들: 말 걸기/출진. renderer.enterFreeRoam이 구동한다.
+ * 계약: renderer는 sortie()가 끝날 때까지 기다린 뒤에만 enterFreeRoam을 resolve해야 한다. */
+export interface FreeRoamSession extends FreeRoamWaitInfo {
+  /** personId에게 말을 건다: 트리거가 있으면 동기 실행(TALK는 블로킹), 없으면 조조 쪽으로 돌아봤다 원위치만 한다.
+   * 같은 대상에게 여러 번 불러도 매번 트리거가 다시 실행된다(일회성 아님). */
+  talkTo(personId: number): Promise<void>;
+  /** 출진 확정: COND_SORTIE_CMD(0x07) 트리거(SET_GAME_MODE 0 → TALK → SORTIE_DLG(hide) → FADE_OUT → BGM 정지 → RETURN_TO_GAME)를
+   * 실행하고 끝날 때까지 기다린다. */
+  sortie(): Promise<void>;
 }
 
 function tagVal(a: Arg): number {
@@ -30,28 +69,43 @@ function tagStr(a: Arg): string {
   throw new Error(`예상 밖 인자 형태(문자열 기대): ${JSON.stringify(a)}`);
 }
 
-/** Stmt 트리(=IF/ELSE가 반영된 본문)를 실행한다. */
-export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<void> {
+/**
+ * Stmt 트리(=IF/ELSE가 반영된 본문)를 실행한다.
+ * PERSON_MOVE(0x32) 뒤 대기(ekd5-scene-notes.md 9.0 미해결1): 연속된 0x32는 동시에 출발하고,
+ * 다음 명령이 0x32가 아니면 그 자리에서 걷기가 끝날 때까지 기다린다(0x1e와 같은 메커니즘).
+ * 반환값은 "이 블록이 0x32로 끝나서 대기가 아직 안 걸렸는지"이며, 중첩된 IF 블록을 타고 위로 전파된다.
+ */
+export async function execStmts(stmts: Stmt[], ctx: ExecCtx): Promise<boolean> {
+  let pendingMove = false;
   for (const s of stmts) {
+    const isBareMove = s.kind === 'stmt' && s.instr[1] === 0x32;
+    if (pendingMove && !isBareMove) {
+      await ctx.renderer.waitForActorsIdle();
+      pendingMove = false;
+    }
     if (s.kind === 'stmt') {
       ctx.debug?.onInstr?.(s.instr);
       await execInstr(s.instr, ctx);
+      pendingMove = s.instr[1] === 0x32;
       continue;
     }
     let prevFalse = true;
+    let branchPending = false;
     for (const br of s.branches) {
       if (br.cond === null) {
-        if (prevFalse) await execStmts(br.body, ctx);
+        if (prevFalse) branchPending = await execStmts(br.body, ctx);
         break;
       }
       const result = await evalCond(br.cond, ctx.state, ctx.renderer);
       if (result) {
-        await execStmts(br.body, ctx);
+        branchPending = await execStmts(br.body, ctx);
         break;
       }
       prevFalse = true;
     }
+    pendingMove = branchPending;
   }
+  return pendingMove;
 }
 
 async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
@@ -161,8 +215,9 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       state.gameMode = a(0);
       break;
     case 0x0d:
-      // RETURN_TO_GAME
+      // RETURN_TO_GAME(`0x4167ad`) — 반환 7("섹션 넘김" 표시): 트리거 1개짜리 섹션이든 아니든 항상 섹션을 넘긴다(9.1).
       state.gameMode = 0;
+      flowOf(ctx).returnToGame = true;
       break;
     case 0x20:
       // FACE_VARIANT_FLAGS(전역 단일 바이트) — 상위 비트 유지, 하위 4비트 교체(0xFF는 0x10 끄기)
@@ -201,13 +256,56 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
       // LEVEL_UP
       await renderer.showMessage(`${state.personName(a(0))} 레벨 ${a(1)}이(가) 되었다!`);
       break;
-    case 0x06:
-      // SORTIE_DLG — 전투 전용 스텁: 계속 진행
+    case 0x06: {
+      // SORTIE_DLG/TOWN_PANEL(`0x417f55`): tag46 표시 여부, tag4 최대 출진 수, tag56×5 강제, tag57×5 제외.
+      const show = a(0) !== 0;
+      const maxCount = a(1);
+      const forced = [a(2), a(3), a(4), a(5), a(6)];
+      const excluded = [a(7), a(8), a(9), a(10), a(11)];
+      state.applyTownPanel(show, maxCount, forced, excluded);
+      await renderer.setTownPanel(show, state.sortieMaxCount, forced, excluded);
+      break;
+    }
+    case 0x1e:
+      // WAIT_ANIM?/YIELD_FRAME(`0x4162f0`): 마을 모드에서는 걷는 액터가 모두 멈출 때까지 대기.
+      await renderer.waitForActorsIdle();
+      break;
+    case 0x29:
+      // MAP_FACE_SHOW(id, x, y) — 모드1(중국 전도) 전용.
+      await renderer.mapFaceShow(a(0), a(1), a(2));
+      break;
+    case 0x2a:
+      // MAP_FACE_MOVE(id, x, y) — 블로킹.
+      await renderer.mapFaceMove(a(0), a(1), a(2));
+      break;
+    case 0x2b:
+      // MAP_FACE_HIDE(id)
+      await renderer.mapFaceHide(a(0));
+      break;
+    case 0x31:
+      // BATTLE_UNIT_SPC?/PERSON_REMOVE(마을, `0x4154ec`→`0x42b1f2`): 인자 1번(tag2)이 인물 ID, 나머지는 무시.
+      renderer.removePersonTown(a(1));
+      break;
+    case 0x3e: {
+      // PERSON_EQUIP(`0x41871f`): personId, weaponId, weaponLevel, armorId, armorLevel, accessoryId.
+      state.applyPersonEquip(a(0), a(1), a(2), a(3), a(4), a(5));
+      break;
+    }
+    case 0x0f:
+      // GAME_END(n, `0x417cc6`): 엔딩 n — 실행 스택을 곧바로 빠져나간다.
+      state.gameEnded = true;
+      state.endingNumber = a(0);
+      throw new GameEndSignal(a(0));
+    case 0x22:
+      // MENU_ENABLE → PLAY_MOVIE(n, `0x4145bd`): AVI 없음 — 짧은 자막으로 대신한다.
+      await renderer.playMovie(a(0));
       break;
     case 0x12:
     case 0x13:
     case 0x05:
     case 0x37:
+    case 0x2d:
+    case 0x07:
       // 조건 전용 opcode가 본문에 단독으로 나오는 경우는 없어야 하지만, 안전하게 무시.
       break;
     default:
@@ -217,25 +315,90 @@ async function execInstr(instr: Instruction, ctx: ExecCtx): Promise<void> {
   }
 }
 
-/** 섹션 하나를 실행한다: 모든 트리거의 조건을 먼저 평가(스냅샷)한 뒤, 맞는 트리거의 본문을 순서대로 실행한다. */
-export async function runSection(triggers: Trigger[], ctx: ExecCtx): Promise<void> {
-  const matches: boolean[] = [];
-  for (const t of triggers) {
+/**
+ * `0x412471 Eex_SelectTrigger` 재현: 섹션의 트리거를 처음부터 끝까지 돌며 조건을 평가하고,
+ * 모두 참인 트리거의 위치를 계속 덮어써 **마지막으로 참인 트리거**만 고른다(원작은 스냅샷이 아니라
+ * 매 프레임 다시 훑는 쪽이지만, 한 번의 선택·실행 단위로는 "조건 평가 → 마지막 참 고르기"가 핵심).
+ * 고른 트리거가 있으면 본문을 실행하고 RETURN_TO_GAME(0x0d) 실행 여부를 돌려준다.
+ */
+async function selectAndRun(triggers: Trigger[], ctx: ExecCtx): Promise<boolean> {
+  let bestIdx = -1;
+  for (let i = 0; i < triggers.length; i++) {
     let ok = true;
-    for (const c of t.conds) {
+    for (const c of triggers[i]!.conds) {
       if (!(await evalCond(c, ctx.state, ctx.renderer))) {
         ok = false;
         break;
       }
     }
-    matches.push(ok);
+    if (ok) bestIdx = i;
   }
-  for (let i = 0; i < triggers.length; i++) {
-    if (!matches[i]) continue;
-    ctx.debug?.onTrigger?.(triggers[i]!.label);
-    const stmts = precompileBody(triggers[i]!.body);
-    await execStmts(stmts, ctx);
+  if (bestIdx === -1) return false;
+  ctx.debug?.onTrigger?.(triggers[bestIdx]!.label);
+  const flow = flowOf(ctx);
+  flow.returnToGame = false;
+  const stmts = precompileBody(triggers[bestIdx]!.body);
+  await execStmts(stmts, ctx);
+  return flow.returnToGame;
+}
+
+/** 0x2d COND_TALK_TO 하나뿐인 트리거에서 대상 인물 ID를 꺼낸다. */
+function talkTargetPersonId(t: Trigger): number {
+  return tagVal(t.conds[0]![2][0]!);
+}
+
+/** 자유 행동(`ユーザーやりとり`) 섹션인지: 트리거가 여러 개이고 그중 하나가 COND_SORTIE_CMD(0x07) 단독 조건이면 그렇다(9.3). */
+function isFreeRoamSection(triggers: Trigger[]): boolean {
+  return triggers.length > 1 && triggers.some((t) => t.conds.length === 1 && t.conds[0]![1] === 0x07);
+}
+
+/**
+ * 마을 자유 행동 섹션: 말 걸기(0x2d)·출진(0x07) 트리거들을 쥐고 있다가 입력이 올 때마다
+ * `Eex_RunTalkTo`/`Eex_SelectTrigger`와 같은 선택·실행을 동기로 돌린다. 실제 구동은 renderer에 맡긴다
+ * (renderer는 session.sortie()가 끝날 때까지 기다린 뒤에만 resolve해야 한다 — FreeRoamSession 계약).
+ */
+async function runFreeRoamSection(triggers: Trigger[], ctx: ExecCtx): Promise<void> {
+  const talkTargets = triggers.filter((t) => t.conds.length === 1 && t.conds[0]![1] === 0x2d).map((t) => ({ personId: talkTargetPersonId(t), label: t.label }));
+  const session: FreeRoamSession = {
+    talkTargets,
+    async talkTo(personId: number) {
+      ctx.renderer.turnTowardHero(personId);
+      ctx.state.talkFlag = true;
+      ctx.state.talkTargetId = personId;
+      try {
+        await selectAndRun(triggers, ctx);
+      } finally {
+        ctx.state.talkFlag = false;
+      }
+      ctx.renderer.restoreDir(personId);
+    },
+    async sortie() {
+      ctx.state.sortieRequested = true;
+      await selectAndRun(triggers, ctx);
+    },
+  };
+  ctx.debug?.onFreeRoam?.({ talkTargets });
+  try {
+    await ctx.renderer.enterFreeRoam(session);
+  } finally {
+    ctx.debug?.onFreeRoam?.(null);
   }
+}
+
+/**
+ * 섹션 하나를 실행한다(ekd5-scene-notes.md 9.1).
+ * - 트리거 1개: 조건이 맞으면 실행하고(END 뒤) 항상 다음 섹션으로.
+ * - 트리거 여러 개 + 0x07(출진) 트리거 포함: 마을 자유 행동 — 말 걸기/출진 입력을 기다렸다가 처리.
+ * - 그 밖(예: R_58 엔딩처럼 깃발로 갈리는 다중 트리거): 한 번 선택·실행한다. 실제 데이터에서는 이 경우
+ *   본문이 GAME_END(0x0f)로 끝나 더 돌 일이 없다 — RETURN_TO_GAME 없이 끝나는 경우는 다음 섹션으로 넘어간다
+ *   (대기할 입력 수단이 없으므로 무한정 머무르지 않는다).
+ */
+export async function runSection(triggers: Trigger[], ctx: ExecCtx): Promise<void> {
+  if (isFreeRoamSection(triggers)) {
+    await runFreeRoamSection(triggers, ctx);
+    return;
+  }
+  await selectAndRun(triggers, ctx);
 }
 
 /** R 파일(EEX) 전체를 섹션 순서대로 실행한다. */

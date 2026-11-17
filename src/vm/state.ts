@@ -14,6 +14,14 @@ export interface UnimplementedLogEntry {
   count: number;
 }
 
+export interface PersonEquip {
+  weaponId: number;
+  weaponLevel: number;
+  armorId: number;
+  armorLevel: number;
+  accessoryId: number;
+}
+
 /** 조조전 R 장면 VM의 전역 상태. 256 이벤트 플래그, 간웅도, 금, 시나리오 번호 등. */
 export class GameState {
   readonly flags: boolean[] = new Array(NUM_FLAGS).fill(false);
@@ -37,8 +45,28 @@ export class GameState {
   ageStage = 0;
   /** JOIN_PARTY(0x3b)로 참가한 장수 ID 집합. */
   readonly partyMembers = new Set<number>();
-  /** 게임 오버/엔딩 등을 알리는 플래그(0x0f GAME_END?). */
+  /** 게임 오버/엔딩 등을 알리는 플래그(0x0f GAME_END). */
   gameEnded = false;
+  /** GAME_END(0x0f)의 엔딩 번호. */
+  endingNumber: number | null = null;
+
+  /** 말 걸기 상태 플래그([0x4baee8].w & 0x20, `0x41a737 Eex_RunTalkTo`). COND_TALK_TO(0x2d) 평가 중에만 true. */
+  talkFlag = false;
+  /** EEX 변수 1번(`ctx.var[1]`) — 말 건 대상 인물 ID. talkFlag가 true인 동안만 의미 있음. */
+  talkTargetId = -1;
+  /** 전역 `[0x4b8c38] g_SortieRequested` — 출진 버튼 확정 시 true, COND_SORTIE_CMD(0x07) 평가 시 소비(지워짐). */
+  sortieRequested = false;
+  /** 명령 버튼판(0x06 SORTIE_DLG/TOWN_PANEL) 표시 여부. */
+  townPanelVisible = false;
+  /** SORTIE_DLG(0x06) tag4 — 최대 출진 수(0이면 1). */
+  sortieMaxCount = 1;
+  /** SORTIE_DLG(0x06) tag56×5 — 강제 출전 장수 ID(0/0xFFFF=빈칸). */
+  sortieForced: number[] = [];
+  /** SORTIE_DLG(0x06) tag57×5 — 출전 불가 장수 ID(0/0xFFFF=빈칸). */
+  sortieExcluded: number[] = [];
+
+  /** PERSON_EQUIP(0x3e) 런타임 장비. 마스터 레코드(weaponId/armorId)는 건드리지 않는다. */
+  readonly personEquip = new Map<number, PersonEquip>();
 
   /** DATA.E5에서 로드한 장수 테이블(이름 조회·디버거 표시용). */
   persons: Person[] = [];
@@ -91,6 +119,46 @@ export class GameState {
   /** CHAPTER_SCREEN(0x67, `0x415f3c`): 나이 단계 = max(장 번호 − 1, 0)(`0x482020`). */
   applyChapterScreen(chapter: number): void {
     this.ageStage = Math.max(chapter - 1, 0);
+  }
+
+  /** SORTIE_DLG(0x06): 표시 여부 + 출진 인자 저장(ekd5-scene-notes.md 9.0/9.6). */
+  applyTownPanel(visible: boolean, maxCount: number, forced: number[], excluded: number[]): void {
+    this.townPanelVisible = visible;
+    this.sortieMaxCount = maxCount === 0 ? 1 : maxCount;
+    this.sortieForced = forced;
+    this.sortieExcluded = excluded;
+  }
+
+  /**
+   * PERSON_EQUIP(0x3e, `0x41871f`): 무기(id,레벨)/방어구(id,레벨)/보조구(id)를 장수 런타임 상태에 적용.
+   * 0(0xFFFF→0) = 그대로 둠, 1 = 해제, 그 밖 = 장착.
+   * [미확인/단순화] 원작은 세 칸 모두 "무기 인자"로 해제 여부를 판단하는 버그가 있다고 추정되나(노트 9.0),
+   * 재현 비용 대비 효과가 낮고 테스트 대상도 아니라 이 버그는 재현하지 않았다 — 각 슬롯을 독립적으로 처리한다.
+   */
+  applyPersonEquip(personId: number, weaponId: number, weaponLevel: number, armorId: number, armorLevel: number, accessoryId: number): void {
+    const norm = (v: number) => (v === 0xffff ? 0 : v);
+    const cur = this.personEquip.get(personId) ?? { weaponId: 0, weaponLevel: 0, armorId: 0, armorLevel: 0, accessoryId: 0 };
+    const next: PersonEquip = { ...cur };
+    const wv = norm(weaponId);
+    if (wv === 1) {
+      next.weaponId = 0;
+      next.weaponLevel = 0;
+    } else if (wv !== 0) {
+      next.weaponId = wv;
+      next.weaponLevel = norm(weaponLevel);
+    }
+    const av = norm(armorId);
+    if (av === 1) {
+      next.armorId = 0;
+      next.armorLevel = 0;
+    } else if (av !== 0) {
+      next.armorId = av;
+      next.armorLevel = norm(armorLevel);
+    }
+    const acv = norm(accessoryId);
+    if (acv === 1) next.accessoryId = 0;
+    else if (acv !== 0) next.accessoryId = acv;
+    this.personEquip.set(personId, next);
   }
 
   logUnimplemented(op: number, at: number): void {

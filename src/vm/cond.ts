@@ -62,6 +62,19 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
       const cur = state.getVar(target);
       return cmp === 0 ? cur >= value : cur < value;
     }
+    case 0x2d: {
+      // COND_TALK_TO(id, `0x413db7`): 말 걸기 플래그(0x20)가 켜져 있고 EEX 변수 1 == id.
+      const id = tagVal(args[0]!);
+      return state.talkFlag && state.talkTargetId === id;
+    }
+    case 0x07: {
+      // COND_SORTIE_CMD(`0x418056`): g_SortieRequested != 0 이면 참 — 그리고 참이면 0으로 지운다(한 번만 참).
+      if (state.sortieRequested) {
+        state.sortieRequested = false;
+        return true;
+      }
+      return false;
+    }
     default:
       state.logUnimplemented(op, at);
       return false;

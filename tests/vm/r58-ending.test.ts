@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { section, sections } from '../../src/data/eex.js';
-import { runSection } from '../../src/vm/executor.js';
+import { GameEndSignal, runSection } from '../../src/vm/executor.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from './fakeRenderer.js';
@@ -32,7 +32,13 @@ describe.skipIf(!hasDataDir)('R_58 엔딩 분기(간웅도)', () => {
     state.kanyuudo = kanyuudo;
     state.flags[645] = true; // 이 트리거의 조건(TEST_FLAGS 645 ON)
     const renderer = new FakeRenderer({});
-    await runSection([target!], { state, renderer });
+    // 엔딩 트리거는 분기 대사 뒤 GAME_END(0x0f)로 끝난다(ekd5-rea-hashed-bubble 계획 2절 구현) —
+    // 실행 스택을 곧바로 빠져나가는 신호라 여기서 받아 무시한다. 그 전까지 쌓인 대사는 이미 기록돼 있다.
+    try {
+      await runSection([target!], { state, renderer });
+    } catch (err) {
+      if (!(err instanceof GameEndSignal)) throw err;
+    }
     return { state, renderer };
   }
 

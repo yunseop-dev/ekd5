@@ -1,10 +1,26 @@
 // 테스트용 SceneRenderer: 모든 연출을 즉시 완료하고 호출을 기록한다.
+import type { FreeRoamSession } from '../../src/vm/executor.js';
 import type { SceneRenderer } from '../../src/scene/renderer.js';
 
 export interface FakeRendererOptions {
   /** showChoice가 호출될 때마다 순서대로 돌려줄 0-based 선택 인덱스. */
   choiceAnswers?: number[];
+  /**
+   * movePerson 호출을 자동으로 완료 처리할지(기본 true — 대부분 테스트는 걷기 완료를 기다릴 필요가 없다).
+   * false면 waitForActorsIdle()이 finishMoves()를 부를 때까지 멈춘다(0x1e/0x32 대기 테스트용).
+   */
+  autoFinishMoves?: boolean;
+  /**
+   * 자유 행동(0x06 패널) 섹션 진입 시 구동 방식. 기본은 "대기 목록 순서대로 한 번씩 말 걸고 출진"
+   * (whole-story 자동 진행·기존 전체 파일 실행 테스트가 이 기본값에 의존한다).
+   */
+  freeRoamDriver?: (session: FreeRoamSession) => Promise<void>;
 }
+
+const defaultFreeRoamDriver = async (session: FreeRoamSession): Promise<void> => {
+  for (const t of session.talkTargets) await session.talkTo(t.personId);
+  await session.sortie();
+};
 
 export class FakeRenderer implements SceneRenderer {
   readonly calls: { method: string; args: unknown[] }[] = [];
@@ -12,9 +28,15 @@ export class FakeRenderer implements SceneRenderer {
   readonly unimplementedOps: { op: number; name: string; at: number }[] = [];
   private choiceAnswers: number[];
   private choiceIdx = 0;
+  private readonly autoFinishMoves: boolean;
+  private readonly freeRoamDriver: (session: FreeRoamSession) => Promise<void>;
+  private pendingMoveResolvers: (() => void)[] = [];
+  private pendingMovePromises: Promise<void>[] = [];
 
   constructor(opts: FakeRendererOptions = {}) {
     this.choiceAnswers = opts.choiceAnswers ?? [];
+    this.autoFinishMoves = opts.autoFinishMoves ?? true;
+    this.freeRoamDriver = opts.freeRoamDriver ?? defaultFreeRoamDriver;
   }
 
   private log(method: string, args: unknown[]): void {
@@ -74,6 +96,53 @@ export class FakeRenderer implements SceneRenderer {
   }
   movePerson(personId: number, x: number, y: number, dir: number): void {
     this.log('movePerson', [personId, x, y, dir]);
+    if (this.autoFinishMoves) return;
+    let resolve!: () => void;
+    const p = new Promise<void>((r) => (resolve = r));
+    this.pendingMoveResolvers.push(resolve);
+    this.pendingMovePromises.push(p);
+  }
+  async waitForActorsIdle(): Promise<void> {
+    this.log('waitForActorsIdle', []);
+    if (this.autoFinishMoves) return;
+    const pending = this.pendingMovePromises.splice(0);
+    await Promise.all(pending);
+  }
+  /** 테스트 전용: autoFinishMoves:false일 때 대기 중인 movePerson들을 완료 처리한다(걷기 끝 시뮬레이션). */
+  finishMoves(): void {
+    const resolvers = this.pendingMoveResolvers.splice(0);
+    resolvers.forEach((r) => r());
+  }
+  async setTownPanel(visible: boolean, maxCount: number, forced: number[], excluded: number[]): Promise<void> {
+    this.log('setTownPanel', [visible, maxCount, forced, excluded]);
+  }
+  async enterFreeRoam(session: FreeRoamSession): Promise<void> {
+    this.log('enterFreeRoam', [session.talkTargets]);
+    await this.freeRoamDriver(session);
+  }
+  turnTowardHero(personId: number): void {
+    this.log('turnTowardHero', [personId]);
+  }
+  restoreDir(personId: number): void {
+    this.log('restoreDir', [personId]);
+  }
+  removePersonTown(personId: number): void {
+    this.log('removePersonTown', [personId]);
+  }
+  async mapFaceShow(personId: number, x: number, y: number): Promise<void> {
+    this.log('mapFaceShow', [personId, x, y]);
+  }
+  async mapFaceMove(personId: number, x: number, y: number): Promise<void> {
+    this.log('mapFaceMove', [personId, x, y]);
+  }
+  async mapFaceHide(personId: number): Promise<void> {
+    this.log('mapFaceHide', [personId]);
+  }
+  async playMovie(n: number): Promise<void> {
+    this.log('playMovie', [n]);
+  }
+  async showEnding(n: number): Promise<void> {
+    this.log('showEnding', [n]);
   }
   personDir(personId: number, dir: number, pose?: number): void {
     this.log('personDir', [personId, dir, pose]);

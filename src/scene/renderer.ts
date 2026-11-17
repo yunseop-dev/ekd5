@@ -1,5 +1,6 @@
 // VM이 기대하는 장면 렌더러 인터페이스. 실제 구현은 PixiRenderer(src/scene/pixiRenderer.ts),
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
+import type { FreeRoamSession } from '../vm/executor.js';
 
 export interface SceneRenderer {
   /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투(로그만). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
@@ -47,4 +48,29 @@ export interface SceneRenderer {
   /** S 파일(전투) 진입: 승리/패배 오버레이. */
   showBattleResultOverlay(): Promise<'win' | 'lose'>;
   showGameOver(): void;
+
+  // ---- 마을 자유 행동(ekd5-scene-notes.md 9절) ----
+
+  /** 걷는 중인 액터가 모두 멈출 때까지 기다린다(0x1e YIELD_FRAME, 마지막 PERSON_MOVE 뒤). */
+  waitForActorsIdle(): Promise<void>;
+  /** 명령 버튼판 표시/제거(0x06 SORTIE_DLG/TOWN_PANEL). forced/excluded는 tag56/57 원값(5개, 0/0xFFFF=빈칸). */
+  setTownPanel(visible: boolean, maxCount: number, forced: number[], excluded: number[]): Promise<void>;
+  /** 마을 자유 행동 섹션 입력 대기 진입. session.sortie()가 끝날 때까지 기다린 뒤에만 resolve해야 한다. */
+  enterFreeRoam(session: FreeRoamSession): Promise<void>;
+  /** 말 건 인물을 조조 쪽으로 돌린다(걷지 않음, 방향만). */
+  turnTowardHero(personId: number): void;
+  /** turnTowardHero 이전 방향으로 복귀. */
+  restoreDir(personId: number): void;
+  /** 마을 모드에서 인물 제거(0x31). */
+  removePersonTown(personId: number): void;
+
+  // ---- 중국 전도 얼굴(0x29~0x2b) ----
+  mapFaceShow(personId: number, x: number, y: number): Promise<void>;
+  mapFaceMove(personId: number, x: number, y: number): Promise<void>;
+  mapFaceHide(personId: number): Promise<void>;
+
+  /** PLAY_MOVIE(0x22) — AVI 없음: 짧은 자막으로 대신한다. */
+  playMovie(n: number): Promise<void>;
+  /** GAME_END(0x0f) 엔딩 화면. */
+  showEnding(n: number): Promise<void>;
 }

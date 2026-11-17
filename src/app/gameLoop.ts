@@ -3,7 +3,7 @@
 import type { GameFiles } from '../data/fs.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { DebugHooks } from '../vm/executor.js';
-import { runFile } from '../vm/executor.js';
+import { GameEndSignal, runFile } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
 
 function pad2(n: number): string {
@@ -33,11 +33,21 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
         return;
       }
       state.nextScenarioSet = false;
-      await runFile(bytes, { state, renderer, debug: hooks }, name);
-      if (!state.nextScenarioSet) {
-        hooks.onHalt?.(`${name} 끝 — 다음 시나리오 번호를 지정하지 않음`);
+      try {
+        await runFile(bytes, { state, renderer, debug: hooks }, name);
+      } catch (err) {
+        if (err instanceof GameEndSignal) {
+          await renderer.showEnding(err.n);
+          hooks.onHalt?.(`게임 종료(엔딩 ${err.n})`);
+          return;
+        }
+        hooks.onError?.(err);
+        hooks.onHalt?.(`${name} 실행 중 오류`);
         return;
       }
+      // RETURN_TO_GAME(0x0d) → 마지막 섹션 뒤 진행 번호(상태+7) +1 → 다음 EEX(ekd5-scene-notes.md 9.1).
+      // SET_NEXT_SCENARIO(0x11)가 호출됐으면(특정 분기 점프) 그 값이 우선한다.
+      if (!state.nextScenarioSet) state.scenarioN = n + 1;
     } else {
       const idx = Math.floor(n / 2);
       hooks.onScenario?.(n, `S_${pad2(idx)}.EEX(스텁)`);

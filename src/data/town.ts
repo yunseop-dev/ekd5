@@ -84,6 +84,19 @@ export function gridToBg(x: number, y: number, z = 0): [number, number] {
 export type Dir = 0 | 1 | 2 | 3;
 const DIR_DELTA: Record<Dir, [number, number]> = { 0: [0, -1], 1: [1, 0], 2: [0, 1], 3: [-1, 0] };
 
+/**
+ * Grid_DirFromTo(`0x42ac2f`): (fromX,fromY)에서 (toX,toY)를 바라보는 방향.
+ * 같은 칸이면 null(원본은 방향 유지 — 호출 쪽에서 null이면 바꾸지 않는다). 동률은 x축 방향 우선.
+ * ekd5-scene-notes.md 9.0: dx=toX-fromX, dy=toY-fromY.
+ */
+export function dirTowards(fromX: number, fromY: number, toX: number, toY: number): Dir | null {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  if (dx === 0 && dy === 0) return null;
+  if (dx > 0) return dy > 0 ? (dx >= dy ? 1 : 2) : dx >= -dy ? 1 : 0;
+  return dy > 0 ? (-dx >= dy ? 3 : 2) : -dx >= -dy ? 3 : 0;
+}
+
 /** 포즈 -> 프레임 번호 표(0x495c58). 0 = 걷기 순환, 1~17 = p+2 고정. */
 export function poseFrames(pose: number): number[] {
   if (pose === 0) return [0, 1, 0, 2];
