@@ -21,6 +21,24 @@ function compare(cur: number, value: number, cmp: number): boolean {
   return cur === value;
 }
 
+/**
+ * CHOICE(0x12, `0x414189`→`0x43037f`, scene-notes.md 3.5) 실제 효과: 화면에 선택지를 보여주고
+ * 결과(1부터)를 state.choiceResult에 저장한다. 두 자리에서 쓰인다 —
+ * (1) 트리거의 conds(IF 조건 자리)에 직접 오면 evalCond가, (2) 본문(body) 안에 **단독 문장**으로 오면
+ * execInstr(executor.ts case 0x12)가 각각 이 함수를 불러 같은 효과를 낸다. 단독 문장 쪽은 보통 뒤이은
+ * IF(CHOICE_IS 1)/IF(CHOICE_IS 2) 로 분기한다(예: S_24 "행군을 계속한다/원정을 중단한다." @7093 →
+ * CHOICE_IS(1)/CHOICE_IS(2) 블록). 과거에는 execInstr 쪽이 이 opcode를 조건 전용으로 보고 무시해서
+ * state.choiceResult가 전혀 안 바뀌었다 — 그 뒤 CHOICE_IS가 이전 선택(또는 0)으로 잘못 판정했다.
+ */
+export async function showChoiceAndStore(instr: Instruction, state: GameState, renderer: SceneRenderer): Promise<void> {
+  const [, , args] = instr;
+  const text = tagStr(args[0]!);
+  const speaker = tagVal(args[1]!);
+  const lines = text.split('\n').filter((l) => l.length > 0);
+  const idx = await renderer.showChoice(lines, speaker);
+  state.choiceResult = idx + 1;
+}
+
 /** 조건 명령 하나를 평가한다. CHOICE(0x12)는 부수효과(선택지 표시)를 내고 항상 true를 돌려준다. */
 export async function evalCond(instr: Instruction, state: GameState, renderer: SceneRenderer): Promise<boolean> {
   const [at, op, args] = instr;
@@ -50,11 +68,7 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
     }
     case 0x12: {
       // CHOICE as guard: 표시하고 결과를 저장, 항상 true
-      const text = tagStr(args[0]!);
-      const speaker = tagVal(args[1]!);
-      const lines = text.split('\n').filter((l) => l.length > 0);
-      const idx = await renderer.showChoice(lines, speaker);
-      state.choiceResult = idx + 1;
+      await showChoiceAndStore(instr, state, renderer);
       return true;
     }
     case 0x13: {

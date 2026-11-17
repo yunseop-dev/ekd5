@@ -98,16 +98,15 @@ describe.skipIf(!hasDataDir)('SET_NEXT_SCENARIO/RETURN_TO_GAME/PREBATTLE_44 — 
     expect(state.gameMode).toBe(0); // RETURN_TO_GAME(0x0d) 실행됨
     expect(state.flags[31]).toBe(false); // 바깥 본문의 나머지(맨 끝 FLAG_SET(31,1))는 버려진다
 
-    // flag53 OFF → 두 번째 IF(깊이1) 진입 → CHOICE → CHOICE_IS(1)(깊이2) → RETURN_TO_GAME@10378 →
-    // 역시 같은 트리거 본문의 맨 끝 FLAG_SET(31,1)@10866은 실행되지 않아야 한다.
-    // [미확인/범위 밖] CHOICE(0x12)가 여기서는 "IF의 조건"이 아니라 본문의 독립 명령으로 쓰이는데
-    // (R_00 패턴과 다름), execInstr은 0x12를 조건 전용으로 보고 그냥 무시해 choiceResult를 세우지
-    // 않는다 — 이 결함은 이 작업(END/GAME_OVER/플래그 범위)과 무관해 고치지 않고, choiceResult를
-    // 직접 세팅해 CHOICE_IS(1) 분기만 겨냥한다.
+    // flag53 OFF → 두 번째 IF(깊이1) 진입 → CHOICE(본문의 독립 명령, IF 조건이 아님) → CHOICE_IS(1)
+    // (깊이2) → RETURN_TO_GAME@10378 → 역시 같은 트리거 본문의 맨 끝 FLAG_SET(31,1)@10866은 실행되지
+    // 않아야 한다. 과제 c로 execInstr의 0x12(CHOICE as statement)가 showChoiceAndStore를 실제로 불러
+    // choiceResult를 세우게 됐으므로, choiceAnswers[0]=0(1번째 줄 선택 → choiceResult=1)만 주면 된다
+    // (이전에는 이 결함 때문에 state2.choiceResult를 테스트가 직접 세팅해야 했다).
     const state2 = new GameState();
     state2.flags[53] = false;
-    state2.choiceResult = 1;
-    await runSection([synthetic], { state: state2, renderer: new FakeRenderer() });
+    await runSection([synthetic], { state: state2, renderer: new FakeRenderer({ choiceAnswers: [0] }) });
+    expect(state2.choiceResult).toBe(1); // CHOICE가 실제로 실행되어 결과를 세웠다
     expect(state2.flags[101]).toBe(true); // CHOICE_IS(1) 분기의 FLAG_SET
     expect(state2.flags[31]).toBe(false);
   });
