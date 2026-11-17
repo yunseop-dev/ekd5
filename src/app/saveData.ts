@@ -26,6 +26,7 @@ const TRANSIENT_FIELDS = new Set<string>([
   'persons',
   'personsByName',
   'items',
+  'tactics',
   'unimplemented',
   'talkFlag',
   'talkTargetId',

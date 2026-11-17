@@ -30,6 +30,10 @@ function fillProgressFields(state: GameState): void {
   state.personEquip.set(12, { weaponId: 0, weaponLevel: 0, armorId: 0, armorLevel: 0, accessoryId: 0 });
   state.itemBag.set(1, 3);
   state.itemBag.set(7, 1);
+  // battle-wire: 전투 간 레벨/경험치 영속화(Map<number, PersonProgress>) — 세이브에도 남아야 다음 세션에서
+  // 전투가 레벨 1로 리셋되지 않는다.
+  state.personProgress.set(0, { level: 3, exp: 45 });
+  state.personProgress.set(5, { level: 1, exp: 0 });
 }
 
 /** 세이브에 들어가면 안 되는 전투/일시 전용 필드 — 직렬화 전에 일부러 채워 둬서 "새지 않는지" 확인한다. */
@@ -75,6 +79,20 @@ describe('serializeGameState/deserializeGameState 라운드트립', () => {
     expect(dst.personEquip.get(12)).toEqual({ weaponId: 0, weaponLevel: 0, armorId: 0, armorLevel: 0, accessoryId: 0 });
     expect(dst.itemBag.get(1)).toBe(3);
     expect(dst.itemBag.get(7)).toBe(1);
+    expect(dst.personProgress.get(0)).toEqual({ level: 3, exp: 45 });
+    expect(dst.personProgress.get(5)).toEqual({ level: 1, exp: 0 });
+  });
+
+  it('personProgress(Map<personId, {level, exp}>)가 라운드트립한다(battle-wire 전투 간 영속화 + save-audio 세이브)', () => {
+    const src = new GameState();
+    src.personProgress.set(0, { level: 5, exp: 12 });
+    src.personProgress.set(12, { level: 2, exp: 99 });
+    const dst = new GameState();
+    dst.personProgress.set(0, { level: 1, exp: 0 }); // 기존 값 — 저장본으로 완전히 교체돼야 한다.
+    deserializeGameState(serializeGameState(src), dst);
+    expect(dst.personProgress.size).toBe(2);
+    expect(dst.personProgress.get(0)).toEqual({ level: 5, exp: 12 });
+    expect(dst.personProgress.get(12)).toEqual({ level: 2, exp: 99 });
   });
 
   it('endingNumber(null이 아닌 값)도 보존된다', () => {
@@ -101,6 +119,7 @@ describe('serializeGameState/deserializeGameState 라운드트립', () => {
       'battleGrids',
       'persons',
       'items',
+      'tactics',
       'unimplemented',
       'talkFlag',
       'talkTargetId',

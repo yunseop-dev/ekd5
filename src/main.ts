@@ -122,6 +122,10 @@ async function main(): Promise<void> {
       /** Playwright 등에서 저장/안전 여부를 UI 클릭 없이 바로 확인할 때. */
       saveAvailable: () => saveAvailability.safe,
       saveToSlot: (i: number) => saveSlot(i, createSaveSlot(state)),
+      /** AI 페이즈 빨리 감기 켜기/끄기(phase 2b, 테스트 전용). */
+      battleAiFastForward: (on: boolean) => renderer.setBattleAiFastForward(on),
+      /** 연출 배속 런타임 조정(?fast= 와 같은 스케일, 1 = 정상 속도). Playwright 스크린샷 검증 전용. */
+      timeScale: (n: number) => setDevTimeScale(n),
     };
   }
 }

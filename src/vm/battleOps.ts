@@ -87,6 +87,11 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
     persons: state.persons,
     classes: state.classes,
     moveTable: state.moveTable,
+    items: state.items,
+    tactics: state.tactics,
+    progress: state.personProgress,
+    // 파티 공용 창고를 참조로 넘긴다 — 전투 중 도구 소비가 state.itemBag 에 그대로 반영된다(소지품 영속화).
+    partyBag: state.itemBag,
   });
   state.battle = session;
   state.battleDeploy = null;

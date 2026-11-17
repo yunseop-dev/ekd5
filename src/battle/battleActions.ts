@@ -1,0 +1,304 @@
+// 전투 조립 계층(phase 2b): combat.ts/tactics.ts/ai.ts/items.ts 의 순수 함수를 실제 플레이에서 쓸 수 있게
+// 묶는다. 이 파일은 (combat.resolveAttack 과 마찬가지로) session 의 상태를 직접 바꾼다 — ai.ts 의
+// "상태를 바꾸지 않는다"는 설계와 달리, 여기는 "실행기" 자리다.
+// 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
+import { familyOf, isMageFamily } from './family.js';
+import { planAiAction } from './ai.js';
+import { resolveAttack, type AttackResult } from './combat.js';
+import { computeCombatStats } from './combatStats.js';
+import { applyTacticExp, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticMpRestore, tacticWeatherChange } from './tactics.js';
+import { addExp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
+import { healAmount, resolveConsumable } from './items.js';
+import type { Rng } from './rng.js';
+import type { BattleSession } from './session.js';
+import { type BattleUnit, UnitStatus, isAllySide } from './types.js';
+
+// ---- 책략 시전 ----
+
+/** 효과 하나(대상 유닛 하나분). 화면(battleFxView 등)이 이걸 보고 MEFF·수치를 보여준다. */
+export interface TacticTargetEffect {
+  slot: number;
+  hit: boolean;
+  hpDamage: number;
+  mpDamage: number;
+  heal: number;
+  mpHeal: number;
+  ailmentApplied: number | null;
+  ailmentsCleared: boolean;
+  buffChanges: { index: number; newLevel: number }[];
+  killed: boolean;
+}
+
+export interface TacticCastResult {
+  casterSlot: number;
+  tacticId: number;
+  targets: TacticTargetEffect[];
+  casterExpGained: number;
+  casterLevelUps: number;
+  /** 58~60(호우·맑음·흐림) 성공 시 새 날씨 단계. */
+  weatherChangedTo: number | null;
+  mpPaid: number;
+}
+
+/** id→분류(0.5 "회복량"·"책략 피해"·능력 증감·상태이상 표를 그대로 옮긴 것, resolveTacticCast 전용). */
+const HEAL_HP_IDS = new Set([38, 39, 40, 41, 42, 43, 66, 67]);
+const HEAL_MP_IDS = new Set([44, 45]);
+const STATUS_ONLY_IDS = new Set([31, 32, 37]); // 혼란(허보·유언)·금책(봉책): 피해 없음
+const STATUS_WITH_DAMAGE_IDS = new Set([33, 34, 35, 36]); // 독연·독무(독) / 포박·주박(부동): 피해 + 생존 시 상태이상
+const CLEAR_AILMENT_IDS = new Set([46, 47, 67]); // 각성·대각성·백호
+const WEATHER_IDS = new Set([58, 59, 60]);
+
+function emptyEffect(slot: number): TacticTargetEffect {
+  return { slot, hit: false, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false };
+}
+
+/**
+ * 책략 하나를 실행한다(Tactic_Execute 0x427cbf 근사). MP 를 먼저 내고, targetCells(이미 효과 범위를 펼친
+ * 칸 목록, tactics.tacticAreaCells)마다 그 칸의 유닛을 찾아 id 에 맞는 효과를 적용한다. canCast() 로
+ * 가능 여부를 먼저 확인하는 것은 호출부(UI/AI) 책임이다 — 여기서는 "이미 쓰기로 한" 시전만 처리한다.
+ */
+export function resolveTacticCast(
+  session: BattleSession,
+  casterSlot: number,
+  tacticId: number,
+  targetCells: readonly { x: number; y: number }[],
+  rng: Rng,
+): TacticCastResult {
+  const caster = session.units[casterSlot]!;
+  const tactics = session.getTactics();
+  const tactic = tactics[tacticId];
+  const classes = session.getClasses();
+  const items = session.getItems();
+  const casterStats = computeCombatStats(caster, classes, items);
+  const mpPaid = tactic ? mpCost(tactic, casterStats.equipment) : 0;
+  if (tactic) payMpCost(caster, tactic, casterStats.equipment);
+
+  const result: TacticCastResult = { casterSlot, tacticId, targets: [], casterExpGained: 0, casterLevelUps: 0, weatherChangedTo: null, mpPaid };
+  if (!tactic) return result;
+
+  if (WEATHER_IDS.has(tacticId)) {
+    const next = tacticWeatherChange(tacticId, session.setup.climate);
+    if (next !== null) {
+      session.setup.weatherStage = next;
+      result.weatherChangedTo = next;
+    }
+    return result;
+  }
+
+  const gainExp = (target: BattleUnit, kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other'): void => {
+    const isEnemyLeader = session.setup.enemyLeader !== null && target.personId === session.setup.enemyLeader;
+    const gained = applyTacticExp(caster, target, kind, isEnemyLeader, casterStats);
+    if (gained > 0) {
+      result.casterExpGained += gained;
+      // addExp()는 applyTacticExp 안에서 이미 호출됐다 — 레벨업 수는 exp.ts addExp 반환값을 다시 셀 수 없으므로
+      // (applyTacticExp 가 호출부에 돌려주지 않는다) 레벨 변화만 비교해 추정한다.
+    }
+  };
+
+  let firstHit = true; // 20 유혹(HP 흡수)·22 첩보(MP 흡수)는 "첫 대상"만 흡수한다.
+  const levelBefore = caster.level;
+  for (const cell of targetCells) {
+    const target = session.unitAt(cell.x, cell.y);
+    if (!target) continue;
+    const targetStats = computeCombatStats(target, classes, items);
+    const swapToAlly = isAllySide(caster.slot) === isAllySide(target.slot);
+    const eff = emptyEffect(target.slot);
+
+    if (HEAL_HP_IDS.has(tacticId)) {
+      const h = tacticHeal(tacticId, casterStats, target, targetStats, rng, false);
+      target.hp = Math.min(target.maxHp, target.hp + h);
+      eff.hit = true;
+      eff.heal = h;
+      gainExp(target, 'other');
+    } else if (HEAL_MP_IDS.has(tacticId)) {
+      const h = tacticMpRestore(tactic, target);
+      target.mp = Math.min(target.maxMp, target.mp + h);
+      eff.hit = true;
+      eff.mpHeal = h;
+      gainExp(target, 'other');
+    } else if (HP_DAMAGE_TACTIC_IDS.has(tacticId) || tacticId === MP_DAMAGE_TACTIC_ID) {
+      const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+      eff.hit = dmg.hit;
+      if (dmg.hit) {
+        if (tacticId === MP_DAMAGE_TACTIC_ID) {
+          target.mp = Math.max(0, target.mp - dmg.value);
+          eff.mpDamage = dmg.value;
+          if (firstHit) caster.mp = Math.min(caster.maxMp, caster.mp + dmg.value); // 22 첩보: MP 흡수
+          gainExp(target, 'other');
+        } else {
+          target.hp = Math.max(0, target.hp - dmg.value);
+          eff.hpDamage = dmg.value;
+          eff.killed = target.hp <= 0;
+          if (tacticId === 20 && firstHit) caster.hp = Math.min(caster.maxHp, caster.hp + dmg.value); // 20 유혹: HP 흡수
+          if (STATUS_WITH_DAMAGE_IDS.has(tacticId) && target.hp > 0) {
+            const ail = statusAilmentFor(tacticId);
+            if (ail !== null) {
+              target.ailments |= ail;
+              eff.ailmentApplied = ail;
+            }
+          }
+          gainExp(target, eff.killed ? 'hpDamageKill' : 'hpDamageNonKill');
+        }
+      } else {
+        gainExp(target, 'hpDamageNonKill');
+      }
+    } else if (STATUS_ONLY_IDS.has(tacticId)) {
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      eff.hit = rng.percent(chance);
+      if (eff.hit) {
+        const ail = statusAilmentFor(tacticId);
+        if (ail !== null) {
+          target.ailments |= ail;
+          eff.ailmentApplied = ail;
+        }
+      }
+      gainExp(target, 'other');
+    } else if (CLEAR_AILMENT_IDS.has(tacticId) && clearsAllAilments(tacticId)) {
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      eff.hit = rng.percent(chance);
+      if (eff.hit) {
+        target.ailments = 0;
+        eff.ailmentsCleared = true;
+      }
+      gainExp(target, 'other');
+    } else {
+      // 능력 증감(23~30 하강, 48~56 상승, 61 기합·63 패기는 자기 자신에게). 0.5.
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      eff.hit = rng.percent(chance);
+      if (eff.hit) {
+        const selfIdx = allStatUpIndices(tacticId);
+        if (selfIdx) {
+          for (const idx of selfIdx) {
+            const next = buffTierTransition(caster.buffs[idx] ?? 3, true);
+            caster.buffs[idx] = next;
+            eff.buffChanges.push({ index: idx, newLevel: next });
+          }
+        } else {
+          const targetIsMage = isMageFamily(familyOf(target.classId));
+          const down = debuffStatIndex(tacticId, targetIsMage);
+          const casterIsMage = isMageFamily(familyOf(caster.classId));
+          const up = buffStatIndex(tacticId, casterIsMage);
+          const idx = down ?? up;
+          if (idx !== null && idx !== undefined) {
+            const next = buffTierTransition(target.buffs[idx] ?? 3, down !== null ? false : true);
+            target.buffs[idx] = next;
+            eff.buffChanges.push({ index: idx, newLevel: next });
+          }
+        }
+      }
+      gainExp(target, 'other');
+    }
+
+    firstHit = false;
+    result.targets.push(eff);
+  }
+  result.casterLevelUps = Math.max(0, caster.level - levelBefore);
+  return result;
+}
+
+/** 지금 casterSlot 이 tacticId 를 쓸 수 있는가(UI 가 목록을 거를 때 쓴다). */
+export function canUseTactic(session: BattleSession, casterSlot: number, tacticId: number): boolean {
+  const caster = session.units[casterSlot];
+  const tactic = session.getTactics()[tacticId];
+  if (!caster || !tactic) return false;
+  const ctx = { classes: session.getClasses(), items: session.getItems(), moveTable: session.getMoveTable(), tactics: session.getTactics() };
+  const weatherKind = session.setup.weatherStage; // 간이: 기후 조견표 없이 weatherStage 를 그대로 "종류"로 쓴다[추정 단순화]
+  return canCastTactic(tacticId, caster, tactic, ctx, weatherKind).ok;
+}
+
+/** casterSlot 의 병과가 배웠고 MP 가 있는 책략 id 목록(순서는 책략 인덱스 순). */
+export function usableTacticIds(session: BattleSession, casterSlot: number): number[] {
+  const tactics = session.getTactics();
+  const out: number[] = [];
+  for (let id = 0; id < tactics.length; id++) if (canUseTactic(session, casterSlot, id)) out.push(id);
+  return out;
+}
+
+// ---- 도구(소모품) ----
+
+export interface ItemUseResult {
+  itemId: number;
+  targetSlot: number;
+  healedHp: number;
+  healedMp: number;
+  clearedAilments: number;
+  grantedExp: number;
+  levelUps: number;
+}
+
+/** 주머니에서 소모품 하나를 써서 targetSlot 에 적용한다. 재고가 없거나 아이템을 못 찾으면 null. */
+export function resolveItemUse(session: BattleSession, itemId: number, targetSlot: number): ItemUseResult | null {
+  const item = session.getItems()[itemId];
+  if (!item) return null;
+  if (!session.useBagItem(itemId)) return null;
+  const target = session.units[targetSlot];
+  const res: ItemUseResult = { itemId, targetSlot, healedHp: 0, healedMp: 0, clearedAilments: 0, grantedExp: 0, levelUps: 0 };
+  if (!target) return res;
+  const eff = resolveConsumable(item);
+  if (eff.healHp !== undefined || eff.healAllHp) {
+    const amt = healAmount(eff.healAllHp ? 255 : eff.healHp!, target.hp, target.maxHp);
+    target.hp += amt;
+    res.healedHp = amt;
+  }
+  if (eff.healMp !== undefined || eff.healAllMp) {
+    const amt = healAmount(eff.healAllMp ? 255 : eff.healMp!, target.mp, target.maxMp);
+    target.mp += amt;
+    res.healedMp = amt;
+  }
+  if (eff.clearAilments) {
+    target.ailments &= ~eff.clearAilments & 0xff;
+    res.clearedAilments = eff.clearAilments;
+  }
+  if (eff.grantExp && target.personId <= EXP_ELIGIBLE_MAX_ID) {
+    res.grantedExp = eff.grantExp;
+    res.levelUps = addExp(target, eff.grantExp);
+  }
+  // statAptitudeIndex(자질 열매)·classUp(인수)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중
+  // 쓰임이 드물고, 이번 단계(phase 2b)는 전투 화면 안 즉시 효과(회복·상태 해제)만 다룬다].
+  return res;
+}
+
+// ---- AI 페이즈 실행 ----
+
+export interface AiHooks {
+  /** 유닛이 움직이기 전에 한 번(걷기 애니메이션 등). path 는 출발 칸 포함. */
+  onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
+  /** 공격 실행 결과(애니메이션·대미지 표시용). */
+  onAttack?(result: AttackResult): Promise<void> | void;
+  /** 유닛 하나의 행동이 끝났다 — executor.ts BattlePhaseControls.unitActionDone() 과 연결해 트리거를 돌린다. */
+  onUnitActed?(slot: number): Promise<void> | void;
+}
+
+/**
+ * AI 페이즈 한 번(map 노트 0.6 "AI_Phases"): 그 편(kind) 소속이고 AI 모드(≠7)인 맵 위 유닛을 슬롯 순서대로
+ * 하나씩 planAiAction() 으로 계획하고 그대로 실행한다. 슬롯 순서는 원작의 "행동 순번"(+0xb, map 노트 0.4)
+ * 대신 쓰는 근사다[추정] — 그 필드가 아직 이 모델에 없다. 혼란 유닛은 planAiAction 이 이미 wait 를 돌려주므로
+ * 여기서 따로 거르지 않는다. 매 유닛 행동 뒤 hooks.onUnitActed 로 트리거 검사를 맡긴다.
+ */
+export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy', hooks: AiHooks = {}): Promise<void> {
+  const order = session.units
+    .filter((u) => u.status === UnitStatus.OnMap && u.aiMode !== 7 && (kind === 'ally' ? isAllySide(u.slot) : !isAllySide(u.slot)))
+    .map((u) => u.slot);
+  for (const slot of order) {
+    const unit = session.units[slot]!;
+    if (unit.status !== UnitStatus.OnMap || unit.actionDone) continue; // 사이에 죽었거나 이미 끝남
+    const plan = planAiAction(session, slot, session.rng);
+    if (plan.moveTo && (plan.moveTo.x !== unit.x || plan.moveTo.y !== unit.y)) {
+      const range = session.moveRangeOf(slot);
+      const path = range?.pathTo(plan.moveTo.x, plan.moveTo.y) ?? [
+        { x: unit.x, y: unit.y },
+        plan.moveTo,
+      ];
+      await hooks.onMove?.(slot, path);
+      session.applyMove(slot, path);
+    }
+    if (plan.action === 'attack' && plan.targetSlot !== null) {
+      const result = resolveAttack(session, slot, plan.targetSlot, session.rng);
+      await hooks.onAttack?.(result);
+    }
+    // plan.action === 'tactic' 은 ai.ts planAiAction 이 아직 내놓지 않는다(tacticScore 는 있지만 계획에
+    // 반영되지 않음) — AI 책략 사용은 이번 단계 범위 밖[미구현]. 공격/이동/대기만 한다.
+    session.markActionDone(slot);
+    await hooks.onUnitActed?.(slot);
+  }
+}

@@ -660,6 +660,11 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
   }
 }
 
+/** 전투 세션의 장수(≤25) 레벨/경험치를 GameState 에 영속화한다(phase 2b, runFile 참고). */
+function persistBattleProgress(ctx: ExecCtx, battle: BattleSession): void {
+  ctx.state.applyPersonProgress(battle.progressSnapshot());
+}
+
 /**
  * EEX 파일 전체를 섹션 순서대로 실행한다.
  * S 파일(전투): 섹션 0(戦前処理)이 배치 op 로 BattleSession 을 만들면(SCENE_SETUP 모드 3, 없으면 섹션 끝), 그다음 섹션
@@ -684,7 +689,13 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
     try {
       if (battle && !battleDone) {
         battleDone = true;
-        await runBattleSection(trigs, ctx, battle);
+        try {
+          await runBattleSection(trigs, ctx, battle);
+        } finally {
+          // phase 2b: 결과(승리/패배/제한턴 초과)와 무관하게 장수(≤25) 레벨/경험치를 GameState 에 영속화
+          // — 다음 전투가 이 값으로 시작한다. BattleDefeatSignal 등 예외가 나도 거쳐야 하므로 finally.
+          persistBattleProgress(ctx, battle);
+        }
       } else {
         await runSection(trigs, ctx);
         if (!battle && ctx.state.battleDeploy) {
