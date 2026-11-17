@@ -1,0 +1,156 @@
+// PE(.EXE) 리소스에서 BITMAP(RT_BITMAP=2)을 직접 꺼낸다. 마을 명령 버튼판 그림(341~344)용.
+// ekd5-rea-hashed-bubble 계획 2절: EKD5.EXE의 .rsrc 섹션을 파싱해 버튼 비트맵을 런타임에 읽는다
+// (저장소에는 넣지 않는다). 리소스 디렉터리 구조는 PE/COFF 스펙의 IMAGE_RESOURCE_DIRECTORY 그대로.
+
+function u16(d: Uint8Array, p: number): number {
+  return d[p]! | (d[p + 1]! << 8);
+}
+function u32(d: Uint8Array, p: number): number {
+  return (d[p]! | (d[p + 1]! << 8) | (d[p + 2]! << 16) | (d[p + 3]! << 24)) >>> 0;
+}
+function i32(d: Uint8Array, p: number): number {
+  return u32(d, p) | 0;
+}
+
+interface Section {
+  name: string;
+  virtualAddress: number;
+  virtualSize: number;
+  sizeOfRawData: number;
+  pointerToRawData: number;
+}
+
+interface DirEntry {
+  id: number;
+  isDir: boolean;
+  /** 리소스 디렉터리(.rsrc 시작 기준) 안에서의 상대 오프셋, 또는(리프일 때) IMAGE_RESOURCE_DATA_ENTRY의 상대 오프셋. */
+  local: number;
+}
+
+const RT_BITMAP = 2;
+
+function parseSections(d: Uint8Array): Section[] {
+  if (d[0] !== 0x4d || d[1] !== 0x5a) throw new Error('MZ 서명이 아님(EXE 파일이 맞는지 확인)');
+  const peOff = u32(d, 0x3c);
+  if (!(d[peOff] === 0x50 && d[peOff + 1] === 0x45 && d[peOff + 2] === 0 && d[peOff + 3] === 0)) {
+    throw new Error('PE 서명이 아님');
+  }
+  const coff = peOff + 4;
+  const numSections = u16(d, coff + 2);
+  const optSize = u16(d, coff + 16);
+  const secTableOff = coff + 20 + optSize;
+  const sections: Section[] = [];
+  for (let i = 0; i < numSections; i++) {
+    const off = secTableOff + i * 40;
+    let nameEnd = off;
+    while (nameEnd < off + 8 && d[nameEnd] !== 0) nameEnd++;
+    const name = String.fromCharCode(...d.subarray(off, nameEnd));
+    sections.push({
+      name,
+      virtualSize: u32(d, off + 8),
+      virtualAddress: u32(d, off + 12),
+      sizeOfRawData: u32(d, off + 16),
+      pointerToRawData: u32(d, off + 20),
+    });
+  }
+  return sections;
+}
+
+function readDir(d: Uint8Array, rsrcFileBase: number, local: number): DirEntry[] {
+  const numNamed = u16(d, rsrcFileBase + local + 12);
+  const numId = u16(d, rsrcFileBase + local + 14);
+  const entries: DirEntry[] = [];
+  let p = rsrcFileBase + local + 16;
+  for (let i = 0; i < numNamed + numId; i++) {
+    const idOrName = u32(d, p);
+    const offField = u32(d, p + 4);
+    entries.push({
+      id: idOrName & 0x7fffffff,
+      isDir: (offField & 0x80000000) !== 0,
+      local: offField & 0x7fffffff,
+    });
+    p += 8;
+  }
+  return entries;
+}
+
+export interface DecodedBitmap {
+  width: number;
+  height: number;
+  /** 상단부터 1행씩, RGBA(Uint8ClampedArray, width*height*4). */
+  rgba: Uint8ClampedArray;
+}
+
+/** BITMAPINFOHEADER(또는 OS/2 호환 12B 헤더는 미지원) + 팔레트 + 픽셀(8bpp/4bpp, BI_RGB, bottom-up)을 RGBA로 디코드. */
+function decodeDib(d: Uint8Array, off: number): DecodedBitmap {
+  const biSize = u32(d, off);
+  if (biSize < 40) throw new Error(`지원하지 않는 DIB 헤더 크기: ${biSize}`);
+  const width = i32(d, off + 4);
+  const heightRaw = i32(d, off + 8);
+  const height = Math.abs(heightRaw);
+  const topDown = heightRaw < 0;
+  const bitCount = u16(d, off + 14);
+  const compression = u32(d, off + 16);
+  if (compression !== 0) throw new Error(`압축 DIB는 지원하지 않음(BI_COMPRESSION=${compression})`);
+  if (bitCount !== 8 && bitCount !== 4) throw new Error(`지원하지 않는 비트수: ${bitCount}bpp`);
+  const clrUsed = u32(d, off + 32) || 1 << bitCount;
+  const palOff = off + biSize;
+  const palette: [number, number, number][] = [];
+  for (let i = 0; i < clrUsed; i++) {
+    const p = palOff + i * 4;
+    palette.push([d[p + 2]!, d[p + 1]!, d[p]!]); // BGRX -> RGB
+  }
+  const pixelsOff = palOff + clrUsed * 4;
+  const rowBytes = Math.ceil((width * bitCount) / 32) * 4;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    const srcRow = topDown ? row : height - 1 - row;
+    const rowStart = pixelsOff + srcRow * rowBytes;
+    for (let x = 0; x < width; x++) {
+      let idx: number;
+      if (bitCount === 8) {
+        idx = d[rowStart + x]!;
+      } else {
+        const byte = d[rowStart + (x >> 1)]!;
+        idx = x % 2 === 0 ? byte >> 4 : byte & 0x0f;
+      }
+      const [r, g, b] = palette[idx] ?? [0, 0, 0];
+      const o = (row * width + x) * 4;
+      rgba[o] = r;
+      rgba[o + 1] = g;
+      rgba[o + 2] = b;
+      rgba[o + 3] = 255;
+    }
+  }
+  return { width, height, rgba };
+}
+
+/** EKD5.EXE(PE) 바이트에서 BITMAP 리소스 id를 꺼낸다. langId 우선, 없으면 첫 언어로 대체.
+ * 리소스가 없거나 PE 파싱이 실패하면 null(호출 쪽은 텍스트 버튼으로 대체해야 한다). */
+export function extractBitmapResource(exe: Uint8Array, id: number, langId = 1042): DecodedBitmap | null {
+  try {
+    const sections = parseSections(exe);
+    const rsrc = sections.find((s) => s.name === '.rsrc');
+    if (!rsrc) return null;
+    const base = rsrc.pointerToRawData;
+    const typeDir = readDir(exe, base, 0);
+    const bitmapType = typeDir.find((e) => e.id === RT_BITMAP && e.isDir);
+    if (!bitmapType) return null;
+    const nameDir = readDir(exe, base, bitmapType.local);
+    const nameEntry = nameDir.find((e) => e.id === id && e.isDir);
+    if (!nameEntry) return null;
+    const langDir = readDir(exe, base, nameEntry.local);
+    const langEntry = langDir.find((e) => e.id === langId) ?? langDir[0];
+    if (!langEntry) return null;
+    const dataEntryOff = base + langEntry.local;
+    const offsetToDataRVA = u32(exe, dataEntryOff);
+    const size = u32(exe, dataEntryOff + 4);
+    if (size <= 0) return null;
+    const localInRsrc = offsetToDataRVA - rsrc.virtualAddress;
+    const fileOff = base + localInRsrc;
+    if (fileOff < 0 || fileOff + 40 > exe.length) return null;
+    return decodeDib(exe, fileOff);
+  } catch {
+    return null;
+  }
+}
