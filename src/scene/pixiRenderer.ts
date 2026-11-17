@@ -1470,7 +1470,7 @@ export class PixiRenderer implements SceneRenderer {
         v.lastY = u.y;
       }
       v.sprite.visible = true;
-      const ov = v.anim ? null : this.battleFx.override(u.slot);
+      const ov = v.anim ? null : this.battleFx.override(u.slot, battleUnitKey(u));
       if (ov) {
         // UNIT_ANIM(0x50) 이 덮어쓴 모습(SPC/ATK/MOV 프레임, 64×64 공격 그림은 −8 px).
         v.sprite.texture = ov.texture;
@@ -2045,7 +2045,7 @@ export class PixiRenderer implements SceneRenderer {
     const u = this.battleViewSession?.units[slot];
     if (!u) return;
     const setIdx = spriteSet(unitGfx(u.personId, u.classId), u.faction);
-    await this.battleFx.playUnitAnim(slot, setIdx, u.dir, anim, (set, frame) => this.battleUnitTexture(set, frame));
+    await this.battleFx.playUnitAnim(slot, setIdx, u.dir, anim, battleUnitKey(u), (set, frame) => this.battleUnitTexture(set, frame));
   }
 
   async battleEffect(id: number, x: number, y: number): Promise<void> {
@@ -2119,3 +2119,8 @@ export class PixiRenderer implements SceneRenderer {
 }
 
 const DEFAULT_PAL: RGB[] = new Array(256).fill([0, 0, 0]) as RGB[];
+
+/** UNIT_ANIM 덮어쓰기를 지울지 판단하는 유닛 모습 열쇠(방향·상태이상·HP·칸). */
+function battleUnitKey(u: { dir: number; ailments: number; hp: number; x: number; y: number }): string {
+  return `${u.dir}:${u.ailments}:${u.hp}:${u.x},${u.y}`;
+}

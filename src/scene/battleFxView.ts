@@ -18,6 +18,8 @@ export interface UnitOverride {
   flip: boolean;
   dx: number;
   dy: number;
+  /** 덮어쓸 때의 유닛 방향·상태이상·HP. 바뀌면(op 0x4f·0x4d 가 `0x441e2a` 로 유닛을 다시 그린다) 덮어쓰기를 지운다. */
+  key: string;
 }
 
 export interface BattleFxHooks {
@@ -57,6 +59,7 @@ export class BattleFxView {
   private readonly iconSprites = new Map<number, Sprite>();
   private readonly overrides = new Map<number, UnitOverride>();
   private highlightSlot: number | null = null;
+  private readonly animating = new Set<number>();
   private summon: { n: number; anim: FxAnim } | null = null;
 
   private readonly files: GameFiles;
@@ -186,8 +189,15 @@ export class BattleFxView {
     this.highlightGfx.rect(u.x * CELL_PX + 1, u.y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: 0xffe040, width: 3 });
   }
 
-  override(slot: number): UnitOverride | null {
-    return this.overrides.get(slot) ?? null;
+  /** 지금 덮어쓰고 있는 모습. unitKey 가 덮어쓸 때와 다르면(유닛이 다시 그려졌으면) 지우고 null. */
+  override(slot: number, unitKey: string): UnitOverride | null {
+    const o = this.overrides.get(slot);
+    if (!o) return null;
+    if (o.key !== unitKey && !this.animating.has(slot)) {
+      this.overrides.delete(slot);
+      return null;
+    }
+    return o;
   }
 
   setHighlight(slot: number | null): void {
@@ -200,7 +210,7 @@ export class BattleFxView {
    * UNIT_ANIM 재생. movFrame 은 PixiRenderer 의 UNIT_MOV 텍스처 함수(이미 캐시가 있다). 끝나면 restore 인 연출은
    * 덮어쓰기를 지우고, 아니면 마지막 장면을 남긴다.
    */
-  async playUnitAnim(slot: number, setIdx: number, dir: Direction, anim: number, movFrame: (set: number, frame: number) => Texture): Promise<void> {
+  async playUnitAnim(slot: number, setIdx: number, dir: Direction, anim: number, unitKey: string, movFrame: (set: number, frame: number) => Texture): Promise<void> {
     await this.ensureLoaded();
     const plan = unitAnimPlan(anim, dir);
     if (!plan) return;
@@ -208,15 +218,20 @@ export class BattleFxView {
       this.overrides.delete(slot);
       return;
     }
-    for (const f of plan.frames) {
-      if (f.se !== undefined) this.hooks.playSe(f.se, 1);
-      this.overrides.set(slot, this.frameOverride(f, setIdx, movFrame));
-      if (f.ms > 0) await this.hooks.sleep(f.ms);
+    this.animating.add(slot);
+    try {
+      for (const f of plan.frames) {
+        if (f.se !== undefined) this.hooks.playSe(f.se, 1);
+        this.overrides.set(slot, { ...this.frameOverride(f, setIdx, movFrame), key: unitKey });
+        if (f.ms > 0) await this.hooks.sleep(f.ms);
+      }
+    } finally {
+      this.animating.delete(slot);
     }
     if (plan.restore) this.overrides.delete(slot);
   }
 
-  private frameOverride(f: UnitAnimFrame, setIdx: number, movFrame: (set: number, frame: number) => Texture): UnitOverride {
+  private frameOverride(f: UnitAnimFrame, setIdx: number, movFrame: (set: number, frame: number) => Texture): Omit<UnitOverride, 'key'> {
     if (f.file === 'mov') return { texture: movFrame(setIdx, f.frame), size: CELL_PX, flip: f.flip, dx: 0, dy: f.dy ?? 0 };
     const t = this.unitTexture(f.file, setIdx, f.frame) ?? Texture.EMPTY;
     const size = f.file === 'atk' ? 64 : CELL_PX;
