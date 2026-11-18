@@ -183,6 +183,8 @@ export class PixiRenderer implements SceneRenderer {
   private faceEntries: Uint8Array[] | null = null;
 
   private bgCache = new Map<string, Uint8Array>();
+  // preload()가 PMPALET.E5 0번으로 바로 채운다 — drawBackground(마을/중국 배경)가 아직 한 번도 안 불렸어도
+  // (예: "이어하기"로 전투 시나리오 경계에서 바로 재개) 얼굴 텍스처가 DEFAULT_PAL(검정)로 폴백하지 않게.
   private curPalette: RGB[] = [];
   private curGrid: PmapGrid | null = null;
   private actors = new Map<number, ActorVisual>();
@@ -289,6 +291,14 @@ export class PixiRenderer implements SceneRenderer {
     this.state.loadBattleData(master.classes, master.moveTable, null);
     this.mmapEntries = load(await this.files.read('MMAP.E5'));
     this.pmpaletEntries = load(await this.files.read('PMPALET.E5'));
+    // curPalette 는 원래 drawBackground(SCENE_SETUP mode 0/2)가 처음 불릴 때까지 비어([]) 있었다.
+    // mode 3(전투 맵)은 curPalette를 건드리지 않는다 — 평소 진행(R_00부터 시작)은 전투 전에 항상 마을/중국
+    // 배경을 한 번 거치므로 늘 값이 있었지만, "이어하기"로 전투 시나리오 파일 경계(S_xx 막 시작)에서 바로
+    // 재개하면 이 새 렌더러 인스턴스는 그 전에 어떤 배경도 그린 적이 없어 curPalette가 계속 []로 남는다.
+    // faceTexture는 그럴 때 DEFAULT_PAL(전부 검정)로 폴백해 대사창 얼굴이 새까맣게 나왔다(저장·이어하기 병합이
+    // 드러낸 결함). 저위 인덱스(얼굴·유닛 색)는 어느 맵 팔레트든 같으므로(ekd5-analysis.md 3.9, 989행과 같은
+    // 패턴) PMPALET.E5 0번으로 미리 채워 두면 어떤 진입 경로든 검정 얼굴이 나오지 않는다.
+    this.curPalette = paletteFromEntry(this.pmpaletEntries[0]!);
     this.pmapEntries = load(await this.files.read('PMAP.E5'));
     this.pmapobjEntries = load(await this.files.read('PMAPOBJ.E5'));
     this.faceEntries = load(await this.files.read('FACE.E5'));
