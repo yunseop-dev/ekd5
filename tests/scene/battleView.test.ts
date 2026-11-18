@@ -35,9 +35,11 @@ describe('battleView 스프라이트 프레임(map 노트 0.8)', () => {
     expect(unitStillFrame(unit({ dir: 1 }), 0)).toEqual({ frame: 4, flip: true });
     expect(unitStillFrame(unit({ dir: 3 }), 1)).toEqual({ frame: 5, flip: false });
   });
-  it('행동/이동 끝 = 6 + 쌍(반전 없음), 기진 = 9', () => {
+  it('행동/이동 끝 = 6 + 쌍(오른쪽은 8 반전 — 0x441e95 가 +0x4800 도 뒤집는다), 기진 = 9', () => {
     expect(unitStillFrame(unit({ dir: 0, actionDone: true }), 1)).toEqual({ frame: 7, flip: false });
-    expect(unitStillFrame(unit({ dir: 1, moveDone: true }), 1)).toEqual({ frame: 8, flip: false });
+    expect(unitStillFrame(unit({ dir: 1, moveDone: true }), 1)).toEqual({ frame: 8, flip: true });
+    expect(unitStillFrame(unit({ dir: 3, actionDone: true }), 1)).toEqual({ frame: 8, flip: false });
+    expect(unitStillFrame(unit({ dir: 2, actionDone: true }), 0)).toEqual({ frame: 6, flip: false });
     expect(unitStillFrame(unit({ hp: 19, maxHp: 100 }), 0)).toEqual({ frame: 9, flip: false });
     expect(unitStillFrame(unit({ hp: 20, maxHp: 100 }), 0).frame).toBe(0);
   });

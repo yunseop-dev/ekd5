@@ -78,9 +78,13 @@ export const DIR_OFFSETS: readonly (readonly [number, number])[] = [
   [0, 1],
   [-1, 0],
 ];
-/** 스크립트 방향(태그 43, 0~3) → 런타임 방향. 0→오른쪽, 1→왼쪽, 2→위, 3→아래(0x44bca7). */
+/**
+ * 스크립트 방향(태그 43, 0~3) → 런타임 방향. **항등**(0 위, 1 오른쪽, 2 아래, 3 왼쪽): `0x44bca7` 이 0→0x20, 1→0x08,
+ * 2→0x40, 3→0x10 플래그로 바꾸고 `0x4448a1` → `0x44bc68` 이 0x20→0, 0x08→1, 0x40→2, 0x10→3 으로 되돌린다.
+ * (예전 표 [1, 3, 0, 2] 는 `0x44bca7` 점프표 순서를 잘못 읽은 것 — S_00 황건적1(6,16) 방향 1 이 오른쪽 궁병2(7,16)를 본다.)
+ */
 export function scriptDirToRuntime(d: number): Direction {
-  return ([1, 3, 0, 2] as const)[d & 3]!;
+  return (d & 3) as Direction;
 }
 
 /** 내부 AI 모드 값 중 "플레이어가 조작". */

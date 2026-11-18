@@ -439,7 +439,7 @@ export class BattleSession {
     u.moveDone = true;
   }
 
-  /** 스크립트 이동(PERSON_MOVE 0x32 를 전투 중에 쓸 때): 장수 유닛을 (x, y)로 옮기고 방향(스크립트 0~3 아님, 태그 43 원값)을 정한다. */
+  /** 스크립트 이동(PERSON_MOVE 0x32 를 전투 중에 쓸 때, `0x45b467`): 장수 유닛을 (x, y)로 옮기고 방향(태그 43 = 런타임 값 그대로, null 이면 마지막 걸음 방향)을 정한다. */
   moveUnitTo(personId: number, x: number, y: number, runtimeDir: Direction | null): void {
     const u = this.unitOfPerson(personId);
     if (!u) return;

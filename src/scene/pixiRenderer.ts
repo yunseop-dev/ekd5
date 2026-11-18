@@ -2625,6 +2625,11 @@ export class PixiRenderer implements SceneRenderer {
     await this.battleScrollTo(attacker.x, attacker.y);
     await this.battleUnitAnim(result.attackerSlot, 6); // ATK 4장 휘두름(SE07)
     for (const strike of result.strikes) {
+      if (strike.hit) {
+        // 맞은 쪽은 공격자를 돌아본다(`0x405242`: 반응 그림을 그린 뒤 `0x4379c9(대상, 공격자)` — 되돌리지 않음).
+        const back = facingToward(target.x, target.y, attacker.x, attacker.y);
+        if (back !== null) s.setDir(result.targetSlot, back);
+      }
       if (!strike.hit) {
         this.spawnBattleFloatText(target.x, target.y, '빗나감', 0xcccccc);
       } else if (strike.damage > 0 || strike.mpDamage > 0) {

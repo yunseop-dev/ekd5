@@ -130,7 +130,7 @@ describe('0x55 퇴각 유닛 재등장(BATTLE_UNIT_55)', () => {
     s.withdraw(zhang.slot, false);
     await execBattleMiscOp(0x55, [t(64, 0xffff), t(2, 2), t(4, 0), t(4, 14), t(4, 13), t(43, 1)], state, r);
     expect({ st: zhang.status, x: zhang.x, y: zhang.y, dir: zhang.dir, hp: zhang.hp, mp: zhang.mp, b0: zhang.buffs[0], ail: zhang.ailments }).toEqual({
-      st: UnitStatus.OnMap, x: 14, y: 13, dir: 3, hp: 100, mp: 30, b0: 3, ail: 0,
+      st: UnitStatus.OnMap, x: 14, y: 13, dir: 1, hp: 100, mp: 30, b0: 3, ail: 0,
     });
     expect(r.calls.filter((c) => c.method === 'battleScrollTo' || c.method === 'playSe').map((c) => [c.method, ...c.args])).toEqual([
       ['battleScrollTo', 14, 13],
