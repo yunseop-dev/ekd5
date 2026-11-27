@@ -123,6 +123,20 @@ describe('화면 계획(duelPlan.ts)', () => {
     expect(marchSe(3)).toBe(23);
   });
 
+  // 결함 4(이동 무음): animateBattleWalk 가 칸마다 재생하는 marchSe 가 모든 병과 계열을 제대로 가르는지.
+  it('이동음: 기병 계열 SE24, 포차·수송 계열 SE25, 선인 없음, 그 밖 SE23', () => {
+    expect(marchSe(0)).toBe(24); // 계열 0 군주
+    expect(marchSe(33)).toBe(24); // 계열 11 기마책사
+    expect(marchSe(39)).toBe(24); // 계열 13 서량기병
+    expect(marchSe(12)).toBe(24); // 계열 4 궁기병
+    expect(marchSe(15)).toBe(25); // 계열 5 포차
+    expect(marchSe(47)).toBe(25); // 계열 21 물자대
+    expect(marchSe(48)).toBe(25); // 계열 22 식량대
+    expect(marchSe(46)).toBeNull(); // 계열 20 선인
+    expect(marchSe(3)).toBe(23); // 계열 1 보병
+    expect(marchSe(6)).toBe(23); // 계열 2 궁병
+  });
+
   it('공방 0x65 k4: 공격자가 192px 건너편으로, 상대는 같은 쪽을 봄 / k2: 상대 96px 밀림 / 0x66 k0: 둘 다 32px', () => {
     const st = initialStage([3, 3]);
     planClash(st, 1, 2, 4, 0);

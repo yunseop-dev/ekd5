@@ -26,6 +26,8 @@ export interface BattleFxHooks {
   sleep(ms: number): Promise<void>;
   playSe(id: number, mode: number): void;
   log(msg: string): void;
+  /** 지금까지의 클릭 횟수(PixiRenderer clickSeq). MEFF 재생 중 클릭 건너뛰기에 쓴다(`0x4021bc` 가 매 스텝 입력을 본다). */
+  clickSeq(): number;
 }
 
 function makeTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number): Texture {
@@ -200,6 +202,15 @@ export class BattleFxView {
     return o;
   }
 
+  /**
+   * UNIT_ANIM(0x50) 덮어쓰기를 바로 지운다(공격/반격/책략이 끝났을 때, 행동이 끝났을 때 안전망으로 부른다).
+   * 재생 중(animating)이면 그 자리에서 지우지 않는다 — 다음 프레임에서 override() 가 key 불일치로 지운다.
+   */
+  clearOverride(slot: number): void {
+    if (this.animating.has(slot)) return;
+    this.overrides.delete(slot);
+  }
+
   setHighlight(slot: number | null): void {
     this.highlightSlot = slot;
   }
@@ -254,7 +265,7 @@ export class BattleFxView {
       this.hooks.log(`MEFF.E5[${id}] 해석 실패: ${String(err)}`);
       return;
     }
-    await this.playFx(anim, `meff${id}`, x, y);
+    await this.playFx(anim, `meff${id}`, x, y, true);
   }
 
   /** MCALL{n}.E5 를 읽어 둔다(같은 번호면 다시 읽지 않는다). */
@@ -280,16 +291,21 @@ export class BattleFxView {
       this.hooks.log('소환 연출(0x6b 109): 읽어 둔 MCALL 이 없음');
       return;
     }
-    await this.playFx(this.summon.anim, `mcall:${this.summon.n}`, x, y);
+    await this.playFx(this.summon.anim, `mcall:${this.summon.n}`, x, y, false);
   }
 
-  /** 효과 재생 공통(`0x4021bc`/`0x403374`): 단계마다 그림·위치·혼합을 바꾸고 단계 시간만큼 기다린다. */
-  private async playFx(anim: FxAnim, key: string, x: number, y: number): Promise<void> {
+  /**
+   * 효과 재생 공통(`0x4021bc`/`0x403374`): 단계마다 그림·위치·혼합을 바꾸고 단계 시간만큼 기다린다.
+   * skippable(MEFF 만, 소환 MCALL 은 아님 — `0x403374` 는 입력을 보지 않는다): 재생이 시작된 뒤 클릭이 한 번이라도
+   * 있으면(`0x4021bc` 가 매 스텝 `0x42eb2b` 로 입력을 본다) 그 뒤 남은 스텝은 대기 없이 돈다(스텝 자체는 그대로 돈다).
+   */
+  private async playFx(anim: FxAnim, key: string, x: number, y: number, skippable: boolean): Promise<void> {
     const sprite = new Sprite();
     this.fxLayer.addChild(sprite);
     const cx = x * CELL_PX + CELL_PX / 2 - Math.floor(anim.w / 2);
     const cy = y * CELL_PX + CELL_PX / 2 - Math.floor(anim.h / 2);
     const ms = fxStepMs(anim);
+    const startSeq = skippable ? this.hooks.clickSeq() : null;
     try {
       for (let i = 0; i < anim.steps.length; i++) {
         const st = anim.steps[i]!;
@@ -308,7 +324,7 @@ export class BattleFxView {
         } else {
           sprite.visible = false;
         }
-        await this.hooks.sleep(ms);
+        if (startSeq === null || this.hooks.clickSeq() === startSeq) await this.hooks.sleep(ms);
       }
     } finally {
       sprite.destroy();
