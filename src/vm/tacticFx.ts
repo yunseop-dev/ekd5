@@ -1,0 +1,157 @@
+// 책략 연출(`Tactic_Execute 0x427cbf` 안의 연출 `0x423b57` + 결과 적용 `0x424b40`). 플레이어(`0x43fd31` → `0x43fda9`)와
+// AI(`0x43d4b3` → `0x43fda9`)가 같은 경로를 탄다(AI 는 대상 고르기 범위 표시만 없다). 근거: ekd5-battle-notes-map.md 10절.
+//
+// 모델(HP·MP·상태·능력)은 battleActions.resolveTacticCast 가 이미 바꿨다 — 여기서는 원작 순서대로 화면만 보여 준다.
+// 시간이 드는 공통 연출(화면 맞춤·대기·효과음·MEFF·MCALL)은 SceneRenderer 의 기존 메서드로, 그 밖(시전자 자세·책략 이름 자막·
+// 대상 반응 자세·숫자·평소 모습으로 되돌리기)은 SceneRenderer.battleTacticStep 으로 넘긴다(fakeRenderer 가 순서를 기록한다).
+import type { TacticCastResult, TacticTargetEffect } from '../battle/battleActions.js';
+import { facingToward } from '../battle/facing.js';
+import type { BattleSession } from '../battle/session.js';
+import type { SceneRenderer, TacticFxStep, TacticHit } from '../scene/renderer.js';
+
+/** 1틱 = 50 ms(`0x480fa5` GetTickCount/50). */
+const TICK = 50;
+
+/** 책략 id → MEFF 번호(EXE 표 `0x48f718`, 100 이상은 MCALL 을 쓰고 MEFF 는 `0x423e56`/`0x423e2e` 표로 바꾼 값). −1 = 없음. [확인] */
+export const TACTIC_MEFF: readonly number[] = [
+  0, 1, 0, 1, 57, 2, 3, 2, 3, 3, 4, 5, 4, 5, 4, 6, 7, 6, 7, 8, 31, 24, 32, 20, 20, 21, 21, 18, 18, 19, 19, 25, 25, 23, 23, 26, 26, 27, -1, 9,
+  10, 9, 10, 10, 11, 12, 28, 28, 30, 15, 15, 16, 16, 13, 13, 14, 14, 29, -1, -1, -1, 13, 31, 17, 22, 57, -1, 10,
+];
+
+/** 책략 id → MCALL 번호(`0x48f718` 값 − 100, 100 이상일 때만). `0x423e97` 이 연출 전에 읽어 둔다. [확인] */
+export const TACTIC_MCALL: Readonly<Record<number, number>> = { 3: 0, 8: 1, 13: 2, 18: 3, 38: 4, 64: 6, 65: 5, 66: 7, 67: 8 };
+
+/**
+ * 책략 id → 결과 종류(`+0x254`, 처리기 표 `0x4280d7` → `0x42805b`). &0xc0: 0x40 나쁜 효과, 0x80 좋은 효과, 0xc0 기타(날씨). [확인]
+ * 0x40 HP 피해, 0x50 MP 피해, 0x6x 능력 하강, 0x7x 상태이상, 0x80 HP 회복, 0x90 MP 회복, 0xax 능력 상승, 0xb8/0xbf 상태 회복, 0xff 특수.
+ */
+export function tacticKind(id: number): number {
+  if (id <= 21) return 0x40;
+  const k: Record<number, number> = {
+    22: 0x50, 23: 0x62, 24: 0x62, 25: 0x64, 26: 0x64, 27: 0x60, 28: 0x60, 29: 0x61, 30: 0x61, 31: 0x71, 32: 0x71, 33: 0x70, 34: 0x70,
+    35: 0x72, 36: 0x72, 37: 0x74, 38: 0xff, 44: 0x90, 45: 0x90, 46: 0xbf, 47: 0xbf, 48: 0xa8, 49: 0xa2, 50: 0xa2, 51: 0xa4, 52: 0xa4,
+    53: 0xa0, 54: 0xa0, 55: 0xa1, 56: 0xa1, 57: 0xb8, 61: 0xa0, 62: 0x90, 63: 0xaf, 64: 0x40, 65: 0x40, 66: 0xff, 67: 0xbf,
+  };
+  if (id >= 39 && id <= 43) return 0x80;
+  if (id >= 58 && id <= 60) return 0xc0;
+  return k[id] ?? 0xff;
+}
+
+/** 결과 적용 단계(`0x4254ac`/`0x425460`)에서 능력·상태 변화를 보여 주는 MEFF(종류별). [확인] */
+export const APPLY_MEFF: Readonly<Record<number, number>> = {
+  0xa0: 34, 0xa1: 35, 0xa2: 36, 0xa4: 37, 0xaf: 38, 0xa8: 46, 0xbf: 44, 0xb8: 44,
+  0x60: 39, 0x61: 40, 0x62: 41, 0x64: 42, 0x6f: 43, 0x71: 48, 0x70: 49, 0x72: 50, 0x74: 51,
+};
+/** 실패·빗나감(결과 0, 값 0)일 때 그 대상에 보이는 MEFF. [확인] */
+export const MISS_MEFF = 45;
+
+/** 대상 하나의 결과 바이트(`+0x255+i`): 성공하고 효과가 있으면 종류 값, 실패하거나 효과가 없으면 0(`0x42590a`~`0x42592f`). */
+export function tacticResultByte(kind: number, t: TacticTargetEffect): number {
+  const any = t.hpDamage > 0 || t.mpDamage > 0 || t.heal > 0 || t.mpHeal > 0 || t.ailmentApplied !== null || t.buffChanges.length > 0 || t.ailmentsCleared;
+  return t.hit && any ? kind : 0;
+}
+
+/** 대상 하나의 표시 값(`+0x84+4i`): 피해는 양수, 회복은 음수(숫자는 절댓값만 쓴다). */
+export function tacticValue(t: TacticTargetEffect): number {
+  if (t.hpDamage) return t.hpDamage;
+  if (t.mpDamage) return t.mpDamage;
+  if (t.heal) return -t.heal;
+  if (t.mpHeal) return -t.mpHeal;
+  return 0;
+}
+
+/** 명중 콜백 `0x42459c` 의 대상 자세: 나쁜 효과 성공 → 맞음(SPC 3), 좋은 효과 성공 → 만세(SPC 4), 결과 0 → 막기, 그 밖은 그대로. */
+export function tacticHitPose(kind: number, r: number): TacticHit['pose'] {
+  if (r === 0) return 'guard';
+  if (r !== kind) return null;
+  if ((r & 0xc0) === 0x40) return 'hit';
+  if ((r & 0xc0) === 0x80) return 'cheer';
+  return null;
+}
+
+/**
+ * 책략 한 번의 연출. 순서(`0x423b57`):
+ * A. 시전자 자세(`0x423f6e`, 청룡 64 는 건너뜀): SE08 → 첫 대상 칸을 화면 가운데로(종류 0xc0·0xff 는 안 옮김) → 시전자가 첫 대상을
+ *    바라봄(현무·백호 66·67 은 아래) → ATK 첫 장 → 8틱 → SE39 + 책략 이름 자막(최소 20틱) → 시전자를 평소 모습으로.
+ * B. MCALL(읽어 둔 것이 있으면): 첫 대상 칸 가운데(66·67 은 맵 화면 가운데)에서 재생 → 4틱.
+ * C. MEFF: 첫 대상 칸을 화면 가운데로 → 화면에 보이는 대상마다 동시에 하나씩 재생, 표시 1 단계에서 대상 반응 자세 + 숫자 →
+ *    min(5 + 5·대상 수, 20)틱 유지 → 대상을 평소 모습으로, 숫자 지움.
+ * D. 결과 적용(`0x424b40`, 대상마다 차례로): 화면 밖이면 옮김 → 실패면 MEFF 45 + 8틱, 능력·상태 변화면 종류별 MEFF.
+ *    (결과 창 `0x452964` 의 HP 막대·경험치 표시는 아직 없다 — 미구현.)
+ * 사정·효과 범위를 연출 중에 깜빡이는 단계는 원작에 없다(범위는 플레이어 대상 고르기 화면에서만 보인다).
+ */
+export async function presentTactic(session: BattleSession, result: TacticCastResult, name: string, r: SceneRenderer): Promise<void> {
+  const id = result.tacticId;
+  const kind = tacticKind(id);
+  const caster = session.units[result.casterSlot];
+  const targets = result.targets.flatMap((t) => {
+    const u = session.units[t.slot];
+    return u ? [{ t, u }] : [];
+  });
+  const first = targets[0]?.u ?? null;
+  const step = async (s: TacticFxStep): Promise<void> => {
+    await r.battleTacticStep?.(s);
+  };
+  const mcall = TACTIC_MCALL[id];
+  if (mcall !== undefined) await r.battleSummonLoad(mcall);
+
+  // A. 시전자 자세
+  if (id !== 64 && caster) {
+    r.playSe(8, 1);
+    if ((kind & 0xc0) !== 0xc0 && first) await r.battleScrollTo(first.x, first.y);
+    if (id === 66 || id === 67) session.setDir(caster.slot, 2);
+    else if (first) {
+      const d = facingToward(caster.x, caster.y, first.x, first.y);
+      if (d !== null) session.setDir(caster.slot, d);
+    }
+    await step({ kind: 'casterPose', slot: caster.slot });
+    await r.wait(8 * TICK);
+    r.playSe(39, 1);
+    await step({ kind: 'caption', text: name, minMs: 20 * TICK });
+    await step({ kind: 'restore', slots: [caster.slot] });
+  }
+
+  // B. MCALL
+  if (mcall !== undefined && first) {
+    if (id === 66 || id === 67) await step({ kind: 'summonViewCenter' });
+    else {
+      await r.battleScrollTo(first.x, first.y);
+      await r.battleSummonPlay(first.x, first.y);
+    }
+    await r.wait(4 * TICK);
+  }
+
+  // C. MEFF
+  const meff = TACTIC_MEFF[id] ?? -1;
+  if (meff >= 0 && first) {
+    await r.battleScrollTo(first.x, first.y);
+    const hits: TacticHit[] = targets.map(({ t, u }) => {
+      const rb = tacticResultByte(kind, t);
+      const v = tacticValue(t);
+      return { slot: u.slot, x: u.x, y: u.y, pose: tacticHitPose(kind, rb), value: Math.abs(v), mp: kind === 0x50 || kind === 0x90 };
+    });
+    await step({ kind: 'meff', id: meff, hits });
+    await r.wait(Math.min(5 + 5 * targets.length, 20) * TICK);
+    await step({ kind: 'restore', slots: targets.map(({ u }) => u.slot) });
+    await step({ kind: 'clearNumbers' });
+  }
+
+  // D. 결과 적용
+  for (const { t, u } of targets) {
+    const rb = tacticResultByte(kind, t);
+    const v = tacticValue(t);
+    if (rb === 0 && v === 0) {
+      await step({ kind: 'reveal', x: u.x, y: u.y });
+      await r.battleEffect(MISS_MEFF, u.x, u.y);
+      await r.wait(8 * TICK);
+      continue;
+    }
+    const applyId = APPLY_MEFF[kind];
+    // 상태이상(0x70~0x74)은 살아남아 실제로 걸렸을 때만(`0x4254ac`: 값 < 현재 HP).
+    const shows = applyId !== undefined && rb !== 0 && ((kind & 0xf0) !== 0x70 || t.ailmentApplied !== null);
+    if (shows) {
+      await step({ kind: 'reveal', x: u.x, y: u.y });
+      await r.battleEffect(applyId, u.x, u.y);
+    }
+  }
+}

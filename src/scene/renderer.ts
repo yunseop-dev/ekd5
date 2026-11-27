@@ -6,6 +6,57 @@ import type { WeatherChange } from '../battle/weather.js';
 import type { TargetArea } from '../vm/battleMiscOps.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 
+/**
+ * TUTORIAL(0x10) 시연 단계(ekd5-battle-notes-map.md 10절).
+ * - cursor/cursorOff: 흰 테두리를 칸에 그리기(`0x4358c6`)/지우기(`0x43592d`)
+ * - unitInfo: 그 유닛의 정보 창(`0x4425ff`), infoClose: 정보·범위 창 닫기(`0x455e12`)
+ * - moveRange: 그 유닛의 이동 범위(조작 가능 = 청색 `0x453be3`, 아니면 녹색 `0x437290`) + 지금 칸 기준 공격 범위(빨강 `0x4559bc`)
+ * - rangeClear: 범위 지우기
+ * - actionMenu: 칸 (x, y) 옆에 행동 메뉴(`0x45dba0` → `0x46069a`)를 띄우고 단추를 누를 때까지 기다린다(결과는 버린다)
+ * - terrainInfo: 칸 (x, y)의 지형 정보 창(`0x45774d`: 지형 이름·이동 불가/회복·책략 계통 4개)
+ */
+export type TutorialDemo =
+  | { kind: 'cursor'; x: number; y: number }
+  | { kind: 'cursorOff' }
+  | { kind: 'unitInfo'; slot: number }
+  | { kind: 'infoClose' }
+  | { kind: 'moveRange'; slot: number; own: boolean }
+  | { kind: 'rangeClear' }
+  | { kind: 'actionMenu'; x: number; y: number }
+  | { kind: 'terrainInfo'; x: number; y: number };
+
+/** 책략 명중 콜백(`0x42459c`)에서 대상 하나에 보이는 것: 반응 자세와 칸 왼쪽 위 고정 숫자(값 0 이면 숫자 없음). */
+export interface TacticHit {
+  slot: number;
+  x: number;
+  y: number;
+  /** hit = SPC 3(맞음), cheer = SPC 4(만세), guard = 방향별 막기 자세, null = 그대로. 효과음 없음. */
+  pose: 'hit' | 'cheer' | 'guard' | null;
+  /** 절댓값(기호 없음). */
+  value: number;
+  /** true = MP 색(팔레트 0x45), false = HP 색(팔레트 0x12). */
+  mp: boolean;
+}
+
+/**
+ * 책략 연출 중 renderer 고유 단계(src/vm/tacticFx.ts presentTactic, map 노트 10절).
+ * - casterPose: 시전자를 지금 방향의 ATK 첫 장(64×64, 칸 −8,−8)으로(효과음은 presentTactic 이 따로 낸다)
+ * - caption: 책략 이름 자막(전투 화면 가운데 위, `0x431c4c`). minMs 이상 보이고, 클릭하면 그 뒤 바로 닫힌다
+ * - restore: 그 유닛들을 평소 모습으로(덮어쓴 자세를 지운다)
+ * - summonViewCenter: 읽어 둔 MCALL 을 맵 화면 가운데에서 재생(현무·백호 66·67)
+ * - meff: MEFF[id] 를 화면에 보이는 대상 칸마다 동시에 재생하고, 표시 1 단계에서 hits 의 자세·숫자를 보인다(끝나도 남는다)
+ * - clearNumbers: meff 가 남긴 숫자를 지운다
+ * - reveal: 칸이 화면 밖이면 화면을 옮긴다(`0x456ef0`)
+ */
+export type TacticFxStep =
+  | { kind: 'casterPose'; slot: number }
+  | { kind: 'caption'; text: string; minMs: number }
+  | { kind: 'restore'; slots: number[] }
+  | { kind: 'summonViewCenter' }
+  | { kind: 'meff'; id: number; hits: TacticHit[] }
+  | { kind: 'clearNumbers' }
+  | { kind: 'reveal'; x: number; y: number };
+
 export interface SceneRenderer {
   /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투 맵(바로 앞 beginBattle 세션의 맵). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
   sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> | void;
@@ -92,6 +143,13 @@ export interface SceneRenderer {
   battleSummonLoad(n: number): Promise<void>;
   /** 읽어 둔 소환 연출을 칸 (x, y) 가운데에 재생(0x6b 번호 109). 끝날 때까지 기다린다. */
   battleSummonPlay(x: number, y: number): Promise<void>;
+  /**
+   * TUTORIAL(0x10, `0x4354f9`) 시연 한 단계(src/vm/battleTalk.ts runTutorial). 선택 구현 — 없으면 대사·몸짓만 나온다.
+   * 끝날 때까지 기다린다('actionMenu' 는 플레이어가 메뉴 단추를 누를 때까지).
+   */
+  battleTutorial?(step: TutorialDemo): Promise<void>;
+  /** 책략 연출의 renderer 고유 단계(TacticFxStep). 선택 구현 — 없으면 공통 연출(화면 맞춤·대기·효과음·MEFF)만 나온다. */
+  battleTacticStep?(step: TacticFxStep): Promise<void>;
   /** 유닛 강조 켜기/끄기(0x5c 깜빡임, slot null = 끄기). */
   battleHighlight(slot: number | null): void;
   /**

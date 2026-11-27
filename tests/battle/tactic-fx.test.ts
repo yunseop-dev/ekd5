@@ -1,0 +1,117 @@
+// 책략 연출 순서(src/vm/tacticFx.ts presentTactic, 원작 `0x423b57` + `0x424b40`). 합성 세션, 데이터 없이 fakeRenderer 호출 순서를 본다.
+import { describe, expect, it } from 'vitest';
+import type { TacticCastResult, TacticTargetEffect } from '../../src/battle/battleActions.js';
+import { BattleSession } from '../../src/battle/session.js';
+import { type DeployRecord, Faction, emptyDeployRecord } from '../../src/battle/types.js';
+import { TACTIC_MEFF, presentTactic, tacticHitPose, tacticKind, tacticResultByte } from '../../src/vm/tacticFx.js';
+import { FakeRenderer } from '../vm/fakeRenderer.js';
+
+function rec(personId: number, x: number, y: number, faction: Faction): DeployRecord {
+  return { ...emptyDeployRecord(), personId, x, y, faction };
+}
+
+function session(): BattleSession {
+  const records = Array.from({ length: 115 }, emptyDeployRecord);
+  records[0] = rec(0, 2, 5, Faction.Player); // 시전자 조조
+  records[1] = rec(1, 2, 6, Faction.Player);
+  records[35] = rec(146, 6, 5, Faction.Enemy); // 첫 대상: 오른쪽
+  records[36] = rec(147, 6, 6, Faction.Enemy);
+  return BattleSession.create({
+    records,
+    setup: { turnLimit: 20, levelOffsetTag: 52, enemyLeader: null, allyLeader: 0, climate: 0, weatherStage: 1 },
+    mapIndex: 0,
+    grid: { w: 12, h: 12, terrain: new Uint8Array(144).fill(3) },
+    persons: [],
+    classes: [],
+    moveTable: [],
+  });
+}
+
+const eff = (slot: number, o: Partial<TacticTargetEffect> = {}): TacticTargetEffect => ({
+  slot, hit: true, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false, ...o,
+});
+const cast = (tacticId: number, targets: TacticTargetEffect[]): TacticCastResult => ({
+  casterSlot: 0, tacticId, targets, casterExpGained: 0, casterLevelUps: 0, weatherChangedTo: null, mpPaid: 0,
+});
+const trace = (r: FakeRenderer) =>
+  r.calls.map((c) => (c.method === 'battleTacticStep' ? `step:${(c.args[0] as { kind: string }).kind}` : `${c.method}(${c.args.join(',')})`));
+
+describe('책략 표(0x48f718·처리기 표)', () => {
+  it('MEFF 번호는 DATA.E5 r[0x10] 이 아니라 EXE 표: id 0 → 0, 3 → MCALL0 + MEFF 1, 4 → 57', () => {
+    expect(TACTIC_MEFF).toHaveLength(68);
+    expect([TACTIC_MEFF[0], TACTIC_MEFF[3], TACTIC_MEFF[4], TACTIC_MEFF[38], TACTIC_MEFF[39]]).toEqual([0, 1, 57, -1, 9]);
+    expect([tacticKind(0), tacticKind(22), tacticKind(31), tacticKind(39), tacticKind(53), tacticKind(58)]).toEqual([0x40, 0x50, 0x71, 0x80, 0xa0, 0xc0]);
+  });
+
+  it('반응 자세: 나쁜 효과 성공 → 맞음, 좋은 효과 성공 → 만세, 실패 → 막기', () => {
+    expect(tacticHitPose(0x40, tacticResultByte(0x40, eff(35, { hpDamage: 30 })))).toBe('hit');
+    expect(tacticHitPose(0x80, tacticResultByte(0x80, eff(1, { heal: 30 })))).toBe('cheer');
+    expect(tacticHitPose(0x40, tacticResultByte(0x40, eff(35, { hit: false })))).toBe('guard');
+  });
+});
+
+describe('presentTactic 호출 순서', () => {
+  it('id 0 두 대상: SE08 → 첫 대상 칸 맞춤 → 시전자 자세 → 8틱 → SE39 + 자막 → 시전자 복귀 → MEFF(동시, 자세·숫자) → 유지 → 복귀·숫자 지움 → 실패 대상 MEFF 45', async () => {
+    const s = session();
+    const r = new FakeRenderer();
+    await presentTactic(s, cast(0, [eff(35, { hpDamage: 42 }), eff(36, { hit: false })]), '책략0', r);
+    expect(trace(r)).toEqual([
+      'playSe(8,1)',
+      'battleScrollTo(6,5)',
+      'step:casterPose',
+      'wait(400)',
+      'playSe(39,1)',
+      'step:caption',
+      'step:restore',
+      'battleScrollTo(6,5)',
+      'step:meff',
+      'wait(750)', // min(5 + 5·2, 20) = 15틱
+      'step:restore',
+      'step:clearNumbers',
+      'step:reveal',
+      'battleEffect(45,6,6)',
+      'wait(400)',
+    ]);
+    expect(s.units[0]!.dir).toBe(1); // 시전자가 첫 대상(오른쪽)을 본다
+    const meff = r.calls.find((c) => c.method === 'battleTacticStep' && (c.args[0] as { kind: string }).kind === 'meff')!.args[0];
+    expect(meff).toEqual({
+      kind: 'meff',
+      id: 0,
+      hits: [
+        { slot: 35, x: 6, y: 5, pose: 'hit', value: 42, mp: false },
+        { slot: 36, x: 6, y: 6, pose: 'guard', value: 0, mp: false },
+      ],
+    });
+    const caption = r.calls.find((c) => c.method === 'battleTacticStep' && (c.args[0] as { kind: string }).kind === 'caption')!.args[0];
+    expect(caption).toEqual({ kind: 'caption', text: '책략0', minMs: 1000 });
+  });
+
+  it('MCALL 책략(id 3): 연출 전에 MCALL0 을 읽고, 자막 뒤 첫 대상 칸에서 소환 → 4틱 → MEFF 1', async () => {
+    const r = new FakeRenderer();
+    await presentTactic(session(), cast(3, [eff(35, { hpDamage: 10 })]), '책략3', r);
+    const t = trace(r);
+    expect(t[0]).toBe('battleSummonLoad(0)');
+    const iRestore = t.indexOf('step:restore');
+    expect(t.slice(iRestore + 1, iRestore + 5)).toEqual(['battleScrollTo(6,5)', 'battleSummonPlay(6,5)', 'wait(200)', 'battleScrollTo(6,5)']);
+    expect(t).toContain('step:meff');
+  });
+
+  it('HP 회복(39): 만세 자세·숫자, 능력 상승(53): 결과 적용 단계에서 MEFF 34', async () => {
+    const r = new FakeRenderer();
+    await presentTactic(session(), cast(39, [eff(1, { heal: 25 })]), '책략39', r);
+    const meff = r.calls.find((c) => c.method === 'battleTacticStep' && (c.args[0] as { kind: string }).kind === 'meff')!.args[0] as { hits: unknown[] };
+    expect(meff.hits).toEqual([{ slot: 1, x: 2, y: 6, pose: 'cheer', value: 25, mp: false }]);
+    const r2 = new FakeRenderer();
+    await presentTactic(session(), cast(53, [eff(1, { buffChanges: [{ index: 0, newLevel: 4 }] })]), '책략53', r2);
+    expect(trace(r2).slice(-2)).toEqual(['step:reveal', 'battleEffect(34,2,6)']);
+  });
+
+  it('청룡(64)은 시전자 자세를 건너뛰고, 범위 깜빡임은 어느 책략에도 없다', async () => {
+    const r = new FakeRenderer();
+    await presentTactic(session(), cast(64, [eff(35, { hpDamage: 99 })]), '청룡', r);
+    const t = trace(r);
+    expect(t).not.toContain('step:casterPose');
+    expect(t).not.toContain('playSe(39,1)');
+    expect(t[0]).toBe('battleSummonLoad(6)');
+  });
+});

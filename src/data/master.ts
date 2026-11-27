@@ -140,7 +140,7 @@ export interface Tactic {
   rangePattern: number; // 0x0D: 사정 범위 = HITAREA 번호
   areaPattern: number; // 0x0E: 효과 범위 = EFFAREA 번호
   mpCost: number; // 0x0F: MP 소비량(조언·헌책은 이 값만큼 MP 회복)
-  animation: number; // 0x10 [추정]
+  animation: number; // 0x10: 뜻 미확인(계열별 묶음 번호로 보임). 책략 연출 MEFF 번호가 아니다 — 원작은 EXE 표 `0x48f718`(vm/tacticFx.ts TACTIC_MEFF)을 쓴다
   learnLevel: number[]; // 0x11~0x45, length 53: 병과별 습득 레벨(0 = 못 배움)
   raw: Uint8Array;
 }

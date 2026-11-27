@@ -314,4 +314,36 @@ export class BattleFxView {
       sprite.destroy();
     }
   }
+
+  // ---- 책략 연출(src/vm/tacticFx.ts, PixiRenderer.battleTacticStep) ----
+
+  /**
+   * UNIT_ANIM 연출 anim 의 첫 장면을 효과음 없이 덮어쓴다. 책략 시전자 자세(ATK 첫 장 = 연출 5)와 명중 콜백 `0x42459c` 의 대상 반응
+   * (맞음 3 · 만세 1 · 막기 2, 효과음 없음)에 쓴다. 되돌리기는 clearOverride.
+   */
+  async showPose(slot: number, setIdx: number, dir: Direction, anim: number, unitKey: string, movFrame: (set: number, frame: number) => Texture): Promise<void> {
+    await this.ensureLoaded();
+    const f = unitAnimPlan(anim, dir)?.frames[0];
+    if (!f) return;
+    this.overrides.set(slot, { ...this.frameOverride(f, setIdx, movFrame), key: unitKey });
+  }
+
+  /** 덮어쓴 모습을 지워 평소 모습으로 되돌린다(`0x441e2a` 다시 그리기). */
+  clearOverride(slot: number): void {
+    this.overrides.delete(slot);
+  }
+
+  /** MEFF.E5[id] 의 표시 1 단계(명중 콜백)가 보이기 시작하는 시각(ms, 재생 시작 기준). 그런 단계가 없거나 못 읽으면 null. */
+  async meffHitDelayMs(id: number): Promise<number | null> {
+    await this.ensureLoaded();
+    const e = this.meff?.[id];
+    if (!e) return null;
+    try {
+      const anim = parseFxAnim(e);
+      const i = anim.steps.findIndex((st) => st.mark === 1);
+      return i < 0 ? null : i * fxStepMs(anim);
+    } catch {
+      return null;
+    }
+  }
 }
