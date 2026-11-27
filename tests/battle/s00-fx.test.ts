@@ -84,7 +84,9 @@ describe.skipIf(!hasDataDir)('S_00 전투 연출(헤드리스)', () => {
     expect(calls.filter((c) => c.method === 'playSe' && c.args[0] === 19).length).toBe(27);
     expect(calls.filter((c) => c.method === 'playSe' && c.args[0] === 6).length).toBeGreaterThan(10);
     // 黄巾賊混乱의 황건적11 "부, 불이다!" = 연출 8(두리번), 장비 불 지르기 = 연출 6(휘두름).
-    const anims = calls.filter((c) => c.method === 'battleUnitAnim').map((c) => c.args[1]);
+    // 허자장 튜토리얼(0x10)의 몸짓(UNIT_ANIM)은 세지 않는다 — 튜토리얼 첫 대사 앞까지만.
+    const iTutorial = calls.findIndex((c) => c.method === 'showDialog' && c.args[2] === '드디어 시작이군요.\n조조님.');
+    const anims = calls.slice(0, iTutorial).filter((c) => c.method === 'battleUnitAnim').map((c) => c.args[1]);
     expect(anims).toContain(8);
     expect(anims).toContain(6);
     expect(anims.length).toBe(25);

@@ -84,8 +84,11 @@ export function inZoc(grid: MoveGrid, occ: Occupancy, x: number, y: number, slot
 
 /**
  * 이동 범위(0x43a4a8). 비용 층별 확장(level = 0..이동력)으로 다익스트라와 같은 결과.
- * - ZOC 칸(출발 칸 제외)에 들어가면 거기서 더 확장하지 않는다(돌격 이동이면 무시).
- * - 다른 그룹 유닛 칸은 통과 불가, 같은 그룹 유닛 칸은 통과만 가능(멈출 수 없음).
+ * - ZOC 칸(출발 칸 제외)에 들어가면 거기서 더 확장하지 않는다(돌격 이동이면 무시). [확인 `0x43a7ec`~`0x43a816`]
+ *   ZOC 는 그 칸의 4방향 이웃만 본다(`0x439ef9`) — 칸 위에 아군·우군이 서 있어도 적 옆이면 확장이 끊긴다(점유 검사 없음).
+ *   그래서 적과 맞붙은 아군·우군을 "밟고 넘어가는" 이동은 원작에서도 안 된다(map 노트 10절, 사용자 보고 5번 검토).
+ * - 다른 그룹 유닛 칸은 통과 불가, 같은 그룹(슬롯 < 35 = 아군·우군, `0x406a90`) 유닛 칸은 통과만 가능(멈출 수 없음). [확인 `0x43a927`~`0x43a957`]
+ *   원작에는 "ZOC 플래그 0 + 유닛 +0xd & 0x80 이면 적 칸도 통과" 갈래가 있지만 AI 의 두 번째 시도(`0x43c9cc` 등)만 쓴다 — 미구현.
  */
 export function moveRange(
   grid: MoveGrid,
@@ -134,7 +137,7 @@ export function moveRange(
   }
 
   // 도착 가능 = 도달했고 빈 칸(또는 자기 칸). 같은 그룹 유닛 칸은 지나가기만 한다.
-  // 추정: 노트의 "아군 그룹 유닛 칸은 통과 가능(멈출 수는 없음 [추정])"을 따른다.
+  // 확인: `Move_CanStopAt 0x442309`(빈 칸 또는 숨김 유닛 칸) + 플레이어 명령 `0x43f7ca`(그 검사 + 비용 격자 도달).
   const stop = (i: number): boolean => dist[i] !== UNREACHED && (i === start || occ[i] === NO_UNIT);
   const reachable: Cell[] = [{ x: unit.x, y: unit.y }];
   for (let i = 0; i < n; i++) if (i !== start && stop(i)) reachable.push({ x: i % w, y: Math.floor(i / w) });

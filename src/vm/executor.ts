@@ -12,6 +12,7 @@ import { execBattleMiscOp } from './battleMiscOps.js';
 import { turnStartWeather } from '../battle/weather.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
+import { battleTalk, execTalkTo, runTutorial } from './battleTalk.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 import { grantItem } from '../town/inventory.js';
@@ -180,13 +181,21 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
   const s = (i: number) => tagStr(args[i]!);
   switch (op) {
     case 0x14: {
-      // TALK
+      // TALK — 전투 중이면 블록마다 화자 유닛 칸을 화면 가운데로 옮긴 뒤 대사창(`0x45b63d`, battleTalk.ts).
       for (const blk of splitTalkBlocks(s(0))) {
         const id = state.findPersonByName(blk.speakerName);
-        await renderer.showDialog(id, blk.speakerName, blk.body);
+        await battleTalk(state, renderer, id, blk.speakerName, blk.body);
       }
       break;
     }
+    case 0x15:
+      // TALK_TO(장수 A, 장수 B, 본문) — 전투 중에만. 맵 위에 있는 쪽(A 먼저)이 화자(`0x415d10` → `0x45b757`).
+      await execTalkTo(state, renderer, a(0), a(1), s(2));
+      break;
+    case 0x10:
+      // TUTORIAL — 허자장의 전투 기본 설명(`0x417d1d` → `0x4354f9`, battleTalk.ts runTutorial).
+      await runTutorial(state, renderer);
+      break;
     case 0x16: {
       // NARRATION_FULL — 화자 없는 가운데 대사창
       await renderer.showCenterDialog(s(0));
