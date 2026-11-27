@@ -8,7 +8,7 @@ import { computeCombatStats, terrainEffect } from '../battle/combatStats.js';
 import { facingToward } from '../battle/facing.js';
 import { equipEffectValue } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { mpCost } from '../battle/tactics.js';
+import { TacticEffect, mpCost, terrainAllowsTarget } from '../battle/tactics.js';
 import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
@@ -60,7 +60,8 @@ import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
 import { shouldShowHoverTip } from './hoverTip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
-import type { SceneRenderer } from './renderer.js';
+import type { SceneRenderer, TacticFxStep, TutorialDemo } from './renderer.js';
+import { presentTactic } from '../vm/tacticFx.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -1792,6 +1793,8 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleConfirm();
     this.battleBanner.visible = false;
     this.battleHover = null;
+    this.tutorialCursorLock = false;
+    this.clearTutorialPanel();
     this.battleFx.reset();
   }
 
@@ -2238,6 +2241,7 @@ export class PixiRenderer implements SceneRenderer {
     if (!this.battleViewVisible) return;
     const p = this.canvasToStage(e);
     this.battlePointer = p;
+    if (this.tutorialCursorLock) return;
     const g = this.battleGrid();
     const cell = g ? stageToCell(p.x, p.y, this.battleScroll, g.w, g.h) : null;
     const same = cell && this.battleHover && cell.x === this.battleHover.x && cell.y === this.battleHover.y;
@@ -2567,34 +2571,28 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
-   * 책략 캐스트 연출 공통부(player·AI 둘 다 거친다 — AI 가 balance 병합 후 책략을 "실행"만 하고 화면에 아무
-   * 것도 보여주지 않던 문제[§1]를 이 공용 경로로 고친다). 순서: 바라보기 → 사정/효과 범위 깜빡임(range/area
-   * flash) → 책략 자세 → MEFF·수치(playTacticResult, 상태 아이콘·사망/퇴각 포함) → 레벨업 안내.
+   * 책략 캐스트 연출 공통부(플레이어·AI 둘 다 거친다 — 원작도 `0x43fda9` → `Tactic_Execute 0x427cbf` 한 경로). 순서는
+   * src/vm/tacticFx.ts presentTactic(시전자 자세 → 이름 자막 → MCALL → MEFF·반응 자세·숫자 → 결과 적용)이 정하고, 이 객체는
+   * SceneRenderer 메서드와 battleTacticStep 으로 그린다. 끝나면 시전자·대상의 덮어쓴 자세를 지워 평소 모습으로 돌린다.
+   * center 는 대상이 하나도 없을 때(빈 칸 시전) 화면을 옮길 자리로만 쓴다.
    */
   private async playTacticCast(
     casterSlot: number,
     center: { x: number; y: number },
-    tactic: { areaPattern: number; rangePattern: number; animation: number } | undefined,
+    tactic: { name: string } | undefined,
     result: TacticCastResult,
   ): Promise<void> {
     const s = this.battleSession;
     if (!s) return;
-    const caster = s.units[casterSlot];
-    const g = s.grid;
-    if (caster) {
-      const dir = facingToward(caster.x, caster.y, center.x, center.y);
-      if (dir !== null) s.setDir(casterSlot, dir);
-      await this.battleScrollTo(caster.x, caster.y);
+    if (result.targets.length === 0) await this.battleScrollTo(center.x, center.y);
+    try {
+      await presentTactic(s, result, tactic?.name ?? '', this);
+    } finally {
+      this.battleFx.clearOverride(casterSlot);
+      for (const t of result.targets) this.battleFx.clearOverride(t.slot);
+      this.clearTacticNumbers();
     }
-    if (g && tactic && this.battleViewVisible) {
-      const rangeCells = caster ? attackCells(tactic.rangePattern, caster.x, caster.y, g.w, g.h) : [];
-      const areaCells = effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h);
-      this.drawBattleRange([...rangeCells, ...areaCells], 'tactic', center);
-      await sleep(220 / devTimeScale);
-      this.battleRangeGfx.clear();
-    }
-    if (caster) await this.battleUnitAnim(casterSlot, 5); // 책략 자세(무기/부채를 듦)
-    await this.playTacticResult(result, tactic?.animation ?? null);
+    await this.playTacticResult(result);
     await this.reportTacticLevelUps(result);
   }
 
@@ -2659,23 +2657,10 @@ export class PixiRenderer implements SceneRenderer {
     if (result.counter) await this.playAttackResult(result.counter);
   }
 
-  /** 책략 결과를 보여준다: 대상마다 MEFF 재생 + 수치. meffId=null 이면 수치만. */
-  private async playTacticResult(result: TacticCastResult, meffId: number | null): Promise<void> {
+  /** 책략 연출 뒤 정리: HP 0 유닛 퇴장(즉시 화면 반영), 날씨가 바뀌었으면 안내. */
+  private async playTacticResult(result: TacticCastResult): Promise<void> {
     const s = this.battleSession;
     if (!s) return;
-    for (const t of result.targets) {
-      const u = s.units[t.slot];
-      if (!u) continue;
-      if (meffId !== null) await this.battleEffect(meffId, u.x, u.y);
-      if (!t.hit) this.spawnBattleFloatText(u.x, u.y, '빗나감', 0xcccccc);
-      if (t.hpDamage > 0) this.spawnBattleFloatText(u.x, u.y, `${t.hpDamage}`, 0xffe08a);
-      if (t.mpDamage > 0) this.spawnBattleFloatText(u.x, u.y, `MP−${t.mpDamage}`, 0x60a5fa);
-      if (t.heal > 0) this.spawnBattleFloatText(u.x, u.y, `+${t.heal}`, 0x4ade80);
-      if (t.mpHeal > 0) this.spawnBattleFloatText(u.x, u.y, `MP+${t.mpHeal}`, 0x60a5fa);
-      if (t.ailmentApplied !== null) this.spawnBattleFloatText(u.x, u.y, '상태이상!', 0xc084fc);
-      if (t.ailmentsCleared) this.spawnBattleFloatText(u.x, u.y, '회복!', 0xffffff);
-      for (const bc of t.buffChanges) this.spawnBattleFloatText(u.x, u.y, bc.newLevel >= 3 ? '상승!' : '하강!', bc.newLevel >= 3 ? 0x9effa0 : 0xff9e9e);
-    }
     s.withdrawZeroHp();
     if (result.weatherChangedTo !== null) this.setBattleNotice(`날씨가 ${weatherName(currentWeatherKind(s.setup))}(으)로 바뀌었습니다.`);
   }
@@ -2907,6 +2892,229 @@ export class PixiRenderer implements SceneRenderer {
 
   battleHighlight(slot: number | null): void {
     this.battleFx.setHighlight(slot);
+  }
+
+  // ---- 책략 연출 단계(src/vm/tacticFx.ts presentTactic, map 노트 10절) ----
+
+  private tacticNumbers: Text[] = [];
+
+  private clearTacticNumbers(): void {
+    for (const t of this.tacticNumbers) t.destroy();
+    this.tacticNumbers = [];
+  }
+
+  /** 유닛 하나를 UNIT_ANIM 연출 anim 의 첫 장면으로(효과음 없음). */
+  private async showTacticPose(slot: number, anim: number): Promise<void> {
+    const u = this.battleViewSession?.units[slot];
+    if (!u || u.status !== UnitStatus.OnMap) return;
+    const setIdx = spriteSet(unitGfx(u.personId, u.classId), u.faction);
+    await this.battleFx.showPose(slot, setIdx, u.dir, anim, battleUnitKey(u), (set, frame) => this.battleUnitTexture(set, frame));
+  }
+
+  /** 팔레트 색(전투 팔레트 idx) → 0xRRGGBB. */
+  private battlePalColor(idx: number, fallback: number): number {
+    const c = this.battlePal[idx];
+    return c ? (c[0] << 16) | (c[1] << 8) | c[2] : fallback;
+  }
+
+  async battleTacticStep(step: TacticFxStep): Promise<void> {
+    if (!this.battleViewVisible) return;
+    switch (step.kind) {
+      case 'casterPose':
+        await this.showTacticPose(step.slot, 5);
+        return;
+      case 'caption': {
+        // 책략 이름 자막(`0x431c4c`, Caption_ShowCentered): 전투 화면 가운데 위(W/2, H/2−48). 최소 20틱, 그 뒤 1초가 지나거나 클릭하면 닫힌다.
+        this.initCaption();
+        const y = BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - 48;
+        this.captionText.text = step.text;
+        this.captionText.position.set(CANVAS_W / 2, y);
+        this.captionBg.clear().rect(CANVAS_W / 2 - 120, y - 24, 240, 48).fill({ color: 0x000000, alpha: 0.7 });
+        this.captionBg.visible = true;
+        this.captionText.visible = true;
+        try {
+          await sleep(step.minMs / devTimeScale);
+          const seq = this.clickSeq;
+          const until = performance.now() + 1000 / devTimeScale;
+          while (this.clickSeq === seq && performance.now() < until) await sleep(16);
+        } finally {
+          this.captionBg.visible = false;
+          this.captionText.visible = false;
+          this.captionText.position.set(CANVAS_W / 2, 160);
+        }
+        return;
+      }
+      case 'restore':
+        for (const slot of step.slots) this.battleFx.clearOverride(slot);
+        return;
+      case 'summonViewCenter': {
+        // 현무·백호(66·67): 맵 화면 가운데. 칸 단위 재생 함수라 가운데에 가장 가까운 칸으로 근사한다.
+        const g = this.battleGrid();
+        if (!g) return;
+        const cx = Math.floor((this.battleScroll.x + BATTLE_VIEW_W / 2) / CELL_PX);
+        const cy = Math.floor((this.battleScroll.y + BATTLE_VIEW_H / 2) / CELL_PX);
+        await this.battleFx.playSummon(cx, cy);
+        return;
+      }
+      case 'meff': {
+        // 화면에 보이는 대상마다 동시에 재생(`0x401fe8`), 표시 1 단계에서 반응 자세 + 칸 왼쪽 위 고정 숫자(`0x42459c` → `0x451ad1`).
+        const visible = step.hits.filter((h) => cellVisible(h.x, h.y, this.battleScroll, 0));
+        const delay = await this.battleFx.meffHitDelayMs(step.id);
+        const onHit = async (): Promise<void> => {
+          for (const h of step.hits) {
+            const anim = h.pose === 'hit' ? 3 : h.pose === 'cheer' ? 1 : h.pose === 'guard' ? 2 : null;
+            if (anim !== null) await this.showTacticPose(h.slot, anim);
+            if (h.value > 0) {
+              const color = h.mp ? this.battlePalColor(0x45, 0x60a5fa) : this.battlePalColor(0x12, 0xffffff);
+              const t = new Text({ text: String(h.value), style: new TextStyle({ fill: color, fontFamily, fontSize: 16, fontWeight: 'bold', stroke: { color: 0x000000, width: 3 } }) });
+              t.position.set(Math.floor((h.x * CELL_PX) / 8) * 8, h.y * CELL_PX);
+              this.battleFloatLayer.addChild(t);
+              this.tacticNumbers.push(t);
+            }
+          }
+        };
+        const plays = visible.map((h) => this.battleFx.playMeff(step.id, h.x, h.y));
+        const hit = (async () => {
+          if (delay !== null) await sleep(delay);
+          await onHit();
+        })();
+        await Promise.all([...plays, hit]);
+        return;
+      }
+      case 'clearNumbers':
+        this.clearTacticNumbers();
+        return;
+      case 'reveal':
+        this.scrollCellIntoView(step.x, step.y);
+        return;
+    }
+  }
+
+  // ---- 허자장 튜토리얼(0x10) 시연 — src/vm/battleTalk.ts runTutorial, map 노트 10절 ----
+
+  /** 튜토리얼 흰 테두리(`0x4bd390`)가 그려져 있는 동안 마우스 이동이 커서를 덮어쓰지 않게 막는다. */
+  private tutorialCursorLock = false;
+  private tutorialPanel: Container | null = null;
+
+  private clearTutorialPanel(): void {
+    if (!this.tutorialPanel) return;
+    this.tutorialPanel.destroy({ children: true });
+    this.tutorialPanel = null;
+  }
+
+  /** 흰 테두리(`0x4358c6`: 칸에 커서 표시 3 → 다시 그리기). 위 띠 칸 정보도 그 칸으로 바뀐다. */
+  private drawTutorialCursor(x: number, y: number): void {
+    this.battleHover = { x, y };
+    this.battleCursorGfx.clear().rect(x * CELL_PX + 1, y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: 0xffffff, width: 2 });
+    this.refreshBattleInfo();
+  }
+
+  async battleTutorial(step: TutorialDemo): Promise<void> {
+    const s = this.battleViewSession;
+    if (!s || !this.battleViewVisible) return;
+    const g = s.grid;
+    switch (step.kind) {
+      case 'cursor':
+        this.tutorialCursorLock = true;
+        this.drawTutorialCursor(step.x, step.y);
+        return;
+      case 'cursorOff':
+        this.tutorialCursorLock = false;
+        this.battleHover = null;
+        this.drawBattleCursor();
+        this.refreshBattleInfo();
+        return;
+      case 'unitInfo': {
+        // 정보 창(`0x4425ff`): 이 구현의 유닛 정보는 위 띠 칸 정보다 — 그 유닛 칸을 가리켜 띠를 그 유닛으로 채운다.
+        const u = s.units[step.slot];
+        if (u) this.drawTutorialCursor(u.x, u.y);
+        return;
+      }
+      case 'infoClose':
+        this.clearTutorialPanel();
+        return;
+      case 'moveRange': {
+        // 이동 범위: 조작할 수 있는 부대 = 청색, 아니면 녹색(튜토리얼 대사 「녹색이 되어 있는 부분」「청색으로」). 공격 범위 = 빨간 테두리.
+        const u = s.units[step.slot];
+        const range = s.moveRangeOf(step.slot);
+        if (!u || !range || !g) return;
+        const color = step.own ? 0x2060ff : 0x20b040;
+        const gfx = this.battleRangeGfx.clear();
+        for (const c of range.reachable) gfx.rect(c.x * CELL_PX, c.y * CELL_PX, CELL_PX, CELL_PX).fill({ color, alpha: 0.38 });
+        for (const c of attackCells(this.attackPatternOf(s, u), u.x, u.y, g.w, g.h)) {
+          gfx.rect(c.x * CELL_PX + 1, c.y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: 0xff2020, width: 2 });
+        }
+        return;
+      }
+      case 'rangeClear':
+        this.battleRangeGfx.clear();
+        return;
+      case 'actionMenu':
+        await this.showTutorialActionMenu(step.x, step.y);
+        return;
+      case 'terrainInfo':
+        this.showTutorialTerrainInfo(step.x, step.y);
+        return;
+    }
+  }
+
+  /** 행동 메뉴(`0x45dba0` → `0x46069a`)를 칸 옆에 띄우고, 플레이어가 아무 단추나 누르면 닫는다(튜토리얼은 결과를 버린다). */
+  private async showTutorialActionMenu(x: number, y: number): Promise<void> {
+    this.clearTutorialPanel();
+    const panel = new Container();
+    const labels = ['공격', '책략', '도구', '대기'];
+    labels.forEach((label, i) => {
+      const b = this.menuButton(label, 72, true);
+      b.position.set(0, i * 28);
+      panel.addChild(b);
+    });
+    const p = cellToStage(x, y, this.battleScroll);
+    let mx = p.x + CELL_PX + 4;
+    if (mx + 72 > CANVAS_W - 4) mx = p.x - 72 - 4;
+    const my = Math.min(Math.max(p.y, BATTLE_VIEW_Y + 4), BATTLE_VIEW_Y + BATTLE_VIEW_H - labels.length * 28 - 4);
+    panel.position.set(Math.max(4, mx), my);
+    panel.eventMode = 'static';
+    panel.cursor = 'pointer';
+    panel.hitArea = new Rectangle(0, 0, 72, labels.length * 28);
+    this.tutorialPanel = panel;
+    this.uiLayer.addChild(panel);
+    this.openModal();
+    try {
+      await new Promise<void>((resolve) => panel.once('pointertap', () => resolve()));
+      this.playSe(0, 1);
+    } finally {
+      this.closeModal();
+      this.clearTutorialPanel();
+    }
+  }
+
+  /** 지형 정보 창(`0x45774d`): 지형 이름, 회복 지형이면 회복률, 쓸 수 있는 책략 계통 4개(불·물·땅·바람, 못 쓰면 연한 색). */
+  private showTutorialTerrainInfo(x: number, y: number): void {
+    const s = this.battleViewSession;
+    const t = s?.terrainAt(x, y);
+    if (t === null || t === undefined) return;
+    this.clearTutorialPanel();
+    const panel = new Container();
+    const bg = new Graphics().rect(0, 0, 240, 88).fill({ color: 0x0b1540 }).stroke({ color: 0xffe08a, width: 2 });
+    // 회복 지형(`0x43eeed`): 18 성 25%, 19 관문·20 요새·22 병영 20%, 21 마을 15%.
+    const heal: Record<number, number> = { 18: 25, 19: 20, 20: 20, 21: 15, 22: 20 };
+    const name = new Text({ text: TERRAIN_NAMES[t] ?? '?', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
+    name.position.set(12, 8);
+    const note = new Text({ text: heal[t] ? `회복 ${heal[t]}%` : '', style: new TextStyle({ fill: 0x9cff9c, fontFamily, fontSize: 14 }) });
+    note.position.set(140, 12);
+    panel.addChild(bg, name, note);
+    const fam: [string, number][] = [['불', TacticEffect.Fire], ['물', TacticEffect.Water], ['땅', TacticEffect.Earth], ['바람', TacticEffect.Wind]];
+    fam.forEach(([label, eff], i) => {
+      const ok = terrainAllowsTarget(eff, t);
+      const box = new Graphics().rect(12 + i * 56, 44, 48, 32).fill({ color: ok ? 0x2a3a80 : 0x1a1a2e }).stroke({ color: ok ? 0xffe08a : 0x555566, width: 1 });
+      const txt = new Text({ text: label, style: new TextStyle({ fill: ok ? 0xffffff : 0x666677, fontFamily, fontSize: 15 }) });
+      txt.anchor.set(0.5);
+      txt.position.set(12 + i * 56 + 24, 60);
+      panel.addChild(box, txt);
+    });
+    panel.position.set(CANVAS_W / 2 - 120, BATTLE_VIEW_Y + 8);
+    this.tutorialPanel = panel;
+    this.uiLayer.addChild(panel);
   }
 
   /** 전투 시작 배너(0x5a, `0x44db19`): 원작은 맵을 훑은 뒤 배너 그림 2장 + 글자를 20틱 보인다. 여기서는 글자 배너 1초로 근사. */

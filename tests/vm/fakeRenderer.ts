@@ -2,7 +2,7 @@
 import type { DuelCommand } from '../../src/battle/duel.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../../src/vm/executor.js';
-import type { SceneRenderer } from '../../src/scene/renderer.js';
+import type { SceneRenderer, TacticFxStep, TutorialDemo } from '../../src/scene/renderer.js';
 
 export interface FakeRendererOptions {
   /** showChoice가 호출될 때마다 순서대로 돌려줄 0-based 선택 인덱스. */
@@ -257,6 +257,12 @@ export class FakeRenderer implements SceneRenderer {
   }
   battleHighlight(slot: number | null): void {
     this.log('battleHighlight', [slot]);
+  }
+  async battleTutorial(step: TutorialDemo): Promise<void> {
+    this.log('battleTutorial', [step]);
+  }
+  async battleTacticStep(step: TacticFxStep): Promise<void> {
+    this.log('battleTacticStep', [step]);
   }
 
   async duel(cmd: DuelCommand): Promise<void> {
