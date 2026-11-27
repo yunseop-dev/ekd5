@@ -344,11 +344,6 @@ export class BattleFxView {
     this.overrides.set(slot, { ...this.frameOverride(f, setIdx, movFrame), key: unitKey });
   }
 
-  /** 덮어쓴 모습을 지워 평소 모습으로 되돌린다(`0x441e2a` 다시 그리기). */
-  clearOverride(slot: number): void {
-    this.overrides.delete(slot);
-  }
-
   /** MEFF.E5[id] 의 표시 1 단계(명중 콜백)가 보이기 시작하는 시각(ms, 재생 시작 기준). 그런 단계가 없거나 못 읽으면 null. */
   async meffHitDelayMs(id: number): Promise<number | null> {
     await this.ensureLoaded();
