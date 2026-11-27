@@ -51,6 +51,7 @@ import {
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
 import { DuelView } from './duelView.js';
+import { marchSe } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
 import { currentWeatherKind, usableTacticIdsByWeather, weatherName, type WeatherChange } from '../battle/weather.js';
 import { targetAreaOf } from '../vm/battleMiscOps.js';
@@ -266,6 +267,7 @@ export class PixiRenderer implements SceneRenderer {
       sleep,
       playSe: (id, mode) => this.playSe(id, mode),
       log: (msg) => this.logUnimplemented(0x27, msg, -1),
+      clickSeq: () => this.clickSeq,
     });
     this.duelView = new DuelView(files, {
       sleep,
@@ -2398,7 +2400,12 @@ export class PixiRenderer implements SceneRenderer {
     this.updateBattleHud();
   }
 
-  /** 칸 경로를 따라 걷는 화면 연출(칸마다 4걸음 × 12px). 모델은 바꾸지 않는다. */
+  /**
+   * 칸 경로를 따라 걷는 화면 연출(칸마다 4걸음 × 12px). 모델은 바꾸지 않는다.
+   * 이동음(결함 4, `0x441634`→`0x4414fb`): objdump 로 호출부를 보면 칸 하나를 걷는 공용 루틴(스텝 루프, 한도 0x30=48px =
+   * CELL_PX)이 그 루프가 끝난 뒤 지형 구분 없는 병과 계열표(`0x4414fb`, duelPlan.ts marchSe)로 딱 한 번 호출한다 —
+   * 칸마다 한 번(걸음 4번마다 한 번이 아니라), 지형은 보지 않는다(duel 일기토 자세 2·3 은 따로 `0x441634` 로 지형도 본다).
+   */
   private async animateBattleWalk(slot: number, path: readonly { x: number; y: number }[]): Promise<void> {
     const v = this.battleUnitVisuals.get(slot);
     if (!v) return;
@@ -2406,11 +2413,14 @@ export class PixiRenderer implements SceneRenderer {
       v.anim = null;
       return;
     }
+    const classId = this.battleViewSession?.units[slot]?.classId;
+    const seId = classId !== undefined ? marchSe(classId) : null;
     let step = 0;
     for (let i = 1; i < path.length; i++) {
       const from = path[i - 1]!;
       const to = path[i]!;
       const dir = stepDirection(from.x, from.y, to.x, to.y) ?? 2;
+      if (seId !== null) this.playSe(seId, 1); // 추정: 원작은 칸을 다 걷고 나서 울리지만, 체감상 걷기 시작과 함께 울려도 차이가 없다.
       for (let k = 1; k <= 4; k++) {
         v.anim = { px: from.x * CELL_PX + ((to.x - from.x) * CELL_PX * k) / 4, py: from.y * CELL_PX + ((to.y - from.y) * CELL_PX * k) / 4, dir, step: step++ };
         await sleep(BATTLE_WALK_STEP_MS);
@@ -2596,6 +2606,9 @@ export class PixiRenderer implements SceneRenderer {
     if (caster) await this.battleUnitAnim(casterSlot, 5); // 책략 자세(무기/부채를 듦)
     await this.playTacticResult(result, tactic?.animation ?? null);
     await this.reportTacticLevelUps(result);
+    // 결함 3: 책략 자세·대상 쪽 UNIT_ANIM 덮어쓰기가 남지 않게 끝에서 한 번 지운다(s00-re 가 순서를 바꿔도 최소 변경으로 머지되게).
+    this.battleFx.clearOverride(casterSlot);
+    for (const t of result.targets) this.battleFx.clearOverride(t.slot);
   }
 
   /** 도구 사용 → 결과 표시 → 행동 끝. */
@@ -2657,6 +2670,10 @@ export class PixiRenderer implements SceneRenderer {
     if (target.hp <= 0) await this.battleUnitAnim(result.targetSlot, 0);
     if (result.attackerExp > 0) this.spawnBattleFloatText(attacker.x, attacker.y, `EXP+${result.attackerExp}`, 0x9effa0);
     if (result.counter) await this.playAttackResult(result.counter);
+    // 맞은 자세(SPC 3)·휘두른 자세(ATK)가 다음 공격/행동까지 그대로 남지 않게(결함 3): 공격자·대상 모두 여기서 지운다.
+    // 반격(재귀)도 위에서 끝났으니 양쪽 다 깨끗한 상태 — 사망(anim 0)으로 이미 지워졌어도 delete 는 멱등이라 안전.
+    this.battleFx.clearOverride(result.attackerSlot);
+    this.battleFx.clearOverride(result.targetSlot);
   }
 
   /** 책략 결과를 보여준다: 대상마다 MEFF 재생 + 수치. meffId=null 이면 수치만. */
@@ -2788,6 +2805,7 @@ export class PixiRenderer implements SceneRenderer {
           const slot = ui.pendingWait;
           ui.pendingWait = null;
           session.markActionDone(slot);
+          this.battleFx.clearOverride(slot); // 결함 3 안전망: 행동이 끝난 유닛은 UNIT_ANIM 덮어쓰기를 남기지 않는다.
           await controls.unitActionDone();
           if (controls.ended) break;
           ui.mode = 'idle';
@@ -2852,7 +2870,8 @@ export class PixiRenderer implements SceneRenderer {
           const tactic = session.getTactics()[result.tacticId];
           await this.playTacticCast(result.casterSlot, center, tactic, result);
         },
-        onUnitActed: async () => {
+        onUnitActed: async (slot) => {
+          this.battleFx.clearOverride(slot); // 결함 3 안전망: AI 도 행동이 끝나면 UNIT_ANIM 덮어쓰기를 지운다.
           if (!this.battleAiFastForward && this.battleViewVisible) await sleep(150 / devTimeScale);
           await controls.unitActionDone();
         },
@@ -3042,7 +3061,11 @@ export class PixiRenderer implements SceneRenderer {
 
 const DEFAULT_PAL: RGB[] = new Array(256).fill([0, 0, 0]) as RGB[];
 
-/** UNIT_ANIM 덮어쓰기를 지울지 판단하는 유닛 모습 열쇠(방향·상태이상·HP·칸). */
-function battleUnitKey(u: { dir: number; ailments: number; hp: number; x: number; y: number }): string {
-  return `${u.dir}:${u.ailments}:${u.hp}:${u.x},${u.y}`;
+/**
+ * UNIT_ANIM 덮어쓰기를 지울지 판단하는 유닛 모습 열쇠(방향·상태이상·HP·칸·행동 끝 여부).
+ * actionDone 을 넣은 것은 안전망 — playAttackResult/playTacticCast 끝의 clearOverride 호출이
+ * 빠진 경로가 있어도 markActionDone 뒤에는 키가 바뀌어 다음 프레임에 override() 가 저절로 지운다.
+ */
+export function battleUnitKey(u: { dir: number; ailments: number; hp: number; x: number; y: number; actionDone: boolean }): string {
+  return `${u.dir}:${u.ailments}:${u.hp}:${u.x},${u.y}:${u.actionDone ? 1 : 0}`;
 }
