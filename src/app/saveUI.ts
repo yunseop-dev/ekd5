@@ -61,7 +61,14 @@ export function mountSaveUI(root: HTMLElement, state: GameState, availability: S
   let importTargetIndex = 0;
 
   function render(): void {
-    statusEl.textContent = availability.safe ? '지금 저장할 수 있음' : `지금은 저장할 수 없음 — ${availability.reason}`;
+    // 전투 중 저장(과제 g5-26 보강)은 safe=true지만 reason에 "불러오면 처음부터 다시 시작"이 담겨 있다 —
+    // 그 경우에만 상태줄에 덧붙여 사용자가 알고 저장하게 한다(다른 안전 상태는 reason이 UI 문구로 어색해
+    // 그대로 보여주지 않는다, saveAvailability.ts).
+    statusEl.textContent = availability.safe
+      ? availability.reason.includes('전투 중')
+        ? `지금 저장할 수 있음 — ${availability.reason}`
+        : '지금 저장할 수 있음'
+      : `지금은 저장할 수 없음 — ${availability.reason}`;
     slotsEl.innerHTML = '';
     const slots = loadSlots();
     for (let i = 0; i < SAVE_SLOT_COUNT; i++) {
