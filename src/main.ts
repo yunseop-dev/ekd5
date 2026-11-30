@@ -127,6 +127,12 @@ async function main(): Promise<void> {
       battleMenuButtons: () => renderer.debugBattleMenuButtons(),
       /** 지금 아래 띠 안내 문구(선택 실패 사유 확인용). */
       battleNotice: () => renderer.debugBattleNotice(),
+      /** 배속을 즉시 바꾼다(브라우저 확인용 — 짧게 보이는 연출을 느리게 보려고 임시로 쓴다). */
+      setSpeed: (n: number) => setDevTimeScale(n),
+      /** 승리 목표 창(SHOW_CONDITIONS_WND 0x1a)이 보이는지(사용자 보고 4·5 확인용). */
+      conditionsWindow: () => renderer.debugConditionsWindow(),
+      /** 유닛 정보 창이 보이는지(사용자 보고 9 확인용). */
+      unitInfoPanel: () => renderer.debugUnitInfoPanel(),
       /** state.battle 과 렌더러가 실제로 쓰는 세션이 같은 객체인지(진단용). */
       battleSessionsMatch: () => renderer.debugBattleSessionsMatch(),
       /** Playwright 등에서 저장/안전 여부를 UI 클릭 없이 바로 확인할 때. */
