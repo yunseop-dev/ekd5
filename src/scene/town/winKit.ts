@@ -1,0 +1,615 @@
+// 원작 마을 대화상자(Win32 DIALOGEX, 굴림체 9pt)를 Pixi 로 흉내 내는 작은 위젯 모음.
+// 좌표는 대화상자 단위(DLU)로 받는다 — 굴림체 9pt 의 대화상자 기준 단위가 가로 6px·세로 12px 이라
+// 1 DLU = 가로 1.5px·세로 1.5px 이다(가로 = 평균 글자폭 6 ÷ 4, 세로 = 글자 높이 12 ÷ 8) [확인: EKD5.EXE RT_DIALOG
+// 236/327/328/329 의 글꼴 항목 "굴림체 9pt", 출진 대화상자의 실제 패널 크기 400×296(0x48f8b8)과 DLU 환산이 맞다].
+// 색은 Windows 95 기본 3D 색(버튼 면 C0C0C0, 밝은 테두리 FFFFFF, 그림자 808080, 제목 막대 000080).
+import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
+
+export const DLU_X = 1.5;
+export const DLU_Y = 1.5;
+export const dx = (v: number): number => Math.round(v * DLU_X);
+export const dy = (v: number): number => Math.round(v * DLU_Y);
+
+export const C = {
+  face: 0xc0c0c0,
+  light: 0xffffff,
+  shadow: 0x808080,
+  dark: 0x000000,
+  title: 0x000080,
+  titleText: 0xffffff,
+  text: 0x000000,
+  disabled: 0x808080,
+  window: 0xffffff,
+  select: 0x000080,
+  selectText: 0xffffff,
+} as const;
+
+export const WIN_FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
+export const TITLE_H = 18;
+
+export function textStyle(color: number = C.text, size = 12, bold = false): TextStyle {
+  return new TextStyle({ fill: color, fontFamily: WIN_FONT, fontSize: size, fontWeight: bold ? 'bold' : 'normal' });
+}
+
+export function label(text: string, x: number, y: number, opts: { color?: number; align?: 'left' | 'right' | 'center'; w?: number; size?: number; bold?: boolean } = {}): Text {
+  const t = new Text({ text, style: textStyle(opts.color ?? C.text, opts.size ?? 12, opts.bold ?? false) });
+  t.resolution = 2;
+  const align = opts.align ?? 'left';
+  if (align === 'left') t.position.set(x, y);
+  else if (align === 'right') {
+    t.anchor.set(1, 0);
+    t.position.set(x + (opts.w ?? 0), y);
+  } else {
+    t.anchor.set(0.5, 0);
+    t.position.set(x + (opts.w ?? 0) / 2, y);
+  }
+  return t;
+}
+
+/** 볼록(raised) 3D 테두리. */
+export function raised(g: Graphics, x: number, y: number, w: number, h: number, fill: number = C.face): Graphics {
+  g.rect(x, y, w, h).fill(fill);
+  g.moveTo(x, y + h - 1).lineTo(x, y).lineTo(x + w - 1, y).stroke({ color: C.light, width: 1, alignment: 0 });
+  g.moveTo(x + w - 1, y).lineTo(x + w - 1, y + h - 1).lineTo(x, y + h - 1).stroke({ color: C.dark, width: 1, alignment: 0 });
+  g.moveTo(x + w - 2, y + 1).lineTo(x + w - 2, y + h - 2).lineTo(x + 1, y + h - 2).stroke({ color: C.shadow, width: 1, alignment: 0 });
+  return g;
+}
+
+/** 오목(sunken) 3D 테두리(SS_SUNKEN 정적 컨트롤·리스트 뷰 바깥). */
+export function sunken(g: Graphics, x: number, y: number, w: number, h: number, fill?: number): Graphics {
+  if (fill !== undefined) g.rect(x, y, w, h).fill(fill);
+  g.moveTo(x, y + h - 1).lineTo(x, y).lineTo(x + w - 1, y).stroke({ color: C.shadow, width: 1, alignment: 0 });
+  g.moveTo(x + w - 1, y).lineTo(x + w - 1, y + h - 1).lineTo(x, y + h - 1).stroke({ color: C.light, width: 1, alignment: 0 });
+  return g;
+}
+
+/** 그룹 상자(BS_GROUPBOX): 홈 파인 테두리 + 왼쪽 위 제목. */
+export function groupBox(parent: Container, x: number, y: number, w: number, h: number, title: string): void {
+  const g = new Graphics();
+  const top = y + 6;
+  g.rect(x, top, w - 1, h - 7).stroke({ color: C.shadow, width: 1, alignment: 0 });
+  g.rect(x + 1, top + 1, w - 1, h - 7).stroke({ color: C.light, width: 1, alignment: 0 });
+  parent.addChild(g);
+  if (title) {
+    const t = label(title, x + 8, y - 1);
+    const bg = new Graphics().rect(x + 6, y, t.width + 4, 13).fill(C.face);
+    parent.addChild(bg, t);
+  }
+}
+
+export interface Win {
+  root: Container;
+  body: Container;
+  /** 본문(제목 막대 아래) 크기(px). */
+  w: number;
+  h: number;
+  destroy(): void;
+}
+
+/** 모달 창: 화면을 살짝 어둡게 덮고 가운데에 제목 막대 + 회색 본문(DLU 크기)을 그린다. */
+export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: number, screenW = 640, screenH = 480): Win {
+  const w = dx(wDlu);
+  const h = dy(hDlu);
+  const root = new Container();
+  const veil = new Graphics().rect(0, 0, screenW, screenH).fill({ color: 0x000000, alpha: 0.25 });
+  veil.eventMode = 'static'; // 뒤(마을 화면) 클릭을 막는다
+  root.addChild(veil);
+  const frameW = w + 6;
+  const frameH = h + TITLE_H + 6;
+  const fx = Math.max(0, Math.round((screenW - frameW) / 2));
+  const fy = Math.max(0, Math.round((screenH - frameH) / 2));
+  const frame = new Container();
+  frame.position.set(fx, fy);
+  const g = raised(new Graphics(), 0, 0, frameW, frameH);
+  g.rect(3, 3, frameW - 6, TITLE_H - 1).fill(C.title);
+  frame.addChild(g);
+  if (title) frame.addChild(label(title, 6, 4, { color: C.titleText, bold: true }));
+  const body = new Container();
+  body.position.set(3, 3 + TITLE_H);
+  frame.addChild(body);
+  root.addChild(frame);
+  stage.addChild(root);
+  return {
+    root,
+    body,
+    w,
+    h,
+    destroy: () => root.destroy({ children: true }),
+  };
+}
+
+export interface Button {
+  view: Container;
+  setEnabled(v: boolean): void;
+  setText(t: string): void;
+}
+
+/** 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. */
+export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void): Button {
+  const view = new Container();
+  view.position.set(x, y);
+  const g = new Graphics();
+  const t = label(text, 0, Math.round((h - 13) / 2), { align: 'center', w });
+  let enabled = true;
+  const draw = (pressed: boolean): void => {
+    g.clear();
+    if (pressed) sunken(g, 0, 0, w, h, C.face).rect(1, 1, w - 2, h - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
+    else raised(g, 0, 0, w, h);
+  };
+  draw(false);
+  view.addChild(g, t);
+  view.eventMode = 'static';
+  view.cursor = 'pointer';
+  view.hitArea = new Rectangle(0, 0, w, h);
+  view.on('pointerdown', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    if (enabled) draw(true);
+  });
+  view.on('pointerupoutside', () => draw(false));
+  view.on('pointerup', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    draw(false);
+    if (enabled) onClick();
+  });
+  parent.addChild(view);
+  return {
+    view,
+    setEnabled(v: boolean) {
+      enabled = v;
+      t.style.fill = v ? C.text : C.disabled;
+      view.cursor = v ? 'pointer' : 'default';
+    },
+    setText(s: string) {
+      t.text = s;
+    },
+  };
+}
+
+/** 진행 막대(원작 장수 정보의 SS_SUNKEN 막대 1376~1386). ratio 0~1. */
+export function bar(parent: Container, x: number, y: number, w: number, h: number, ratio: number, color: number): Graphics {
+  const g = new Graphics();
+  sunken(g, x, y, w, h, C.window);
+  const fill = Math.max(0, Math.min(1, ratio));
+  if (fill > 0) g.rect(x + 1, y + 1, Math.max(1, Math.round((w - 2) * fill)), h - 2).fill(color);
+  parent.addChild(g);
+  return g;
+}
+
+// ---- 리스트 뷰(SysListView32, 보고서 보기) ----
+
+export interface ListColumn {
+  title: string;
+  width: number;
+  align?: 'left' | 'right' | 'center';
+}
+
+export interface ListRow<T> {
+  cells: string[];
+  /** 0번 칸 왼쪽의 16×16 아이콘(원작 ItemIcon.dll 작은 그림, 이미지 목록 0x49d590). */
+  icon?: Promise<Texture | null> | null;
+  /** 칸별 글자색(없으면 검정). 원작은 금이 모자란 상품의 가격 등을 회색으로 칠한다(0x469aaf). */
+  colors?: (number | undefined)[];
+  data: T;
+}
+
+export interface ListView<T> {
+  view: Container;
+  setRows(rows: ListRow<T>[]): void;
+  selected(): T | null;
+  selectedIndex(): number;
+  select(index: number): void;
+}
+
+const ROW_H = 17;
+const HEAD_H = 17;
+const SCROLL_W = 16;
+
+/**
+ * 보고서 형식 리스트 뷰. 단일 클릭 = 선택(onSelect), 더블클릭 또는 선택된 줄을 다시 클릭 = 실행(onActivate).
+ * 원작 열 너비 = LVM_GETSTRINGWIDTH(표본 문자열) + 여백(`0x468e7b`) — 호출 쪽이 넘긴다.
+ */
+export function listView<T>(
+  parent: Container,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  columns: ListColumn[],
+  handlers: { onSelect?: (row: T | null) => void; onActivate?: (row: T) => void } = {},
+): ListView<T> {
+  const view = new Container();
+  view.position.set(x, y);
+  const frame = new Graphics();
+  sunken(frame, 0, 0, w, h, C.window);
+  frame.rect(1, 1, w - 2, h - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
+  view.addChild(frame);
+  const innerW = w - 4;
+  const header = new Container();
+  header.position.set(2, 2);
+  let cx = 0;
+  for (const col of columns) {
+    const hg = raised(new Graphics(), cx, 0, col.width, HEAD_H);
+    header.addChild(hg, label(col.title, cx + 4, 2, { align: col.align === 'right' ? 'right' : 'left', w: col.width - 8 }));
+    cx += col.width;
+  }
+  if (cx < innerW) header.addChild(raised(new Graphics(), cx, 0, innerW - cx, HEAD_H));
+  // 열 너비 합이 목록보다 넓으면 원작 리스트 뷰처럼 가로 스크롤 막대가 생긴다(도구상 목록 189 DLU 등).
+  const totalW = cx;
+  const hScroll = totalW > innerW;
+  let left = 0;
+  const headerMask = new Graphics().rect(2, 2, innerW, HEAD_H).fill(0xffffff);
+  header.mask = headerMask;
+  view.addChild(header, headerMask);
+  const bodyH = h - 4 - HEAD_H - (hScroll ? SCROLL_W : 0);
+  const rowsLayer = new Container();
+  rowsLayer.position.set(2, 2 + HEAD_H);
+  const rowsMask = new Graphics().rect(2, 2 + HEAD_H, innerW, bodyH).fill(0xffffff);
+  rowsLayer.mask = rowsMask;
+  view.addChild(rowsLayer, rowsMask);
+  const scrollG = new Graphics();
+  view.addChild(scrollG);
+
+  let rows: ListRow<T>[] = [];
+  let sel = -1;
+  let top = 0;
+  const visible = Math.max(1, Math.floor(bodyH / ROW_H));
+  let lastClick = { index: -1, at: 0 };
+
+  const render = (): void => {
+    for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
+    header.x = 2 - left;
+    rowsLayer.x = 2 - left;
+    const needScroll = rows.length > visible;
+    const rowW = needScroll ? innerW - SCROLL_W : innerW;
+    for (let i = top; i < Math.min(rows.length, top + visible); i++) {
+      const r = rows[i]!;
+      const rc = new Container();
+      rc.position.set(0, (i - top) * ROW_H);
+      const isSel = i === sel;
+      let colX = 0;
+      columns.forEach((col, ci) => {
+        let tx = colX + 3;
+        if (ci === 0 && r.icon !== undefined) {
+          const sp = new Sprite();
+          sp.position.set(colX + 2, 0);
+          sp.width = 16;
+          sp.height = 16;
+          rc.addChild(sp);
+          void r.icon?.then((tex) => {
+            if (tex && !sp.destroyed) {
+              sp.texture = tex;
+              sp.width = 16;
+              sp.height = 16;
+            }
+          });
+          tx = colX + 2 + 17;
+        }
+        const text = r.cells[ci] ?? '';
+        if (isSel && ci === 0) {
+          const tw = Math.min(col.width - (tx - colX), textWidth(text) + 4);
+          rc.addChild(new Graphics().rect(tx - 2, 0, tw, ROW_H - 1).fill(C.select));
+        }
+        const color = isSel && ci === 0 ? C.selectText : (r.colors?.[ci] ?? C.text);
+        const t = label(text, tx, 2, { color, align: col.align === 'right' ? 'right' : col.align === 'center' ? 'center' : 'left', w: col.width - (tx - colX) - 4 });
+        rc.addChild(t);
+        colX += col.width;
+      });
+      rc.eventMode = 'static';
+      rc.cursor = 'pointer';
+      rc.hitArea = new Rectangle(left, 0, rowW, ROW_H);
+      const idx = i;
+      rc.on('pointertap', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        const now = performance.now();
+        const again = sel === idx && lastClick.index === idx;
+        const dbl = lastClick.index === idx && now - lastClick.at < 400;
+        lastClick = { index: idx, at: now };
+        if (sel !== idx) {
+          sel = idx;
+          render();
+          handlers.onSelect?.(rows[idx]!.data);
+        }
+        if ((dbl || again) && handlers.onActivate) handlers.onActivate(rows[idx]!.data);
+      });
+      rowsLayer.addChild(rc);
+    }
+    scrollG.clear();
+    if (needScroll) {
+      const sx = 2 + innerW - SCROLL_W;
+      const sy = 2 + HEAD_H;
+      scrollG.rect(sx, sy, SCROLL_W, bodyH).fill(0xe0e0e0);
+      raised(scrollG, sx, sy, SCROLL_W, SCROLL_W);
+      raised(scrollG, sx, sy + bodyH - SCROLL_W, SCROLL_W, SCROLL_W);
+      const track = bodyH - SCROLL_W * 2;
+      const thumbH = Math.max(10, Math.round((track * visible) / rows.length));
+      const maxTop = rows.length - visible;
+      const thumbY = sy + SCROLL_W + Math.round(((track - thumbH) * top) / Math.max(1, maxTop));
+      raised(scrollG, sx, thumbY, SCROLL_W, thumbH);
+      // 화살표
+      scrollG.poly([sx + 4, sy + 10, sx + 12, sy + 10, sx + 8, sy + 5]).fill(C.dark);
+      scrollG.poly([sx + 4, sy + bodyH - 10, sx + 12, sy + bodyH - 10, sx + 8, sy + bodyH - 5]).fill(C.dark);
+    }
+    if (hScroll) {
+      const hx = 2;
+      const hy = 2 + HEAD_H + bodyH;
+      const hw = innerW - (needScroll ? SCROLL_W : 0);
+      scrollG.rect(hx, hy, hw, SCROLL_W).fill(0xe0e0e0);
+      raised(scrollG, hx, hy, SCROLL_W, SCROLL_W);
+      raised(scrollG, hx + hw - SCROLL_W, hy, SCROLL_W, SCROLL_W);
+      const track = hw - SCROLL_W * 2;
+      const thumbW = Math.max(10, Math.round((track * innerW) / totalW));
+      const maxLeft = totalW - innerW;
+      raised(scrollG, hx + SCROLL_W + Math.round(((track - thumbW) * left) / Math.max(1, maxLeft)), hy, thumbW, SCROLL_W);
+      scrollG.poly([hx + 10, hy + 4, hx + 10, hy + 12, hx + 5, hy + 8]).fill(C.dark);
+      scrollG.poly([hx + hw - 10, hy + 4, hx + hw - 10, hy + 12, hx + hw - 5, hy + 8]).fill(C.dark);
+    }
+  };
+  const scrollX = (n: number): void => {
+    const next = Math.max(0, Math.min(Math.max(0, totalW - innerW), left + n));
+    if (next !== left) {
+      left = next;
+      render();
+    }
+  };
+  const scrollBy = (n: number): void => {
+    const maxTop = Math.max(0, rows.length - visible);
+    const next = Math.max(0, Math.min(maxTop, top + n));
+    if (next !== top) {
+      top = next;
+      render();
+    }
+  };
+  scrollG.eventMode = 'static';
+  scrollG.on('pointertap', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    const local = view.toLocal(e.global);
+    const sy = 2 + HEAD_H;
+    if (hScroll && local.y >= sy + bodyH) {
+      scrollX(local.x < 2 + innerW / 2 ? -40 : 40);
+      return;
+    }
+    if (local.y < sy + SCROLL_W) scrollBy(-1);
+    else if (local.y > sy + bodyH - SCROLL_W) scrollBy(1);
+    else scrollBy(local.y < sy + bodyH / 2 ? -visible : visible);
+  });
+  view.eventMode = 'static';
+  view.on('wheel', (e: FederatedWheelEvent) => {
+    e.stopPropagation();
+    if (hScroll && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) scrollX((e.deltaX || e.deltaY) > 0 ? 40 : -40);
+    else scrollBy(e.deltaY > 0 ? 3 : -3);
+  });
+  parent.addChild(view);
+  render();
+  return {
+    view,
+    setRows(next: ListRow<T>[]) {
+      rows = next;
+      if (sel >= rows.length) sel = rows.length - 1;
+      top = Math.max(0, Math.min(top, rows.length - visible));
+      render();
+    },
+    selected: () => (sel >= 0 ? (rows[sel]?.data ?? null) : null),
+    selectedIndex: () => sel,
+    select(index: number) {
+      sel = index;
+      render();
+      handlers.onSelect?.(sel >= 0 ? (rows[sel]?.data ?? null) : null);
+    },
+  };
+}
+
+/** 굴림체 9pt 의 대략 폭: 한글·전각 12px, 그 밖 6px(고정폭). 열 너비 계산(LVM_GETSTRINGWIDTH 대용)에 쓴다. */
+export function textWidth(s: string): number {
+  let w = 0;
+  for (const ch of s) w += ch.charCodeAt(0) > 0x7f ? 12 : 6;
+  return w;
+}
+
+// ---- 탭(SysTabControl32) ----
+
+export interface Tabs {
+  view: Container;
+  active(): number;
+  setActive(i: number): void;
+}
+
+export function tabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], onChange: (i: number) => void): Tabs {
+  const view = new Container();
+  view.position.set(x, y);
+  const g = new Graphics();
+  view.addChild(g);
+  const heads = new Container();
+  view.addChild(heads);
+  let act = 0;
+  const TAB_H = 18;
+  const draw = (): void => {
+    g.clear();
+    raised(g, 0, TAB_H, w, h - TAB_H);
+    for (const c of heads.removeChildren()) c.destroy({ children: true });
+    let tx = 2;
+    titles.forEach((title, i) => {
+      const tw = textWidth(title) + 16;
+      const isAct = i === act;
+      const hc = new Container();
+      hc.position.set(isAct ? tx - 2 : tx, isAct ? 0 : 2);
+      const hg = new Graphics();
+      const hh = isAct ? TAB_H + 1 : TAB_H - 2;
+      const ww = isAct ? tw + 4 : tw;
+      hg.rect(0, 0, ww, hh).fill(C.face);
+      hg.moveTo(0, hh).lineTo(0, 0).lineTo(ww - 1, 0).stroke({ color: C.light, width: 1, alignment: 0 });
+      hg.moveTo(ww - 1, 0).lineTo(ww - 1, hh).stroke({ color: C.dark, width: 1, alignment: 0 });
+      hc.addChild(hg, label(title, 8 + (isAct ? 2 : 0), 3));
+      hc.eventMode = 'static';
+      hc.cursor = 'pointer';
+      hc.hitArea = new Rectangle(0, 0, ww, hh);
+      hc.on('pointertap', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        if (act !== i) {
+          act = i;
+          draw();
+          onChange(i);
+        }
+      });
+      heads.addChild(hc);
+      tx += tw;
+    });
+  };
+  draw();
+  parent.addChild(view);
+  return {
+    view,
+    active: () => act,
+    setActive(i: number) {
+      act = i;
+      draw();
+    },
+  };
+}
+
+// ---- 콤보 상자(CBS_DROPDOWNLIST) ----
+
+export interface Combo {
+  view: Container;
+  setIndex(i: number): void;
+}
+
+export function combo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: string[], index: number, onChange: (i: number) => void): Combo {
+  const view = new Container();
+  view.position.set(x, y);
+  const H = 20;
+  const g = new Graphics();
+  sunken(g, 0, 0, w, H, C.window);
+  raised(g, w - 17, 2, 15, H - 4);
+  g.poly([w - 13, 8, w - 6, 8, w - 9.5, 12]).fill(C.dark);
+  const t = label(items[index] ?? '', 4, 3);
+  view.addChild(g, t);
+  view.eventMode = 'static';
+  view.cursor = 'pointer';
+  view.hitArea = new Rectangle(0, 0, w, H);
+  let cur = index;
+  let popup: Container | null = null;
+  const close = (): void => {
+    popup?.destroy({ children: true });
+    popup = null;
+  };
+  view.on('pointertap', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    if (popup) {
+      close();
+      return;
+    }
+    const p = new Container();
+    const pos = overlayHost.toLocal(view.toGlobal({ x: 0, y: H }));
+    p.position.set(pos.x, pos.y);
+    const rowH = 16;
+    const n = Math.min(items.length, 14);
+    const pg = new Graphics().rect(0, 0, w, n * rowH + 2).fill(C.window).stroke({ color: C.dark, width: 1, alignment: 0 });
+    p.addChild(pg);
+    let start = Math.max(0, Math.min(cur - Math.floor(n / 2), items.length - n));
+    const drawRows = (): void => {
+      for (const c of p.children.slice(1)) c.destroy({ children: true });
+      for (let i = start; i < start + n; i++) {
+        const rc = new Container();
+        rc.position.set(1, 1 + (i - start) * rowH);
+        if (i === cur) rc.addChild(new Graphics().rect(0, 0, w - 2, rowH).fill(C.select));
+        rc.addChild(label(items[i] ?? '', 3, 1, { color: i === cur ? C.selectText : C.text }));
+        rc.eventMode = 'static';
+        rc.cursor = 'pointer';
+        rc.hitArea = new Rectangle(0, 0, w - 2, rowH);
+        const idx = i;
+        rc.on('pointertap', (ev: FederatedPointerEvent) => {
+          ev.stopPropagation();
+          close();
+          if (idx !== cur) {
+            cur = idx;
+            t.text = items[cur] ?? '';
+            onChange(cur);
+          }
+        });
+        p.addChild(rc);
+      }
+    };
+    drawRows();
+    p.eventMode = 'static';
+    p.on('wheel', (ev: FederatedWheelEvent) => {
+      ev.stopPropagation();
+      start = Math.max(0, Math.min(items.length - n, start + (ev.deltaY > 0 ? 2 : -2)));
+      drawRows();
+    });
+    overlayHost.addChild(p);
+    popup = p;
+  });
+  parent.addChild(view);
+  return {
+    view,
+    setIndex(i: number) {
+      cur = i;
+      t.text = items[cur] ?? '';
+    },
+  };
+}
+
+// ---- 확인·수량 입력 상자 ----
+
+/** "구입해도 좋습니까?" 같은 예/아니오 상자(원작 MessageBox). true = 예. */
+export function confirmBox(stage: Container, title: string, message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const lines = message.split('\n');
+    const wPx = Math.max(200, ...lines.map((l) => textWidth(l) + 70));
+    const win = makeWindow(stage, title, wPx / DLU_X, (lines.length * 16 + 56) / DLU_Y);
+    win.root.children[0]!.alpha = 0; // 바깥 덮개는 투명(이미 한 겹 덮여 있다)
+    const icon = new Graphics().circle(22, 20, 12).fill(0x0000ff);
+    win.body.addChild(icon, label('?', 22, 12, { color: 0xffffff, bold: true, align: 'center', w: 0, size: 14 }));
+    lines.forEach((l, i) => win.body.addChild(label(l, 46, 12 + i * 16)));
+    const by = win.h - 30;
+    const done = (v: boolean): void => {
+      win.destroy();
+      resolve(v);
+    };
+    button(win.body, Math.round(win.w / 2) - 80, by, 72, 22, '예', () => done(true));
+    button(win.body, Math.round(win.w / 2) + 8, by, 72, 22, '아니오', () => done(false));
+  });
+}
+
+/** 알림(확인 단추 하나). */
+export function alertBox(stage: Container, title: string, message: string): Promise<void> {
+  return new Promise((resolve) => {
+    const wPx = Math.max(180, textWidth(message) + 60);
+    const win = makeWindow(stage, title, wPx / DLU_X, 70 / DLU_Y);
+    win.root.children[0]!.alpha = 0;
+    win.body.addChild(label(message, 20, 12));
+    button(win.body, Math.round(win.w / 2) - 36, win.h - 30, 72, 22, '확인', () => {
+      win.destroy();
+      resolve();
+    });
+  });
+}
+
+/**
+ * 수치 입력(대화상자 320 「수치 입력」: "구입수 ( %d - %d ):" + 편집칸 + 위아래 단추 + OK/취소) [확인: 리소스].
+ * 취소면 null.
+ */
+export function quantityBox(stage: Container, prompt: string, min: number, max: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const win = makeWindow(stage, '수치 입력', 131, 53);
+    win.root.children[0]!.alpha = 0;
+    let v = min;
+    win.body.addChild(label(prompt, dx(7), dy(11)));
+    const box = new Graphics();
+    sunken(box, dx(81), dy(7), dx(29), dy(16), C.window);
+    const vt = label(String(v), dx(81) + 4, dy(7) + 5, { align: 'right', w: dx(29) - 8 });
+    win.body.addChild(box, vt);
+    const set = (n: number): void => {
+      v = Math.max(min, Math.min(max, n));
+      vt.text = String(v);
+    };
+    button(win.body, dx(111), dy(7), dx(12), dy(8), '▲', () => set(v + 1));
+    button(win.body, dx(111), dy(15), dx(12), dy(8), '▼', () => set(v - 1));
+    const done = (r: number | null): void => {
+      win.destroy();
+      resolve(r);
+    };
+    button(win.body, dx(12), dy(31), dx(50), dy(14), 'OK', () => done(v));
+    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null));
+  });
+}

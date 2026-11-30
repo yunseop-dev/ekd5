@@ -1,0 +1,185 @@
+// 구입(327)·매각(329)·장비(328) 대화상자의 목록 줄 만들기. 순수 함수(화면은 scene/town/shopScreen.ts·equipScreen.ts).
+// 근거: 아이템 목록 클래스의 열 머리(`0x46851c`)·열 너비(`0x468e7b`)·칸 글자(`0x469736`)·목록 채우기(`0x468af9` 무기상,
+// `0x468c53` 도구상, `0x468749`/`0x4688ac` 창고) — ekd5-scene-notes.md 9.10.
+import type { GameState } from '../vm/state.js';
+import { bagCount, bagLevels, personClassId } from './inventory.js';
+import { buyPrice, canPersonClassEquip, itemKind, maxEquipLevel, sellPrice } from './items.js';
+import { rosterIds } from './personSheet.js';
+import { itemAttrName, itemEffectText, itemEfficacyName, shopStock } from './shop.js';
+
+/** 열 종류 13개(`0x46851c` 점프표 0x468715 순서) [확인]. */
+export type ColumnKind = 'name' | 'lv' | 'exp' | 'attr' | 'efficacy' | 'effect' | 'price' | 'total' | 'equip' | 'sell' | 'special' | 'stock' | 'owner';
+
+export interface ColumnDef {
+  kind: ColumnKind;
+  title: string;
+  width: number;
+  align: 'left' | 'right' | 'center';
+}
+
+/**
+ * 열 정의. 너비 = 표본 문자열 폭(굴림체 9pt, 한글 12px·그 밖 6px) + 여백(`0x468e7b`) [확인]:
+ * 이름 "도구명 글자수"+23, Lv "Lv"+12, Exp "MAX"+10, 속성 "속성"+12, 효능 "매턴 방어구Exp획득"+12, 나머지 2글자 제목+12,
+ * 특수효과 "특수효과"+12, 소유자 "소유자"+12. 정렬은 LVCOLUMN.fmt([ebp-0x30]) 0 왼쪽·1 오른쪽·2 가운데.
+ */
+export const COLUMNS: Record<ColumnKind, ColumnDef> = {
+  name: { kind: 'name', title: '이름', width: 101, align: 'left' },
+  lv: { kind: 'lv', title: 'Lv', width: 24, align: 'right' },
+  exp: { kind: 'exp', title: 'Exp', width: 28, align: 'right' },
+  attr: { kind: 'attr', title: '속성', width: 36, align: 'center' },
+  efficacy: { kind: 'efficacy', title: '효능', width: 120, align: 'center' },
+  effect: { kind: 'effect', title: '효과', width: 36, align: 'right' },
+  price: { kind: 'price', title: '가격', width: 36, align: 'right' },
+  total: { kind: 'total', title: '총수', width: 36, align: 'right' },
+  equip: { kind: 'equip', title: '장비', width: 36, align: 'center' },
+  sell: { kind: 'sell', title: '판매가', width: 36, align: 'right' },
+  special: { kind: 'special', title: '특수효과', width: 60, align: 'center' },
+  stock: { kind: 'stock', title: '재고', width: 36, align: 'right' },
+  owner: { kind: 'owner', title: '소유자', width: 48, align: 'center' },
+};
+
+/** 목록별 열 구성(`0x465cd1` 호출부) [확인]. */
+export const LIST_COLUMNS = {
+  /** 구입 — 무기상(`0x46a7cc`): 이름·속성·장비·효과·재고·총수·가격 */
+  buyWeapons: ['name', 'attr', 'equip', 'effect', 'stock', 'total', 'price'],
+  /** 구입 — 도구상(`0x46ab72`): 이름·효능·효과·재고·가격 */
+  buyTools: ['name', 'efficacy', 'effect', 'stock', 'price'],
+  /** 매각 — 무기(`0x46d3e6`): 이름·속성·Lv·Exp·효과·판매가 */
+  sellWeapons: ['name', 'attr', 'lv', 'exp', 'effect', 'sell'],
+  /** 매각 — 도구(`0x46d695`): 이름·효능·효과·재고·판매가 */
+  sellTools: ['name', 'efficacy', 'effect', 'stock', 'sell'],
+  /** 장비 — 창고 일람(`0x46dc9c`): 이름·속성·Lv·Exp·효과·장비 */
+  equipBag: ['name', 'attr', 'lv', 'exp', 'effect', 'equip'],
+} as const satisfies Record<string, readonly ColumnKind[]>;
+
+export const GRAY = 0x808080;
+
+export interface ItemRow {
+  itemId: number;
+  /** 무기·방어구 사본의 레벨(창고 목록). 상점 목록은 1. */
+  level: number;
+  cells: string[];
+  /** 칸별 회색 표시(금 부족 가격, 장비 불가 등). */
+  gray: boolean[];
+  /** 이 줄로 동작(구입·매각·장비)을 할 수 있는가. */
+  enabled: boolean;
+}
+
+/** 파티 전체가 장비 중인 이 아이템 수(「총수」 = 창고 + 장비 중, `0x469642`). */
+export function equippedCount(state: GameState, itemId: number): number {
+  let n = 0;
+  for (const pid of rosterIds(state)) {
+    const e = state.currentEquip(pid);
+    if (e.weaponId === itemId) n++;
+    if (e.armorId === itemId) n++;
+    if (e.accessoryId === itemId) n++;
+  }
+  return n;
+}
+
+function expText(state: GameState, itemId: number, level: number): string {
+  const item = state.items[itemId];
+  if (!item) return '';
+  const kind = itemKind(item);
+  if (kind !== 'weapon' && kind !== 'armor') return '--';
+  return level >= maxEquipLevel(item) ? 'MAX' : '0';
+}
+
+function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number, level: number, extra: { equipOk?: boolean; price?: number | null; sell?: number | null; stock?: number }): string[] {
+  const item = state.items[itemId]!;
+  const kind = itemKind(item);
+  return cols.map((c) => {
+    switch (c) {
+      case 'name':
+        return item.name;
+      case 'attr':
+        return itemAttrName(item);
+      case 'efficacy':
+        return itemEfficacyName(item);
+      case 'effect':
+        return itemEffectText(item, level);
+      case 'lv':
+        return kind === 'weapon' || kind === 'armor' ? String(level) : '--';
+      case 'exp':
+        return expText(state, itemId, level);
+      case 'equip':
+        return extra.equipOk ? '○' : '×';
+      case 'stock':
+        return String(extra.stock ?? bagCount(state, itemId));
+      case 'total':
+        return String(bagCount(state, itemId) + equippedCount(state, itemId));
+      case 'price':
+        return extra.price === null || extra.price === undefined ? '---' : String(extra.price);
+      case 'sell':
+        return extra.sell === null || extra.sell === undefined ? '---' : String(extra.sell);
+      default:
+        return '';
+    }
+  });
+}
+
+/**
+ * 구입 목록(지금 장의 상점 표). tab 0 = 무기상, 1 = 도구상. personId 는 「장비」 칸(○/×)을 판정할 장수.
+ * 금이 모자라면 가격 칸이 회색(`0x469aab` 소지금 < 가격 → 회색 글자) [확인].
+ */
+export function buyRows(state: GameState, tab: 0 | 1, personId: number): ItemRow[] {
+  const stock = shopStock(state.shops, state.scenarioN);
+  const ids = tab === 0 ? stock.weapons : stock.tools;
+  const cols = tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools;
+  const classId = personClassId(state, personId);
+  return ids
+    .filter((id) => state.items[id])
+    .map((id) => {
+      const item = state.items[id]!;
+      const price = buyPrice(item);
+      const equipOk = state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
+      const cells = cellsFor(state, cols, id, 1, { equipOk, price });
+      const affordable = price !== null && state.gold >= price;
+      const gray = cols.map((c) => (c === 'price' && !affordable) || (c === 'equip' && !equipOk));
+      return { itemId: id, level: 1, cells, gray, enabled: affordable };
+    });
+}
+
+/** 창고의 장비 사본들을 줄로 펼친다(무기·방어구·보조구). 레벨 높은 것부터, 아이템 번호 순. */
+function bagEquipCopies(state: GameState): { itemId: number; level: number }[] {
+  const out: { itemId: number; level: number }[] = [];
+  const ids = [...state.itemBag.keys()].sort((a, b) => a - b);
+  for (const id of ids) {
+    const item = state.items[id];
+    if (!item || itemKind(item) === 'consumable') continue;
+    for (const lv of bagLevels(state, id)) out.push({ itemId: id, level: lv });
+  }
+  return out;
+}
+
+/** 매각 목록. tab 0 = 무기(장비 사본마다 한 줄), 1 = 도구(종류마다 한 줄 + 재고). 비매품은 「---」, 매각 불가. */
+export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
+  if (tab === 0) {
+    const cols = LIST_COLUMNS.sellWeapons;
+    return bagEquipCopies(state).map(({ itemId, level }) => {
+      const item = state.items[itemId]!;
+      const kind = itemKind(item);
+      const sell = sellPrice(item, kind === 'weapon' || kind === 'armor' ? level : 0);
+      return { itemId, level, cells: cellsFor(state, cols, itemId, level, { sell }), gray: cols.map((c) => c === 'sell' && sell === null), enabled: sell !== null };
+    });
+  }
+  const cols = LIST_COLUMNS.sellTools;
+  return [...state.itemBag.entries()]
+    .filter(([id, n]) => n > 0 && state.items[id] && itemKind(state.items[id]!) === 'consumable')
+    .sort((a, b) => a[0] - b[0])
+    .map(([id]) => {
+      const sell = sellPrice(state.items[id]!, 0);
+      return { itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, { sell }), gray: cols.map((c) => c === 'sell' && sell === null), enabled: sell !== null };
+    });
+}
+
+/** 장비 화면의 창고 일람(무기·방어구·보조구 사본). 「장비」 칸 = 이 장수가 장비할 수 있는가(○/×). */
+export function equipBagRows(state: GameState, personId: number): ItemRow[] {
+  const cols = LIST_COLUMNS.equipBag;
+  const classId = personClassId(state, personId);
+  return bagEquipCopies(state).map(({ itemId, level }) => {
+    const item = state.items[itemId]!;
+    const equipOk = state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
+    return { itemId, level, cells: cellsFor(state, cols, itemId, level, { equipOk }), gray: cols.map((c) => c === 'equip' && !equipOk), enabled: equipOk };
+  });
+}

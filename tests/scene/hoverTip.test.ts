@@ -4,7 +4,7 @@
 // ("Tooltip hide logic should get a unit test if feasible via the SceneRenderer interface" 중
 //  "if feasible"에 해당하는 선택: SceneRenderer 전체를 구동하는 대신 핵심 결정 로직을 테스트한다).
 import { describe, expect, it } from 'vitest';
-import { shouldShowHoverTip } from '../../src/scene/hoverTip.js';
+import { nameTipPosition, shouldShowHoverTip } from '../../src/scene/hoverTip.js';
 
 describe('shouldShowHoverTip', () => {
   it('명령 버튼판이 떠 있고 모달이 없고 인물 위면 보여준다', () => {
@@ -25,5 +25,23 @@ describe('shouldShowHoverTip', () => {
 
   it('모달이면서 버튼판도 없으면 당연히 숨긴다', () => {
     expect(shouldShowHoverTip({ townPanelVisible: false, modalOpen: true, hoveredPersonId: 5 })).toBe(false);
+  });
+});
+
+describe('nameTipPosition(NameTip 0x4628f6) — #23 이름 위치', () => {
+  // 원작: 기준점 (isoX, isoY) + (32, −32). 스프라이트 왼쪽 위 = (isoX, isoY − 24) 이므로 이름 창은 머리 바로 위 약간 오른쪽이다.
+  it('보통: 스프라이트 왼쪽 + 32, 위 끝 − 8', () => {
+    expect(nameTipPosition({ spriteLeft: 200, spriteTop: 150, width: 40, screenW: 640 })).toEqual({ x: 232, y: 142 });
+  });
+  it('예전 구현(+72, −32)처럼 멀리 떨어지지 않는다', () => {
+    const p = nameTipPosition({ spriteLeft: 200, spriteTop: 150, width: 40, screenW: 640 });
+    expect(p.x - 200).toBeLessThan(48); // 스프라이트 폭 안쪽에서 시작
+    expect(150 - p.y).toBeLessThanOrEqual(8);
+  });
+  it('오른쪽 끝(isoX ≥ 화면폭 − 폭 − 32)이면 스프라이트 왼쪽에 붙인다(x = 왼쪽 − 폭 − 8)', () => {
+    expect(nameTipPosition({ spriteLeft: 580, spriteTop: 150, width: 40, screenW: 640 })).toEqual({ x: 532, y: 142 });
+  });
+  it('위쪽 막대(40) 위로는 올라가지 않는다', () => {
+    expect(nameTipPosition({ spriteLeft: 100, spriteTop: 30, width: 40, screenW: 640 }).y).toBe(40);
   });
 });
