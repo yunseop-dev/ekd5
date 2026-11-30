@@ -3,7 +3,7 @@ import type { BattleSession, PersonProgress } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
 import { autoEquipFor, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
-import type { Class, Item, MoveRow, Person, Tactic } from '../data/master.js';
+import type { Class, Item, MoveRow, Person, Shop, Tactic } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
 
@@ -168,9 +168,21 @@ export class GameState {
    * 매각·장비(town/inventory.ts)가 줄인다. 마스터 기본 장비(장수 레코드 weaponId/armorId)는 여기
    * 포함되지 않는다 — "창고 재고"가 아니라 "원래부터 들고 있던 것"이기 때문이다. */
   readonly itemBag = new Map<number, number>();
+  /**
+   * 창고에 든 무기·방어구 사본들의 레벨(아이템ID -> 레벨 목록). 원작 창고는 200칸 × {아이템, 레벨, 경험치}(상태+0x13,
+   * `0x474cb0`/`0x474cd0`)라 같은 아이템도 칸마다 레벨이 다르다 — 매각가가 레벨에 따라 달라지므로(`0x40cc2c`) 개수 표
+   * itemBag 옆에 레벨만 따로 둔다. 목록에 없는 사본은 Lv1 로 본다(itemBag 이 권위, town/inventory.ts bagLevels).
+   */
+  readonly itemLevels = new Map<number, number[]>();
+  /** DATA.E5 블록2 장별 상점 표(town/shop.ts shopStock). 마스터 데이터라 세이브하지 않는다. */
+  shops: Shop[] = [];
 
   loadItems(items: Item[]): void {
     this.items = items;
+  }
+
+  loadShops(shops: Shop[]): void {
+    this.shops = shops;
   }
 
   readonly unimplemented = new Map<number, UnimplementedLogEntry>();

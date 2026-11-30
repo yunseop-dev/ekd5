@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseMaster } from '../../src/data/master.js';
-import { canClassEquip, equipFamily, equipSlotOf, isTradable, itemKind, maxEquipLevel, sellPrice } from '../../src/town/items.js';
+import { buyPrice, canPersonClassEquip, canClassEquip, equipFamily, equipSlotOf, isTradable, itemKind, maxEquipLevel, sellPrice } from '../../src/town/items.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
 describe.skipIf(!hasDataDir)('town/items (실제 DATA.E5)', () => {
@@ -35,16 +35,33 @@ describe.skipIf(!hasDataDir)('town/items (실제 DATA.E5)', () => {
     expect(notTradable.length).toBeGreaterThanOrEqual(37);
   });
 
-  it('매각가는 구입가의 절반(내림)이고, 비매품은 매각도 불가', () => {
+  it('구입가 = 가격×100(0x40e4c0), 매각가 = 가격×75 · 무기/방어구는 ×(Lv+1)/2(0x40cc2c), 비매품은 null', () => {
     const { items } = loadMaster();
-    const dagger = items[0]!; // 단검, price 5
+    const dagger = items[0]!; // 단검, 가격 바이트 5
     expect(dagger.name).toBe('단검');
-    expect(sellPrice(dagger)).toBe(2);
-    const sword = items[1]!; // 대검, price 10
-    expect(sellPrice(sword)).toBe(5);
-    const unique = items[21]!; // 자웅일대검, price 255(비매품)
+    expect(buyPrice(dagger)).toBe(500);
+    expect(sellPrice(dagger)).toBe(375);
+    expect(sellPrice(dagger, 2)).toBe(562); // 375 × 3 / 2 버림
+    expect(sellPrice(dagger, 3)).toBe(750);
+    const bean = items[87]!; // 회복의 콩, 1
+    expect(bean.name).toBe('회복의 콩');
+    expect(buyPrice(bean)).toBe(100);
+    expect(sellPrice(bean, 0)).toBe(75); // 소모품은 레벨을 보지 않는다
+    const shield = items[53]!; // 가죽방패(보조구), 10
+    expect(sellPrice(shield, 3)).toBe(750);
+    const unique = items[21]!; // 자웅일대검, 255(비매품)
     expect(unique.name).toBe('자웅일대검');
     expect(isTradable(unique)).toBe(false);
+    expect(buyPrice(unique)).toBeNull();
+    expect(sellPrice(unique)).toBeNull();
+  });
+
+  it('보조구 계열 제한(0x407cf7): 가죽투구는 보병계만, 가죽방패는 누구나', () => {
+    const { items, classes } = loadMaster();
+    expect(items[64]!.name).toBe('가죽투구');
+    expect(canPersonClassEquip(classes, 3, items[64]!)).toBe(true); // 경보병(계열 1)
+    expect(canPersonClassEquip(classes, 0, items[64]!)).toBe(false); // 군웅(계열 0)
+    expect(canPersonClassEquip(classes, 0, items[53]!)).toBe(true);
   });
 
   it('아이템 종류(itemKind): 단검=무기, 가죽갑옷=방어구, 가죽방패=보조구, 회복의 콩=소모품', () => {
