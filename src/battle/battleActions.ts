@@ -9,7 +9,7 @@ import { computeCombatStats } from './combatStats.js';
 import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { weatherChange } from './weather.js';
-import { healAmount, resolveConsumable } from './items.js';
+import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { type BattleUnit, UnitStatus, isAllySide } from './types.js';
@@ -245,14 +245,17 @@ export interface ItemUseResult {
 
 /**
  * 주머니에서 소모품 하나를 써서 targetSlot 에 적용한다. 재고가 없거나 아이템을 못 찾으면 null.
+ * 무기·방어구·보조구(태평청령서 등, itemCategory ≠ Consumable)는 도구로 쓸 수 있는 아이템이 아니다 —
+ * `0x41ea39 Item_CanUse` 는 type−0x3f(소모품 기준) 가 0~13 범위를 벗어나면 그 즉시 범위 밖으로 처리해
+ * 하위 사용 분기로 내려가지 않는다. 여기서도 같은 자리에서 걸러 턴을 쓰지 않고 null 을 돌려준다(아이템 보존).
  * 인수(0x4C, classUp)는 canClassUp()(exp.ts, 병과 ≤38·단계≠2·Lv≥(단계+1)×15)을 만족할 때만 다음 단계로
- * 올리고 refreshMaxHpMp 로 HP/MP 상한을 다시 계산한다. 조건을 못 채우면 쓰지 않고(null, 아이템 보존) 돌려준다
- * [추정: 원작 "사용 가능 검사"(0x41ea39)가 UI 쪽에서 미리 거르는 것으로 본다].
+ * 올리고 refreshMaxHpMp 로 HP/MP 상한을 다시 계산한다. 조건을 못 채우면 쓰지 않고(null, 아이템 보존) 돌려준다.
  * 새 classId 는 session.units[].classId 에 남아 progressSnapshot() 이 그대로 영속화한다(session.ts 0.38).
  */
 export function resolveItemUse(session: BattleSession, itemId: number, targetSlot: number): ItemUseResult | null {
   const item = session.getItems()[itemId];
   if (!item) return null;
+  if (!isBattleUsableItem(item)) return null;
   const target = session.units[targetSlot];
   // 인수는 조건을 못 채운 대상에게는 쓰지 않는다(아이템을 잃지 않게) — 원작이 UI 에서 미리 거르는지(0x41ea39)는 미확인.
   if (resolveConsumable(item).classUp && (!target || !canClassUp(target.classId, target.level))) return null;

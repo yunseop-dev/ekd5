@@ -52,14 +52,17 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
       state.loadBattleData(master.classes, master.moveTable, null);
     }
     if (!state.battleGrids) state.battleGrids = loadHexzmap(await files.read('HEXZMAP.E5'));
-    // 퇴각·필살 대사(IMSG[650…], IMSG[700…], vm/imsgStore.ts). 못 읽으면 대사만 빠진다.
-    if (!hasImsg(state)) setImsg(state, parseImsg(await files.read('IMSG.E5')));
   } catch (err) {
     hooks.onError?.(err);
   }
-  // IMSG.E5(전투 이름 등, battleTitle.ts)는 따로 읽는다 — 없어도 전투 자체는 돈다(배너가 대체 문구를 쓸 뿐이다).
+  // IMSG.E5 한 번 읽어 세 곳에 쓴다: 퇴각·필살 대사(650…/700…, vm/imsgStore.ts), 전투 이름(250+맵, battleTitle.ts),
+  // 장수열전(450+장수, unitInfoView.ts). 못 읽어도 전투는 돈다(대사·제목·열전만 빠진다).
   try {
-    if (state.battleNames.length === 0) state.loadImsg(parseImsg(await files.read('IMSG.E5')));
+    if (!hasImsg(state) || state.imsg.length === 0) {
+      const records = parseImsg(await files.read('IMSG.E5'));
+      setImsg(state, records);
+      state.loadImsg(records);
+    }
   } catch (err) {
     hooks.onError?.(err);
   }

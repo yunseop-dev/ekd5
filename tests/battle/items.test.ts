@@ -1,6 +1,10 @@
 // 아이템 장비 보정·자동 장비·아이템 경험치·소모품. 근거: formula-notes 0.8/0.6/0.10.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Class, Item } from '../../src/data/master.js';
+import { parseMaster } from '../../src/data/master.js';
+import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import {
   addItemExp,
   autoEquipArmor,
@@ -11,6 +15,7 @@ import {
   equipBonus,
   equipEffectValue,
   hasEquipEffect,
+  isBattleUsableItem,
   isUniqueType,
   itemCategory,
   ItemCategory,
@@ -181,5 +186,48 @@ describe('소모품(0x4201f7)', () => {
   it('0x4B 레벨 상승(경험치 +100), 0x4C 클래스 업', () => {
     expect(resolveConsumable(item({ type: 0x4b }))).toEqual({ grantExp: 100 });
     expect(resolveConsumable(item({ type: 0x4c }))).toEqual({ classUp: true });
+  });
+});
+
+// 사용자 보고 13: 태평청령서(보조구)가 "도구" 메뉴에 나오고, 쓰면 턴이 없어진다 — `0x41ea39 Item_CanUse` 는
+// type−0x3f 가 0~13(소모품 0x3f~0x4c) 범위 밖이면 그 즉시 범위 밖으로 처리한다. isBattleUsableItem 은 그
+// 범위(itemCategory Consumable)만 "도구"로 인정한다.
+describe('isBattleUsableItem(0x41ea39 범위 — 전투 중 "도구" 목록에 올릴 수 있는 아이템)', () => {
+  it('소모품(type>=63)만 쓸 수 있다', () => {
+    expect(isBattleUsableItem(item({ type: 0x3f }))).toBe(true); // 회복의 콩
+    expect(isBattleUsableItem(item({ type: 0x4c }))).toBe(true); // 인수
+  });
+  it('무기·방어구·보조구는 쓸 수 없다(UNIT_EQUIP 전용)', () => {
+    expect(isBattleUsableItem(item({ type: 0 }))).toBe(false); // 무기
+    expect(isBattleUsableItem(item({ type: 14 }))).toBe(false); // 방어구
+    expect(isBattleUsableItem(item({ type: 20 }))).toBe(false); // 태평청령서와 같은 보조구 종류
+  });
+});
+
+describe.skipIf(!hasDataDir)('isBattleUsableItem (실제 DATA.E5 — 사용자 보고 13)', () => {
+  if (!hasDataDir) {
+    it.skip(skipReason(), () => {});
+    return;
+  }
+
+  function loadItems() {
+    const bytes = readFileSync(join(DATA_DIR, 'DATA.E5'));
+    return parseMaster(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)).items;
+  }
+
+  it('태평청령서(보조구, type=20)는 "도구"로 못 쓴다', () => {
+    const items = loadItems();
+    const scroll = items.find((it) => it.name === '태평청령서');
+    expect(scroll).toBeDefined();
+    expect(scroll!.type).toBe(20);
+    expect(isBattleUsableItem(scroll!)).toBe(false);
+  });
+
+  it('회복의 콩·해독약 같은 소모품은 "도구"로 쓸 수 있다', () => {
+    const items = loadItems();
+    const bean = items.find((it) => it.name === '회복의 콩');
+    const antidote = items.find((it) => it.name === '해독약');
+    expect(bean && isBattleUsableItem(bean)).toBe(true);
+    expect(antidote && isBattleUsableItem(antidote)).toBe(true);
   });
 });

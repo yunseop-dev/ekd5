@@ -106,6 +106,12 @@ export interface SceneRenderer {
   showChoice(lines: string[], speakerId: number): Promise<number>;
   /** 간단한 안내 메시지(참가/아이템 획득/레벨업). */
   showMessage(text: string): Promise<void>;
+  /**
+   * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 전투 중 승리 목표 창(BATTLE_CONDITIONS 0x19 와 별개 — 그
+   * 본문은 보여 주지 않고 보관만 한다). 가운데 위 테두리 창, 최소 20틱(1s) 보인 뒤 클릭 또는 1s 더
+   * 지나면 닫힌다(책략 이름 자막 `0x431c4c` 와 같은 타이밍 규칙). 전투 밖에서는 호출되지 않는다(executor.ts).
+   */
+  showConditionsWindow(text: string): Promise<void>;
 
   wait(ms: number): Promise<void>;
   fadeIn(): Promise<void>;
