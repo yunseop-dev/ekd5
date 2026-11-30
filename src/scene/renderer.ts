@@ -57,6 +57,31 @@ export type TacticFxStep =
   | { kind: 'clearNumbers' }
   | { kind: 'reveal'; x: number; y: number };
 
+/**
+ * 유닛 등장·퇴장·아이템 획득·필살 준비의 renderer 고유 그림 단계(map 노트 11절). 효과음·화면 맞춤·사이 대기는 VM
+ * (src/vm/unitPresence.ts, src/vm/itemGetFx.ts, src/vm/attackFx.ts)이 따로 부르고, 이 단계는 그림과 그 안의 틱 대기만 맡는다.
+ * 1틱 = 50 ms.
+ * - withdrawBlink: 공용 퇴장 `0x443b0b(0)` — (지움 3틱 · 그림 3틱) × 2 뒤 지운 채로 둔다
+ * - withdrawTurn: `0x443b0b(1)` 앞부분 — 앞모습 정지(UNIT_MOV 6)를 4틱
+ * - withdrawSink: `0x443b0b(1)` 뒷부분 — UNIT_SPC 0(앞)을 위에서부터 48 − 4i 줄만(i = 0..11, 1틱씩) 그린 뒤 지운 채로 둔다
+ * - withdrawFadeBlink: `0x443b0b(2)` 앞부분 — 지친 모습(UNIT_MOV 9)으로 (지움·그림 3틱) × 4, (1틱) × 6
+ * - withdrawFadeAway: `0x443b0b(2)` 뒷부분 — 지친 모습을 16틱 동안 점점 하얗게, 이어서 16틱 동안 배경으로 사라지게
+ * - appearRise: 인형 등장 `0x4590ce`/`0x45b181` — 유닛 그림 위쪽 4i 줄을 칸 아래에 붙여(땅에서 솟음) i = 1..12, 1틱씩
+ * - itemIcon: `0x45b8fb` — ITEM.E5[itemId](32×32)를 칸 (+8, +7 − i)에 i = 0..7 1틱씩(1px 씩 올라감), 끝나면 5틱 남긴 뒤 지운다
+ * - critWindup: 필살 준비 `0x404c91` — 공격 준비 그림(ATK 방향 첫 장, 궁병·궁기병은 둘째 장)을 6틱 동안 점점 하얗게
+ * - reveal: 칸이 화면 밖이면 화면을 옮긴다(`0x456ef0`)
+ */
+export type UnitFxStep =
+  | { kind: 'withdrawBlink'; slot: number }
+  | { kind: 'withdrawTurn'; slot: number }
+  | { kind: 'withdrawSink'; slot: number }
+  | { kind: 'withdrawFadeBlink'; slot: number }
+  | { kind: 'withdrawFadeAway'; slot: number }
+  | { kind: 'appearRise'; slot: number }
+  | { kind: 'itemIcon'; slot: number; itemId: number }
+  | { kind: 'critWindup'; slot: number }
+  | { kind: 'reveal'; x: number; y: number };
+
 export interface SceneRenderer {
   /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투 맵(바로 앞 beginBattle 세션의 맵). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
   sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> | void;
@@ -150,6 +175,8 @@ export interface SceneRenderer {
   battleTutorial?(step: TutorialDemo): Promise<void>;
   /** 책략 연출의 renderer 고유 단계(TacticFxStep). 선택 구현 — 없으면 공통 연출(화면 맞춤·대기·효과음·MEFF)만 나온다. */
   battleTacticStep?(step: TacticFxStep): Promise<void>;
+  /** 유닛 등장·퇴장·아이템 획득·필살 준비 그림(UnitFxStep). 선택 구현 — 없으면 효과음·화면 맞춤·대기만 나온다. */
+  battleUnitFx?(step: UnitFxStep): Promise<void>;
   /** 유닛 강조 켜기/끄기(0x5c 깜빡임, slot null = 끄기). */
   battleHighlight(slot: number | null): void;
   /**
