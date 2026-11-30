@@ -6,7 +6,7 @@ import { familyOf, isMageFamily } from './family.js';
 import { planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { weatherChange } from './weather.js';
 import { healAmount, resolveConsumable } from './items.js';
@@ -100,6 +100,10 @@ export function resolveTacticCast(
   for (const cell of targetCells) {
     const target = session.unitAt(cell.x, cell.y);
     if (!target) continue;
+    // 대상 진영(책략 0x0C): 공격 책략은 시전자와 다른 편, 지원 책략은 같은 편에만 효과가 난다. 원작은 효과 범위의
+    // 유닛을 모을 때(`0x4279e1` → `0x437ea6`) 진영이 안 맞는 유닛을 아예 빼므로 결과에도 넣지 않는다.
+    // 예전에는 범위 안 유닛 전부에 적용해 장보·장량의 범위 하강 책략이 자기 편 황건적 능력치까지 깎았다.
+    if (tacticFiltersByFaction(tacticId) && !tacticFactionAllows(tactic, caster, target)) continue;
     // 대상 칸 지형 검사(0x422aba): 불·물·바람·땅 계열(효과 종류 0~3)은 허용 지형에서만 효과가 난다(0.5).
     const terr = session.terrainAt(cell.x, cell.y);
     if (tactic.effectType <= 3 && terr !== null && !terrainAllowsTarget(tactic.effectType, terr)) {
