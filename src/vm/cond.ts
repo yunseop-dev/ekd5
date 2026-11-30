@@ -21,6 +21,11 @@ function compare(cur: number, value: number, cmp: number): boolean {
   return cur === value;
 }
 
+/** CHOICE_IS의 "화자 없음" 값. */
+const NO_CHOICE_SPEAKER = 0xffff;
+/** 조조 personId — CHOICE 화자가 0xFFFF면 여기로 바뀐다(아래 주석). */
+const PERSON_SOUSOU = 0;
+
 /**
  * CHOICE(0x12, `0x414189`→`0x43037f`, scene-notes.md 3.5) 실제 효과: 화면에 선택지를 보여주고
  * 결과(1부터)를 state.choiceResult에 저장한다. 두 자리에서 쓰인다 —
@@ -29,11 +34,17 @@ function compare(cur: number, value: number, cmp: number): boolean {
  * IF(CHOICE_IS 1)/IF(CHOICE_IS 2) 로 분기한다(예: S_24 "행군을 계속한다/원정을 중단한다." @7093 →
  * CHOICE_IS(1)/CHOICE_IS(2) 블록). 과거에는 execInstr 쪽이 이 opcode를 조건 전용으로 보고 무시해서
  * state.choiceResult가 전혀 안 바뀌었다 — 그 뒤 CHOICE_IS가 이전 선택(또는 0)으로 잘못 판정했다.
+ *
+ * 사용자 보고 15(「칠성검」): 디스패처 `0x414189`는 화자 tag2 값을 읽은 뒤(`0x4141fc`~`0x41420d`)
+ * **0xFFFF면 0(조조)으로 바꿔서** `0x43037f Choice_Show`에 넘긴다 — TALK/Dialog_Show(`0x42fa65`)가
+ * 0xFFFF를 "화자 없음"(가운데 창, 얼굴 없음)으로 다루는 것과 다르다. R_01 "칠성검" 선택(「떠맡는다/
+ * 나에게는 무리다」)은 EEX상 화자가 (2, 65535)이지만, 원작은 이 규칙으로 조조 얼굴을 그린다.
  */
 export async function showChoiceAndStore(instr: Instruction, state: GameState, renderer: SceneRenderer): Promise<void> {
   const [, , args] = instr;
   const text = tagStr(args[0]!);
-  const speaker = tagVal(args[1]!);
+  const rawSpeaker = tagVal(args[1]!);
+  const speaker = rawSpeaker === NO_CHOICE_SPEAKER ? PERSON_SOUSOU : rawSpeaker;
   const lines = text.split('\n').filter((l) => l.length > 0);
   const idx = await renderer.showChoice(lines, speaker);
   state.choiceResult = idx + 1;

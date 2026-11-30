@@ -160,6 +160,15 @@ export class GameState {
   private personsByName = new Map<string, number>();
   /** DATA.E5 블록1(아이템 104종, master.ts Item). town/inventory.ts·town/items.ts가 읽는다. */
   items: Item[] = [];
+  /**
+   * IMSG.E5(216B 고정폭 CP949 텍스트 932개, ekd5-analysis.md 3.5). 비어 있으면(아직 못 읽음) 장수열전이
+   * 없는 것으로 본다 — src/scene/unitInfoView.ts personBiography()가 450+personId(0~198, 648까지)로 찾는다.
+   */
+  imsg: string[] = [];
+
+  loadImsg(imsg: string[]): void {
+    this.imsg = imsg;
+  }
   /** 파티 공용 창고(아이템ID -> 보유 개수). 구입·ITEM_GET(0x3d)·BATTLE_REWARD(0x59)가 늘리고,
    * 매각·장비(town/inventory.ts)가 줄인다. 마스터 기본 장비(장수 레코드 weaponId/armorId)는 여기
    * 포함되지 않는다 — "창고 재고"가 아니라 "원래부터 들고 있던 것"이기 때문이다. */
