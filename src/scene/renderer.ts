@@ -159,8 +159,9 @@ export interface SceneRenderer {
   battleWeatherChanged?(change: WeatherChange): Promise<void>;
   /** 목표 지역 표시(0x5b SHOW_TARGET_AREA)/지우기(0x6a, area=null). 모델은 session.targetArea(battleMiscOps.ts). 선택 구현. */
   battleTargetArea?(area: TargetArea | null): void;
-  /** 전투 시작 배너(0x5a BATTLE_START_BANNER, 0x44db19). 선택 구현. */
-  battleStartBanner?(): Promise<void>;
+  /** 전투 시작 배너(0x5a BATTLE_START_BANNER, 0x44db19). title은 battleTitle.ts가 IMSG.E5에서 찾은
+   * "OO 전투"(예: 사수관 전투) — 없으면(IMSG.E5 못 읽음) 안 넘어온다. 선택 구현. */
+  battleStartBanner?(title?: string): Promise<void>;
   /**
    * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
    * 모델(경험치)은 VM 이 이미 바꿨다 — 'end' 의 exp 는 표시용.
