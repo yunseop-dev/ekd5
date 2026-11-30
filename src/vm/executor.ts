@@ -5,10 +5,13 @@ import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
 import { runTurnStart } from '../battle/turnStart.js';
-import type { Direction } from '../battle/types.js';
+import { type Direction, UnitStatus } from '../battle/types.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
+import { presentBattleItemGet } from './itemGetFx.js';
+import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
+import { rememberActor } from './unitRefs.js';
 import { turnStartWeather } from '../battle/weather.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
@@ -48,7 +51,8 @@ export interface DebugHooks {
  * - 플레이어 페이즈는 "턴 종료"를 누르면 resolve 한다.
  */
 export interface BattlePhaseControls {
-  unitActionDone(): Promise<void>;
+  /** actorSlot = 방금 행동을 끝낸 유닛(ITEM_GET 받는 사람 0x403 기억용, vm/unitRefs.ts). 생략 가능. */
+  unitActionDone(actorSlot?: number): Promise<void>;
   readonly ended: boolean;
   /** 디버그 "즉시 승리/패배". 부른 뒤 renderer 는 페이즈를 끝내면 된다 — 루프가 예전 스텁과 같은 방식으로 마무리한다. */
   forceOutcome(result: 'win' | 'lose'): void;
@@ -350,6 +354,11 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 실측상 0·1·0xFFFF·1024~1027 등으로 뒤섞여 있어 의미가 불확실하다[미확인] — "아이템 1개를
       // 받는다"로 단순화한다(scan_items.ts로 R/S 전체 104건을 훑어 itemId=a(0)이 실제 이름과
       // 항상 맞음을 확인했다[확인]). args가 비어 있으면(테스트가 표식으로 쓰는 합성 명령) 건너뛴다.
+      // 전투 중이면 `0x45b8fb`: 받는 사람 만세(UNIT_ANIM 1) → SE14 + 아이콘이 머리 위로 → 자막 → 자세 되돌리기(vm/itemGetFx.ts).
+      if (state.battle && args.length > 0) {
+        await presentBattleItemGet(state, renderer, args);
+        break;
+      }
       const itemId = args.length > 0 ? a(0) : undefined;
       const name = itemId !== undefined ? state.items[itemId]?.name : undefined;
       if (itemId !== undefined) grantItem(state, itemId, 1);
@@ -474,6 +483,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 전투 설정/유닛 조작(0x44~0x54, battleOps.ts), 전투 연출(0x4f·0x50·0x21·0x4d·0x6b·0x5c, battleFx.ts),
       // 일기토(0x5f~0x66·0x68, duelOps.ts), 기타(0x51·0x55·0x58·0x5a·0x5b·0x5d·0x6a, battleMiscOps.ts).
       // 그 밖은 이름과 함께 미구현 로그만 남긴다.
+      if (await execUnitPresenceOp(op, args, state, renderer)) break;
       if (execBattleOp(op, args, state)) break;
       if (await execBattleFxOp(op, args, state, renderer)) break;
       if (await execDuelOp(op, args, state, renderer)) break;
@@ -647,9 +657,18 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
     if (!ended()) await checkBattleTriggers(triggers, ctx, ended);
   };
   const controls: BattlePhaseControls = {
-    async unitActionDone() {
+    async unitActionDone(actorSlot?: number) {
       // 추정: AI 행동 뒤 순서(HP 0 유닛 퇴장 0x44ec5a → 트리거 검사, map 노트 0.6)를 플레이어 행동에도 똑같이 쓴다.
-      session.withdrawZeroHp();
+      // HP 0 유닛은 공용 퇴장 루틴 `0x4438a5(0, 0)` 연출(퇴각 대사 → SE16 → 깜빡 2번)과 함께 퇴장한다(vm/unitPresence.ts).
+      // 원작 아군 행동 끝(`0x4504b7`)은 먼저 `0x45d5f7(행동 유닛)` 이 (그 유닛이 맵 위면) 트리거를 한 번 보고, 그 뒤
+      // `0x45064d` HP 0 일괄 퇴장 → `0x450661` 트리거를 다시 본다. 그래서 적장을 쓰러뜨리면 퇴장 깜빡임보다 그 장수의
+      // 트리거(마지막 대사 → UNIT_WITHDRAW 마지막 인자 1 = 하얗게 사라짐 → ITEM_GET)가 먼저 나온다. actorSlot 이 없으면(옛 호출)
+      // 첫 검사를 건너뛴다.
+      if (actorSlot !== undefined) {
+        rememberActor(session, actorSlot);
+        if (session.units[actorSlot]?.status === UnitStatus.OnMap) await check();
+      }
+      await withdrawZeroHpWithFx(state, renderer);
       await check();
     },
     get ended() {

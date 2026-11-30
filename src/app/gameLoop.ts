@@ -4,10 +4,12 @@
 // 그대로 반영된다), 디버그 "즉시 승리/패배"는 renderer 가 BattlePhaseControls.forceOutcome 으로 건다.
 import { loadHexzmap } from '../data/battleMap.js';
 import type { GameFiles } from '../data/fs.js';
+import { parseImsg } from '../data/imsg.js';
 import { parseMaster } from '../data/master.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { DebugHooks } from '../vm/executor.js';
 import { BattleDefeatSignal, GameEndSignal, runFile } from '../vm/executor.js';
+import { hasImsg, setImsg } from '../vm/imsgStore.js';
 import type { GameState } from '../vm/state.js';
 
 function pad2(n: number): string {
@@ -50,6 +52,8 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
       state.loadBattleData(master.classes, master.moveTable, null);
     }
     if (!state.battleGrids) state.battleGrids = loadHexzmap(await files.read('HEXZMAP.E5'));
+    // 퇴각·필살 대사(IMSG[650…], IMSG[700…], vm/imsgStore.ts). 못 읽으면 대사만 빠진다.
+    if (!hasImsg(state)) setImsg(state, parseImsg(await files.read('IMSG.E5')));
   } catch (err) {
     hooks.onError?.(err);
   }

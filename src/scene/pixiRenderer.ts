@@ -5,7 +5,8 @@ import { attackCells, effectAreaCells } from '../battle/attackRange.js';
 import { runAiPhase, resolveItemUse, resolveTacticCast, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
 import { type AttackResult, resolveAttack } from '../battle/combat.js';
 import { computeCombatStats, terrainEffect } from '../battle/combatStats.js';
-import { facingToward } from '../battle/facing.js';
+import { atkFrame, facingToward } from '../battle/facing.js';
+import { familyOf } from '../battle/family.js';
 import { equipEffectValue } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
 import { TacticEffect, mpCost, terrainAllowsTarget } from '../battle/tactics.js';
@@ -50,6 +51,7 @@ import {
   unitWalkFrame,
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
+import { type FxFrame, UnitPresenceView } from './unitPresenceView.js';
 import { DuelView } from './duelView.js';
 import { marchSe } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
@@ -61,8 +63,9 @@ import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
 import { shouldShowHoverTip } from './hoverTip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
-import type { SceneRenderer, TacticFxStep, TutorialDemo } from './renderer.js';
+import type { SceneRenderer, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic } from '../vm/tacticFx.js';
+import { knockbackPx, presentStrikeWindup, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -269,6 +272,30 @@ export class PixiRenderer implements SceneRenderer {
       playSe: (id, mode) => this.playSe(id, mode),
       log: (msg) => this.logUnimplemented(0x27, msg, -1),
       clickSeq: () => this.clickSeq,
+    });
+    this.unitPresence = new UnitPresenceView({
+      sleep,
+      session: () => this.battleViewSession,
+      still: (slot) => this.presenceFrame(slot, null),
+      mov: (slot, frame) => this.presenceFrame(slot, frame),
+      spc: (slot, frame) => {
+        const u = this.battleViewSession?.units[slot];
+        const t = u ? this.battleFx.spcTexture(spriteSet(unitGfx(u.personId, u.classId), u.faction), frame) : null;
+        return t ? { texture: t, flip: false, size: CELL_PX } : null;
+      },
+      critWindup: (slot) => {
+        const u = this.battleViewSession?.units[slot];
+        if (!u) return null;
+        // 준비 그림: 궁병·궁기병(계열 2·4, `0x442203`)은 ATK 방향 둘째 장(+0x1000), 그 밖은 첫 장.
+        const fam = familyOf(u.classId);
+        const f = atkFrame(u.dir, fam === 2 || fam === 4 ? 1 : 0);
+        const t = this.battleFx.atkTexture(spriteSet(unitGfx(u.personId, u.classId), u.faction), f.frame);
+        return t ? { texture: t, flip: f.flip, size: 64 } : null;
+      },
+      reveal: (x, y) => this.scrollCellIntoView(x, y),
+      palette: () => this.battlePal,
+      readFile: (name) => this.files.read(name),
+      log: (msg) => this.logUnimplemented(0x27, msg, -1),
     });
     this.duelView = new DuelView(files, {
       sleep,
@@ -1664,6 +1691,8 @@ export class PixiRenderer implements SceneRenderer {
   private bp: PlayerPhaseUi | null = null;
   /** 전투 연출(맵 오브젝트·상태 아이콘·UNIT_ANIM·MEFF/MCALL 효과). */
   private readonly battleFx: BattleFxView;
+  /** 유닛 등장·퇴장·아이템 획득·필살 준비 그림(unitPresenceView.ts, map 노트 11절). */
+  private readonly unitPresence: UnitPresenceView;
   /** 일기토 화면(op 0x68·0x60~0x66·0x5f, duelView.ts). */
   private readonly duelView: DuelView;
   /** 날씨 그림(WEATHER.E5)·목표 지역(0x5b) 표시(weatherView.ts). */
@@ -1689,6 +1718,7 @@ export class PixiRenderer implements SceneRenderer {
       this.battleRangeGfx,
       this.weatherView.areaGfx,
       this.battleUnitLayer,
+      this.unitPresence.layer,
       this.battleHpBarGfx,
       this.battleFx.overlayLayer,
       this.battleCursorGfx,
@@ -1768,6 +1798,7 @@ export class PixiRenderer implements SceneRenderer {
     }
     this.battleMapSprite.texture = this.battleMapTexture?.texture ?? Texture.EMPTY;
     await this.battleFx.begin(this.battlePal);
+    this.unitPresence.setPalette();
   }
 
   /** UNIT_MOV 세트 setIdx 의 프레임(48×48) 텍스처. gfx.ts unitFrame 과 같은 자르기를 미리 풀어 둔 엔트리로 한다. */
@@ -1784,6 +1815,15 @@ export class PixiRenderer implements SceneRenderer {
     return t;
   }
 
+  /** 유닛 세트의 UNIT_MOV 프레임(frame null = 지금 평소 모습) — 등장·퇴장 그림(unitPresenceView.ts)용. */
+  private presenceFrame(slot: number, frame: number | null): FxFrame | null {
+    const u = this.battleViewSession?.units[slot];
+    if (!u) return null;
+    const setIdx = spriteSet(unitGfx(u.personId, u.classId), u.faction);
+    const f = frame === null ? unitStillFrame(u, 0) : { frame, flip: false };
+    return { texture: this.battleUnitTexture(setIdx, f.frame), flip: f.flip, size: CELL_PX };
+  }
+
   private resetBattleVisuals(): void {
     for (const v of this.battleUnitVisuals.values()) v.sprite.destroy();
     this.battleUnitVisuals.clear();
@@ -1798,6 +1838,7 @@ export class PixiRenderer implements SceneRenderer {
     this.tutorialCursorLock = false;
     this.clearTutorialPanel();
     this.battleFx.reset();
+    this.unitPresence.reset();
   }
 
   /** 유닛 머리 위 떠오르는 숫자/글자(데미지·회복·명중·레벨업 등, phase 2b). */
@@ -1962,6 +2003,7 @@ export class PixiRenderer implements SceneRenderer {
       let v = this.battleUnitVisuals.get(u.slot);
       const onMap = u.status === UnitStatus.OnMap && u.personId !== NO_PERSON;
       if (!onMap && !v?.anim) {
+        this.unitPresence.hides(u.slot, false); // 퇴장 연출이 남긴 숨김을 푼다
         if (v) v.sprite.visible = false;
         this.battleFx.syncUnitIcon(u.slot, 0, 0, 0, tick, false);
         continue;
@@ -1987,7 +2029,7 @@ export class PixiRenderer implements SceneRenderer {
         v.lastX = u.x;
         v.lastY = u.y;
       }
-      v.sprite.visible = true;
+      v.sprite.visible = !this.unitPresence.hides(u.slot, true);
       const ov = v.anim ? null : this.battleFx.override(u.slot, battleUnitKey(u));
       if (ov) {
         // UNIT_ANIM(0x50) 이 덮어쓴 모습(SPC/ATK/MOV 프레임, 64×64 공격 그림은 −8 px).
@@ -2634,27 +2676,37 @@ export class PixiRenderer implements SceneRenderer {
     this.updateBattleHud();
   }
 
-  /** 공격 결과 하나(반격 포함, 재귀)를 보여준다: 바라보기 → 휘두름 → 타격마다 맞음/빗나감/필살/경험치 표시. */
+  /**
+   * 공격 결과 하나(반격 포함, 재귀)를 보여준다. 타격마다 PlayAnim `0x405aa4` 순서(vm/attackFx.ts): 바라보기 → (필살 대사) →
+   * 화면 맞춤 → (필살이면 SE33 + 준비 그림 하얗게) → 휘두름 → 반응(맞음 SPC 3 을 공격자 반대쪽으로 4px·필살 8px, SE35/36,
+   * 피해 0 이면 SE30/31) → 경험치. HP 0 이 된 유닛은 여기서 지우지 않는다 — 행동이 끝나면 controls.unitActionDone 이
+   * 공용 퇴장 연출(`0x44ec5a` → `0x4438a5(0, 0)`: SE16 + 깜빡 2번)과 함께 지운다.
+   */
   private async playAttackResult(result: AttackResult): Promise<void> {
     const s = this.battleSession;
     if (!s) return;
     const attacker = s.units[result.attackerSlot];
     const target = s.units[result.targetSlot];
     if (!attacker || !target) return;
-    const dir = facingToward(attacker.x, attacker.y, target.x, target.y);
-    if (dir !== null) s.setDir(result.attackerSlot, dir);
-    await this.battleScrollTo(attacker.x, attacker.y);
-    await this.battleUnitAnim(result.attackerSlot, 6); // ATK 4장 휘두름(SE07)
     for (const strike of result.strikes) {
+      const dir = facingToward(attacker.x, attacker.y, target.x, target.y);
+      if (dir !== null) s.setDir(result.attackerSlot, dir);
+      await presentStrikeWindup(this.state, this, s, result.attackerSlot, strike);
+      await this.battleUnitAnim(result.attackerSlot, 6); // ATK 4장 휘두름(SE07)
       if (strike.hit) {
         // 맞은 쪽은 공격자를 돌아본다(`0x405242`: 반응 그림을 그린 뒤 `0x4379c9(대상, 공격자)` — 되돌리지 않음).
         const back = facingToward(target.x, target.y, attacker.x, attacker.y);
         if (back !== null) s.setDir(result.targetSlot, back);
       }
+      this.playSe(strikeReactionSe(strike), 1);
       if (!strike.hit) {
         this.spawnBattleFloatText(target.x, target.y, '빗나감', 0xcccccc);
       } else if (strike.damage > 0 || strike.mpDamage > 0) {
-        await this.battleUnitAnim(result.targetSlot, 3); // SPC 3 맞음(SE08)
+        // 반응 그림(`0x4040e5`): SPC 3 을 대상 방향의 반대쪽으로 밀어 그린다 — 위를 보면 아래로, 오른쪽을 보면 왼쪽으로.
+        await this.showTacticPose(result.targetSlot, 3);
+        const k = knockbackPx(strike.critical);
+        const push = [[0, k], [-k, 0], [0, -k], [k, 0]][target.dir] ?? [0, 0];
+        this.battleFx.nudgeOverride(result.targetSlot, push[0]!, push[1]!);
         const amount = strike.damage > 0 ? strike.damage : strike.mpDamage;
         const label = strike.critical ? `필살! ${amount}` : strike.mpDamage > 0 ? `MP−${amount}` : `${amount}`;
         this.spawnBattleFloatText(target.x, target.y, label, strike.critical ? 0xff8a3d : 0xffe08a);
@@ -2663,22 +2715,20 @@ export class PixiRenderer implements SceneRenderer {
       }
       if (strike.ailmentsApplied) this.spawnBattleFloatText(target.x, target.y, '상태이상!', 0xc084fc);
       await sleep(180 / devTimeScale);
+      this.battleFx.clearOverride(result.attackerSlot);
+      this.battleFx.clearOverride(result.targetSlot);
     }
-    s.withdrawZeroHp(); // 즉시 화면 반영(controls.unitActionDone 도 다시 부르지만 멱등이라 안전).
-    if (target.hp <= 0) await this.battleUnitAnim(result.targetSlot, 0);
     if (result.attackerExp > 0) this.spawnBattleFloatText(attacker.x, attacker.y, `EXP+${result.attackerExp}`, 0x9effa0);
     if (result.counter) await this.playAttackResult(result.counter);
     // 맞은 자세(SPC 3)·휘두른 자세(ATK)가 다음 공격/행동까지 그대로 남지 않게(결함 3): 공격자·대상 모두 여기서 지운다.
-    // 반격(재귀)도 위에서 끝났으니 양쪽 다 깨끗한 상태 — 사망(anim 0)으로 이미 지워졌어도 delete 는 멱등이라 안전.
     this.battleFx.clearOverride(result.attackerSlot);
     this.battleFx.clearOverride(result.targetSlot);
   }
 
-  /** 책략 연출 뒤 정리: HP 0 유닛 퇴장(즉시 화면 반영), 날씨가 바뀌었으면 안내. */
+  /** 책략 연출 뒤 정리: 날씨가 바뀌었으면 안내. HP 0 유닛은 행동 끝(controls.unitActionDone)의 공용 퇴장 연출이 지운다. */
   private async playTacticResult(result: TacticCastResult): Promise<void> {
     const s = this.battleSession;
     if (!s) return;
-    s.withdrawZeroHp();
     if (result.weatherChangedTo !== null) this.setBattleNotice(`날씨가 ${weatherName(currentWeatherKind(s.setup))}(으)로 바뀌었습니다.`);
   }
 
@@ -2791,7 +2841,7 @@ export class PixiRenderer implements SceneRenderer {
           ui.pendingWait = null;
           session.markActionDone(slot);
           this.battleFx.clearOverride(slot); // 결함 3 안전망: 행동이 끝난 유닛은 UNIT_ANIM 덮어쓰기를 남기지 않는다.
-          await controls.unitActionDone();
+          await controls.unitActionDone(slot);
           if (controls.ended) break;
           ui.mode = 'idle';
           ui.slot = null;
@@ -2858,7 +2908,7 @@ export class PixiRenderer implements SceneRenderer {
         onUnitActed: async (slot) => {
           this.battleFx.clearOverride(slot); // 결함 3 안전망: AI 도 행동이 끝나면 UNIT_ANIM 덮어쓰기를 지운다.
           if (!this.battleAiFastForward && this.battleViewVisible) await sleep(150 / devTimeScale);
-          await controls.unitActionDone();
+          await controls.unitActionDone(slot);
         },
       };
       await runAiPhase(session, kind, hooks);
@@ -2873,6 +2923,12 @@ export class PixiRenderer implements SceneRenderer {
   async battleScrollTo(x: number, y: number): Promise<void> {
     const g = this.battleGrid();
     if (!g) return;
+    // 원작 `0x456ccf` 는 스크롤 전에 늘 `0x4565fc` 로 선택 커서(뷰 +0x54/+0x55 = 0xFF)를 지운다 — 대사·연출 중 화면을 옮기면
+    // 네모 칸이 사라지고 마우스를 다시 움직일 때 그 칸에 나타난다(map 노트 11.6). 튜토리얼 흰 테두리는 따로 둔다.
+    if (!this.tutorialCursorLock && this.battleHover) {
+      this.battleHover = null;
+      this.drawBattleCursor();
+    }
     const target = scrollToCellCentered(x, y, g.w, g.h);
     const from = { ...this.battleScroll };
     const token = (this.battleScrollToken += 1);
@@ -2911,6 +2967,11 @@ export class PixiRenderer implements SceneRenderer {
 
   battleHighlight(slot: number | null): void {
     this.battleFx.setHighlight(slot);
+  }
+
+  async battleUnitFx(step: UnitFxStep): Promise<void> {
+    if (!this.battleViewVisible) return;
+    await this.unitPresence.play(step);
   }
 
   // ---- 책략 연출 단계(src/vm/tacticFx.ts presentTactic, map 노트 10절) ----
