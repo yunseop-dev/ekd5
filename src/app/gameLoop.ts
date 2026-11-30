@@ -4,6 +4,7 @@
 // 그대로 반영된다), 디버그 "즉시 승리/패배"는 renderer 가 BattlePhaseControls.forceOutcome 으로 건다.
 import { loadHexzmap } from '../data/battleMap.js';
 import type { GameFiles } from '../data/fs.js';
+import { parseImsg } from '../data/imsg.js';
 import { parseMaster } from '../data/master.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { DebugHooks } from '../vm/executor.js';
@@ -50,6 +51,12 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
       state.loadBattleData(master.classes, master.moveTable, null);
     }
     if (!state.battleGrids) state.battleGrids = loadHexzmap(await files.read('HEXZMAP.E5'));
+  } catch (err) {
+    hooks.onError?.(err);
+  }
+  // IMSG.E5(전투 이름 등, battleTitle.ts)는 따로 읽는다 — 없어도 전투 자체는 돈다(배너가 대체 문구를 쓸 뿐이다).
+  try {
+    if (state.battleNames.length === 0) state.loadImsg(parseImsg(await files.read('IMSG.E5')));
   } catch (err) {
     hooks.onError?.(err);
   }
