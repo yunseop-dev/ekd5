@@ -10,7 +10,7 @@ import { type Equipment, equipEffectValue, hasEquipEffect } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { hitLadder } from './combat.js';
-import { Ailment, type BattleUnit, NO_PERSON } from './types.js';
+import { Ailment, type BattleUnit, NO_PERSON, isAllySide } from './types.js';
 
 const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
 
@@ -394,6 +394,29 @@ export function tacticWeaponExpFor(caster: BattleUnit, target: BattleUnit, caste
 /** 책략 방어구 경험치(0x423a3b): 공격 책략이 맞았을 때만(호출부에서 hit 확인 후 호출). */
 export function tacticArmorExpFor(caster: BattleUnit, target: BattleUnit): number {
   return tacticArmorExp(caster.level, target.level);
+}
+
+// ---- 대상 진영(책략 0x0C, 런타임 +0x0B) ----
+
+/**
+ * 이 책략이 target 에 효과를 낼 수 있는 진영인가. 원작은 효과 범위 유닛을 모을 때(`0x437ea6`, 모드 인자)
+ * 0 = 시전자와 다른 편, 1 = 같은 편, 2 = 아무나만 넣는다. 편 = 슬롯 < 35(`0x406a90`, isAllySide).
+ * 처리기마다 넘기는 모드: 피해 `0x4257d6`·하강 `0x4259f3(0)`/`0x425be1(0)`·`0x426574`·`0x427536` = 0,
+ * 상승 `0x4259f3(1)`/`0x425be1(1)`·회복 `0x425e25`·`0x425ff8` = 1 — 책략 표 0x0C(0 적, 1 아군, 2 자기/날씨)와 같다.
+ * AI 대상 검사 `0x43b28f` 도 같은 규칙(0x0C 가 0 이면 다른 편, 1 이면 같은 편, 2 면 통과)을 쓴다.
+ * 효과 범위 수집(`0x4279e1`)을 거치지 않는 처리기(14 모래폭풍 `0x4268d2`, 58~60 날씨, 61~63 자기 강화,
+ * 66 현무 `0x426ea8`, 67 백호 `0x426bab`)는 이 규칙 밖이다 — tacticFiltersByFaction 이 false.
+ */
+export function tacticFactionAllows(tactic: Tactic, caster: BattleUnit, target: BattleUnit): boolean {
+  const sameSide = isAllySide(caster.slot) === isAllySide(target.slot);
+  if (tactic.targetFaction === 0) return !sameSide;
+  if (tactic.targetFaction === 1) return sameSide;
+  return true;
+}
+
+/** 효과 범위 유닛을 진영으로 거르는 책략인가(Tactic_Execute `0x427cbf` 의 id 분기 중 `0x4279e1` 을 부르는 처리기). */
+export function tacticFiltersByFaction(id: number): boolean {
+  return !(id === 14 || (id >= 58 && id <= 63) || id === 66 || id === 67);
 }
 
 // ---- 대상 칸(사정 범위·효과 범위) ----
