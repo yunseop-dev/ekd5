@@ -6,6 +6,7 @@
 import type { Class, Item, MoveRow } from '../data/master.js';
 import type { BattleSession } from './session.js';
 import { attackCells } from './attackRange.js';
+import { hasOwnCritLine } from './critLine.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { physAttackExp, physArmorExp, physWeaponExp, addExp } from './exp.js';
 import { familyOf, isRangedFamily } from './family.js';
@@ -158,6 +159,11 @@ export interface StrikeResult {
   /** 명중 판정 결과(HitChance 통과 여부). weapon/armor 경험치가 이 값을 쓴다. */
   hit: boolean;
   critical: boolean;
+  /**
+   * 필살 대사(PlayAnim `0x405aa4`: 필살이면 Rand_Percent(25) → `0x40c4b2`). null = 대사 없음. 숫자 = 대사 고르기
+   * Rand_Below(3) 결과, 고유 대사 장수(critLine.ts CRIT_LINE_PERSONS)는 난수를 쓰지 않아 −1.
+   */
+  critLinePick: number | null;
   /** 실제로 깎인 HP(0 = 빗나감/완전 방어/필살방어 등). */
   damage: number;
   /** MP방어(0x3C)로 대신 깎인 MP. */
@@ -285,6 +291,7 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
     );
     let damage = phys.value;
     let critical = false;
+    let critLinePick: number | null = null;
     if (hit === 0 && target.hp > 0) {
       const alwaysCrit = hasEquipEffect(0x29, attackerStats.equipment);
       const chance = critChance({ mor: attackerStats.mor, alwaysCrit }, { mor: targetStats.mor });
@@ -292,7 +299,8 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
         critical = true;
         damage = hasEquipEffect(0x39, targetStats.equipment) ? 0 : Math.floor((damage * 3) / 2);
         // 대사 연출(RNG ④, 승패에는 영향 없음): Rand_Percent(25) → 재생되면 대사 고르기 Rand_Below(3).
-        if (rng.percent(25)) rng.below(3);
+        // 고유 대사 장수(표 `0x495248`)는 `0x40c4b2` 가 표에서 바로 고르므로 Rand_Below(3) 를 부르지 않는다.
+        if (rng.percent(25)) critLinePick = hasOwnCritLine(attacker.personId) ? -1 : rng.below(3);
       }
     }
     if (hit === 1 && hasEquipEffect(0x3a, targetStats.equipment)) damage = 0;
@@ -304,7 +312,7 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
       damage = Math.min(target.hp, damage);
     }
     const applied = applyStrikeToTarget(attacker, attackerStats.equipment, target, targetStats.equipment, { damage, mpDamage }, rng);
-    strikes.push({ hit: phys.hit, critical, damage, mpDamage, ailmentsApplied: applied.ailmentsApplied, killed: applied.killed });
+    strikes.push({ hit: phys.hit, critical, critLinePick, damage, mpDamage, ailmentsApplied: applied.ailmentsApplied, killed: applied.killed });
 
     // 무기 경험치(0x403cdd): 무기 보정 능력치가 공격(종류 ≤ 9)일 때만 — 타격마다 명중3(La>Lt면2)/빗나감1.
     const weapon = attackerStats.equipment.weapon;

@@ -6,6 +6,7 @@ import type { Arg } from '../data/eex.js';
 import { battleTitleFor } from '../scene/battleTitle.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { GameState } from './state.js';
+import { reappearFx } from './unitPresence.js';
 
 const NONE = 0xffff;
 
@@ -181,12 +182,9 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
     case 0x55: {
       if (!s) return true;
       const u = reenterRetreatedUnit(s, a(0), a(1), a(2), a(3), a(4), a(5));
-      // 등장 연출(`0x4593a1` 참일 때 화면맞춤 + SE42 + 48×48 4프레임) — 효과 조건은 미확인이라 늘 화면맞춤 + SE42 만.
-      if (u) {
-        await r.battleScrollTo(u.x, u.y);
-        r.playSe(42, 1);
-        await r.wait(50);
-      }
+      // 등장 연출(`0x45b181`): 인형 조건 `0x4593a1`(장수 0xa2~0xa9·병과 0x31/0x32)이면 화면 맞춤 → SE42 → 땅에서 솟음(12장 1틱씩),
+      // 아니면 SE15 → 화면 맞춤(vm/unitPresence.ts reappearFx).
+      if (u) await reappearFx(r, u);
       return true;
     }
     case 0x58: {

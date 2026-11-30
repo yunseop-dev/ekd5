@@ -149,7 +149,7 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
 }
 
 /** 단일/사각형 선택(태그 44): 0·0xFFFF = 장수 하나(특수값 0x400~0x402 포함), 그 밖 = 사각형 + 진영 필터. */
-function selectUnits(session: BattleSession, sel: number, person: number, rect: [number, number, number, number], filter: number) {
+export function selectUnits(session: BattleSession, sel: number, person: number, rect: [number, number, number, number], filter: number) {
   if (sel === 0 || sel === NONE) {
     if (person === UNIT_REF_ANY || person === UNIT_REF_ANY_ALLY || person === UNIT_REF_ANY_ENEMY) {
       return session.units.filter((u) => session.matchesRef(u, person));
