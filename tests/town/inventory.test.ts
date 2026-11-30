@@ -23,33 +23,54 @@ describe.skipIf(!hasDataDir)('town/inventory (실제 DATA.E5)', () => {
     return state;
   }
 
-  const DAGGER = 0; // 단검, price 5
-  const SWORD = 1; // 대검, price 10
+  function withShops(state: GameState): GameState {
+    const bytes = readFileSync(join(DATA_DIR, 'DATA.E5'));
+    state.loadShops(parseMaster(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)).shops);
+    return state;
+  }
+
+  const DAGGER = 0; // 단검, 가격 바이트 5 → 500
+  const SWORD = 1; // 대검, 10 → 1000
   const UNIQUE = 21; // 자웅일대검, price 255(비매품)
   const LEATHER_ARMOR = 38; // 가죽갑옷, price 5
   const BOW = 6; // 반궁(궁) — 조조(군주계)는 장비 불가
 
-  it('구입: 금을 깎고 창고에 넣는다. 금 부족·비매품이면 실패', () => {
+  it('구입: 가격×100 을 깎고 창고에 넣는다. 금 부족·비매품·이 장 상점에 없는 물건은 실패', () => {
     const state = freshState();
-    state.gold = 20;
-    expect(buyItem(state, DAGGER)).toEqual({ ok: true });
-    expect(state.gold).toBe(15);
+    state.scenarioN = 2; // R_01(사수관 전쟁 전) — 상점 표가 없으면 재고 검사는 건너뛴다
+    state.gold = 2000;
+    expect(buyItem(state, DAGGER)).toEqual({ ok: true }); // 단검 500
+    expect(state.gold).toBe(1500);
     expect(bagCount(state, DAGGER)).toBe(1);
-    expect(buyItem(state, SWORD).ok).toBe(true);
-    expect(state.gold).toBe(5);
-    expect(buyItem(state, SWORD)).toEqual({ ok: false, reason: '금이 부족합니다' }); // 5 < 10
+    expect(buyItem(state, SWORD).ok).toBe(true); // 대검 1000(상점 표 미로드라 재고 검사 없음)
+    expect(state.gold).toBe(500);
+    expect(buyItem(state, SWORD)).toEqual({ ok: false, reason: '금이 부족합니다' }); // 500 < 1000
     expect(buyItem(state, UNIQUE)).toEqual({ ok: false, reason: '비매품' });
   });
 
-  it('매각: 보유한 만큼만, 절반 가격으로(내림). 보유 없으면 실패', () => {
+  it('구입: 상점 표를 로드하면 R_01 에서는 대검을 살 수 없다(재고 = 단검·단창·반궁·가죽갑옷·회복의 콩)', () => {
+    const state = withShops(freshState());
+    state.scenarioN = 2;
+    state.gold = 5000;
+    expect(buyItem(state, SWORD)).toEqual({ ok: false, reason: '이 상점에 없는 물건' });
+    expect(buyItem(state, DAGGER).ok).toBe(true);
+    expect(buyItem(state, 87, 3).ok).toBe(true); // 회복의 콩 100 × 3
+    expect(state.gold).toBe(5000 - 500 - 300);
+    expect(bagCount(state, 87)).toBe(3);
+  });
+
+  it('매각: 가격×100×3/4, 무기·방어구는 ×(Lv+1)/2. 보유 없으면 실패', () => {
     const state = freshState();
     state.gold = 0;
-    grantItem(state, SWORD, 1); // price 10 -> 매각가 5
+    grantItem(state, SWORD, 1); // 대검 1000 → 매각 750
     expect(sellItem(state, SWORD)).toEqual({ ok: true });
-    expect(state.gold).toBe(5);
+    expect(state.gold).toBe(750);
     expect(bagCount(state, SWORD)).toBe(0);
     expect(sellItem(state, SWORD)).toEqual({ ok: false, reason: '보유하지 않은 아이템' });
     expect(sellItem(state, UNIQUE)).toEqual({ ok: false, reason: '비매품' });
+    grantItem(state, SWORD, 1, 3); // Lv3 대검 → 750 × 4/2 = 1500
+    expect(sellItem(state, SWORD, 1, 3)).toEqual({ ok: true });
+    expect(state.gold).toBe(750 + 1500);
   });
 
   it('장비: 창고에서 꺼내 장착하고, 기존 장비는 창고로 돌아간다(조조=0, 군주계1)', () => {
@@ -87,5 +108,14 @@ describe.skipIf(!hasDataDir)('town/inventory (실제 DATA.E5)', () => {
     expect(bagCount(state, DAGGER)).toBe(1);
     expect(effectiveEquip(state, 0).weaponId).toBe(-1); // 단검(id 0)과 "미장착"을 구분하는 내부 sentinel(NONE)
     expect(unequipItem(state, 0, 'weapon')).toEqual({ ok: false, reason: '장비하지 않음' });
+  });
+
+  it('장비 레벨 보존: Lv2 창고 장비를 끼었다 풀면 Lv2 그대로 창고로 돌아온다', () => {
+    const state = freshState();
+    grantItem(state, SWORD, 1, 2);
+    expect(equipItem(state, 0, SWORD)).toEqual({ ok: true });
+    expect(effectiveEquip(state, 0).weaponLevel).toBe(2);
+    expect(unequipItem(state, 0, 'weapon')).toEqual({ ok: true });
+    expect(state.itemLevels.get(SWORD)).toEqual([2]);
   });
 });

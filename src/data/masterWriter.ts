@@ -104,7 +104,7 @@ export function writeTactics(block5: Uint8Array, tactics: Tactic[]): Uint8Array 
 }
 
 /** DATA.E5 원본 바이트 + 수정된 Master 구조체 -> 새 DATA.E5 바이트.
- * blocks[2](전투 58개 설정, 36B×58, M0 범위 밖)는 파싱하지 않으므로 항상 그대로 보존한다. */
+ * blocks[2](장별 상점 표 36B×58, master.ts parseShops — 편집 대상 아님)는 항상 원본 그대로 보존한다. */
 export function writeMaster(dataE5: Uint8Array, master: Master): Uint8Array {
   const rows = entries(dataE5);
   const originalBlocks = load(dataE5);

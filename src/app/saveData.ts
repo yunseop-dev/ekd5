@@ -29,6 +29,7 @@ const TRANSIENT_FIELDS = new Set<string>([
   'persons',
   'personsByName',
   'items',
+  'shops',
   'tactics',
   'unimplemented',
   'talkFlag',
