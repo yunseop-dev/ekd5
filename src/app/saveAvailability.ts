@@ -50,8 +50,19 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
       inner.onScenario?.(n, fileName);
     },
     onInstr(instr) {
-      // 명령이 실제로 실행되기 시작하면 더 이상 "파일 경계"가 아니다.
-      if (safe && reason === '시나리오 경계') set(false, '장면 진행 중');
+      // 명령이 실제로 실행되기 시작하면 더 이상 "파일 경계"도 "자유 행동 입력 대기"도 아니다.
+      // [버그 g5-26] 출진 확정 트리거(말 걸기로 합류 → SORTIE_DLG → ... → PLAY_BGM 정지 → RETURN_TO_GAME,
+      // executor.ts runFreeRoamSection/selectAndRun)는 onFreeRoam(null)이 그 트리거가 완전히 끝나야만(=
+      // RETURN_TO_GAME으로 섹션을 넘겨야만) 온다 — 트리거 본문이 도는 "동안"에는 onInstr만 불린다. 예전에는
+      // 이 핸들러가 reason === '시나리오 경계'일 때만 안전을 내렸기 때문에, reason이 '마을 자유 행동 대기 중'인
+      // 채로 출진 확정 트리거가 실행되는 몇 틱(SET_GAME_MODE → FADE_OUT → BGM 정지 → RETURN_TO_GAME) 동안은
+      // 계속 "저장해도 됨"으로 남아 있었다. 그 사이(예: 출진 버튼을 누른 직후, 화면이 꺼지는 순간) 저장하면
+      // scenarioN이 아직 다음 S 파일로 넘어가기 전 값(직전 R 파일)으로 찍히고, 불러오면 그 R 파일 맨 처음
+      // (장 타이틀 CHAPTER_SCREEN)부터 다시 시작한다 — "사수관 전투에서 저장했는데 '패왕 탄생'부터 다시
+      // 시작"이 이것이다. 말 걸기 트리거도 같은 이유로 막는다(대화 중간 저장 방지) — 말 걸기 하나가 끝나도
+      // 그 자유 행동 방문 동안은 다시 '마을 자유 행동 대기 중'으로 돌아갈 신호가 없으므로(onFreeRoam은 방문
+      // 전체가 끝나야 null로 온다) 보수적으로 계속 안전하지 않음으로 둔다 — 틀린 저장을 허용하는 것보다 안전.
+      if (safe && (reason === '시나리오 경계' || reason === '마을 자유 행동 대기 중')) set(false, '장면 진행 중');
       inner.onInstr?.(instr);
     },
     onFreeRoam(info) {
@@ -60,7 +71,13 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
       inner.onFreeRoam?.(info);
     },
     onBattle(session, controls) {
-      if (session) set(false, '전투 중');
+      // [과제 g5-26 보강] 원작은 전투 중에도 저장할 수 있다(ekd5-scene-notes.md 11.2 — S 파일 머리의
+      // CP949 "승리조건…" 문구가 실제 전투 중 저장임을 보여 준다). 이 재구현은 턴·유닛 상태(BattleSession)
+      // 자체는 세이브에 담지 않는다(saveData.ts TRANSIENT_FIELDS `battle`) — scenarioN은 이미 그 S 파일로
+      // 넘어와 있으므로, 불러오면 그 전투를 처음부터(戦前処理부터) 다시 시작한다. "안 되는 것보다 낫다"는
+      // 절충이라 막지 않고 허용하되, reason으로 그 사실을 알린다(saveUI.ts가 그대로 보여준다).
+      if (session) set(true, '전투 중(불러오면 이 전투를 처음부터 다시 시작)');
+      else set(false, '장면 진행 중');
       inner.onBattle?.(session, controls);
     },
     onBattleEnd(outcome) {

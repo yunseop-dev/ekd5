@@ -34,13 +34,31 @@ describe('createSaveAvailabilityTracker', () => {
     expect(t.safe).toBe(false);
   });
 
-  it('onBattle(session, ...)이 켜지면 전투 중이라 false — 전투 끝(onBattle(null,...))으로는 safe를 복구하지 않는다(다음 onScenario/onFreeRoam을 기다림)', () => {
+  it('[g5-26 보강] onBattle(session, ...)이 켜져도 저장은 허용된다(원작처럼 전투 중 저장 가능 — scenarioN은 이미 그 S 파일) — 전투가 끝나면(onBattle(null,...)) 안전하지 않음으로 바뀐다(전후처리는 장면 진행 중과 같다)', () => {
     const t = createSaveAvailabilityTracker({});
     t.hooks.onFreeRoam?.({ talkTargets: [] });
     expect(t.safe).toBe(true);
     t.hooks.onBattle?.({} as never, null);
+    expect(t.safe).toBe(true);
+    expect(t.reason).toBe('전투 중(불러오면 이 전투를 처음부터 다시 시작)');
+    t.hooks.onBattle?.(null, null);
     expect(t.safe).toBe(false);
-    expect(t.reason).toBe('전투 중');
+    expect(t.reason).toBe('장면 진행 중');
+  });
+
+  it('[버그 g5-26 회귀] 자유 행동 중 트리거(출진 확정 등)가 돌기 시작하면 onInstr가 와도 더 이상 안전하지 않다', () => {
+    // runFreeRoamSection(executor.ts)은 session.sortie()/talkTo() 안에서 selectAndRun으로 트리거 본문을
+    // 돌리는 동안에도 onFreeRoam(null)을 바로 부르지 않는다(그 방문 전체가 끝나야 온다) — 그래서 이 구간은
+    // onInstr만으로 안전 여부를 판단해야 한다. 예전에는 reason이 '마을 자유 행동 대기 중'이면 onInstr가
+    // 와도 safe를 내리지 않아, 출진 확정 트리거(SET_GAME_MODE→…→PLAY_BGM 정지→RETURN_TO_GAME)가 도는
+    // 동안 "저장 가능"으로 잘못 남아 있었다(그 사이 저장하면 scenarioN이 아직 다음 S 파일로 안 넘어간
+    // 값으로 찍혀, 불러오면 직전 R 파일 맨 처음=장 타이틀부터 다시 시작한다).
+    const t = createSaveAvailabilityTracker({});
+    t.hooks.onFreeRoam?.({ talkTargets: [{ personId: 0, label: null }] });
+    expect(t.safe).toBe(true);
+    t.hooks.onInstr?.([0, 0x08, []]); // SET_GAME_MODE(0) — 출진 확정 트리거의 첫 명령
+    expect(t.safe).toBe(false);
+    expect(t.reason).toBe('장면 진행 중');
   });
 
   it('onHalt는 항상 safe=true(게임이 멈췄으니 되돌릴 상태가 없음)', () => {

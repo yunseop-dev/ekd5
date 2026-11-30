@@ -243,6 +243,9 @@ export class FakeRenderer implements SceneRenderer {
   async battleScrollTo(x: number, y: number): Promise<void> {
     this.log('battleScrollTo', [x, y]);
   }
+  async battleStartBanner(title?: string): Promise<void> {
+    this.log('battleStartBanner', [title]);
+  }
   async battleUnitAnim(slot: number, anim: number): Promise<void> {
     this.log('battleUnitAnim', [slot, anim]);
   }

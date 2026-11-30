@@ -3,6 +3,7 @@
 import type { BattleSession } from '../battle/session.js';
 import { UnitStatus, scriptDirToRuntime, type BattleUnit } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
+import { battleTitleFor } from '../scene/battleTitle.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { GameState } from './state.js';
 
@@ -154,7 +155,9 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
   switch (op) {
     case 0x5a:
       // BATTLE_START_BANNER(`0x44db19`): 맵 뷰(0x4be9c8)를 훑어 보이며 전투 시작 연출. 모델 변화 없음.
-      await r.battleStartBanner?.();
+      // 제목은 IMSG.E5 레코드 250+mapIndex = "OO 전투"(battleTitle.ts, scene-notes.md 13절) — 세션이 없거나
+      // IMSG.E5를 못 읽었으면 battleTitleFor가 기존 대체 문구를 돌려준다.
+      await r.battleStartBanner?.(s ? battleTitleFor(s.mapIndex, state.battleNames) : undefined);
       return true;
     case 0x5b: {
       if (!s) return true;

@@ -195,6 +195,8 @@ export class PixiRenderer implements SceneRenderer {
   private audioCache = new Map<string, HTMLAudioElement>();
   private bgmTrack: HTMLAudioElement | null = null;
   private bgmTrackNo = -1;
+  /** playBgm 요청 세대 번호(소리 섹션 경쟁 상태 방지 — 아래 playBgm 주석). */
+  private bgmRequestId = 0;
 
   // ---- 마을 자유 행동(9절) ----
   private activeMoves = new Map<number, Promise<void>>();
@@ -906,7 +908,16 @@ export class PixiRenderer implements SceneRenderer {
     return this.bgmTrackNo;
   }
 
+  /**
+   * PLAY_BGM(0x24, ekd5-scene-notes.md 5절). 버그 g5-16/24 원인: 파일 찾기(loadAudio)가 비동기라, 스크립트가
+   * 대기 없이 BGM을 연달아 바꾸면(예: 16 → 255 정지 → 11 → …, 실측 whole-story 순서) 먼저 건 요청이 나중 요청보다
+   * "늦게" 끝날 수 있었다 — await 없이 fire-and-forget 하던 예전 코드는 그러면 그 늦게 끝난(실제로는 낡은) 오디오를
+   * 그대로 틀어 버려 그 뒤로 어떤 트랙을 불러도 안 바뀐 것처럼 들렸다(트랙 16이 우연히 먼저 걸렸다가 가장 늦게
+   * 풀리면 그걸로 눌러앉는 식). bgmRequestId로 "가장 최근 요청"만 적용되게 막는다 — 응답이 늦게 온 요청은
+   * (이미 더 새 요청이 bgmTrackNo/bgmRequestId를 바꿔 놨으면) 조용히 버린다.
+   */
   playBgm(track: number): void {
+    const requestId = ++this.bgmRequestId;
     if (track === 255) {
       this.bgmTrack?.pause();
       this.bgmTrackNo = -1;
@@ -928,6 +939,7 @@ export class PixiRenderer implements SceneRenderer {
         const name = `track_${String(track).padStart(2, '0')}.ogg`;
         audio = (await this.loadAudio(name)) ?? (await this.loadAudio(`track_${String(track).padStart(2, '0')}.mp3`));
       }
+      if (requestId !== this.bgmRequestId) return; // 그 사이 더 최근 PLAY_BGM(정지 포함)이 와서 이 응답은 낡았다.
       this.bgmTrack?.pause();
       if (!audio) return; // BGM은 원작 CD-DA라 데이터 폴더/사용자 폴더 둘 다 없으면 조용히 무음(ekd5-scene-notes.md 5절)
       this.bgmTrack = audio;
@@ -3136,13 +3148,14 @@ export class PixiRenderer implements SceneRenderer {
     this.uiLayer.addChild(panel);
   }
 
-  /** 전투 시작 배너(0x5a, `0x44db19`): 원작은 맵을 훑은 뒤 배너 그림 2장 + 글자를 20틱 보인다. 여기서는 글자 배너 1초로 근사. */
-  async battleStartBanner(): Promise<void> {
+  /** 전투 시작 배너(0x5a, `0x44db19`): 원작은 맵을 훑은 뒤 배너 그림 2장 + 글자를 20틱 보인다. 여기서는 글자 배너 1초로 근사.
+   * title은 battleMiscOps.ts가 IMSG.E5에서 찾은 "OO 전투"(예: 사수관 전투, battleTitle.ts) — 없으면 대체 문구. */
+  async battleStartBanner(title?: string): Promise<void> {
     if (!this.battleViewVisible) return;
     const w = 300;
     const h = 70;
     this.battleBannerBg.clear().rect(0, 0, w, h).fill({ color: 0x000000, alpha: 0.8 }).stroke({ color: 0xffe08a, width: 2 });
-    this.battleBannerTitle.text = '전투 개시';
+    this.battleBannerTitle.text = title ?? '전투 개시';
     this.battleBannerTitle.position.set(w / 2, h / 2);
     this.battleBannerSub.text = '';
     this.battleBanner.position.set(CANVAS_W / 2 - w / 2, BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - h / 2);
@@ -3174,6 +3187,11 @@ export class PixiRenderer implements SceneRenderer {
   /** 개발 전용(Playwright 확인용): 일기토 화면이 떠 있는지. */
   debugDuelVisible(): boolean {
     return this.duelView.visible;
+  }
+
+  /** 개발 전용(Playwright/browse 확인용, 과제 g5-24): 전투 시작 배너("OO 전투")가 떠 있는지 + 지금 글자. */
+  debugBattleBanner(): { visible: boolean; title: string } {
+    return { visible: this.battleBanner.visible, title: this.battleBannerTitle.text };
   }
 
   /** 디버그 훅: 진행 중인 전투 페이즈에 즉시 승리/패배를 건다(페이즈 밖이면 false). */

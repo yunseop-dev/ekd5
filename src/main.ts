@@ -136,6 +136,12 @@ async function main(): Promise<void> {
       battleAiFastForward: (on: boolean) => renderer.setBattleAiFastForward(on),
       /** 일기토 화면이 떠 있는지(Playwright 스크린샷 시점 확인용). */
       duelVisible: () => renderer.debugDuelVisible(),
+      /** 전투 시작 배너("OO 전투")가 떠 있는지 + 글자(과제 g5-24, browse/Playwright 스크린샷 시점 확인용). */
+      battleBanner: () => renderer.debugBattleBanner(),
+      /** 지금 프레임을 base64 PNG로(과제 g5-24 확인용 — canvas.toDataURL은 WebGL 버퍼가 이미 비워져 있어
+       * Pixi의 extract API로 직접 뽑는다. 짧게 떴다 사라지는 배너처럼 외부 CLI 왕복 지연보다 빨리 캡처해야
+       * 할 때 쓴다). */
+      screenshotBase64: async () => pixiApp.renderer.extract.base64(pixiApp.stage),
       /** 연출 배속 런타임 조정(?fast= 와 같은 스케일, 1 = 정상 속도). Playwright 스크린샷 검증 전용. */
       timeScale: (n: number) => setDevTimeScale(n),
       /** 대사창을 즉시 띄운다(스크립트 진행과 무관, 비트맵 글꼴 확인용 Playwright 스크린샷 전용). */
