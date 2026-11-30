@@ -1,0 +1,17 @@
+// 마을 대화상자(출진·구입·매각·장비)가 렌더러에게서 빌려 쓰는 것들. pixiRenderer 가 구현한다.
+import type { Container, Texture } from 'pixi.js';
+import type { GameState } from '../../vm/state.js';
+
+export interface TownScreenHost {
+  /** 대화상자를 올릴 무대(캔버스 640×480 좌표). */
+  stage: Container;
+  state: GameState;
+  /** ItemIcon.dll 아이템 그림: size 16 = 목록용 작은 그림(리소스 100+2i), 32 = 장비 칸용(101+2i). 없으면 ITEM.E5 로 대신. */
+  itemIcon(itemId: number, size: 16 | 32): Promise<Texture | null>;
+  /** FACE.E5 얼굴(64×80). */
+  faceTexture(personId: number): Texture | undefined;
+  /** 장수의 전투 유닛 그림(UNIT_MOV 48×48, 아래쪽 정지 자세). */
+  unitTexture(personId: number): Promise<Texture | null>;
+  /** 전역 팔레트(PMPALET.E5 0번) 색(0xRRGGBB). */
+  paletteColor(index: number): number | null;
+}

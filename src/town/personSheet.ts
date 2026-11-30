@@ -1,0 +1,124 @@
+// 마을 대화상자(출진 236·구입 327·장비 328)의 「장수 정보」 칸에 들어갈 값 묶음. 순수 함수 — 화면은 scene/town/*.ts.
+// 능력치 계산은 전투와 같은 규칙(battle/stats.ts 누적 성장 + battle/items.ts 장비 보정)을 쓴다.
+import { buildEquipment, equipBonus } from '../battle/items.js';
+import { statsAtLevel } from '../battle/stats.js';
+import type { EquipState } from '../battle/types.js';
+import type { PersonEquip } from '../vm/state.js';
+import type { GameState } from '../vm/state.js';
+import { personClassId } from './inventory.js';
+
+/** 병과 이름 53개(EXE 문자열 표 0x496200 → 0x4968f0~) [확인]. */
+export const CLASS_NAMES = [
+  '군웅', '영웅', '패왕', '경보병', '중보병', '근위병', '궁병', '노병', '연노병', '경기병', '중기병', '친위대', '궁기병', '노기병',
+  '연노기병', '경포차', '중포차', '벽력차', '무도가', '권사', '권성', '적병', '의적', '호걸', '책사', '참모', '군사', '풍수사', '방술사',
+  '선술사', '도사', '환술사', '요술사', '기마책사', '기마참모', '기마군사', '무용수', '무희', '무녀', '서량기병', '황건적', '해적',
+  '곰부대', '맹호대', '제독', '주술사', '선인', '물자대', '식량대', '나무인형', '흙인형', '황제', '민중',
+] as const;
+
+export interface EquipSlotView {
+  itemId: number;
+  level: number;
+  exp: number;
+}
+
+export interface PersonSheet {
+  id: number;
+  name: string;
+  classId: number;
+  className: string;
+  level: number;
+  exp: number;
+  /**
+   * 자질 5종. 마스터 +0x12~+0x16 순서가 무력·통솔·지력·민첩·운이다 — 공격(0)·방어(1)·정신(2)·순발(3)·사기(4) 성장의
+   * 바탕이 되는 순서(formula-notes 0.3, battle/items.ts 열매 대응) [추정: 이름 대응].
+   */
+  might: number;
+  intellect: number;
+  command: number;
+  agility: number;
+  luck: number;
+  maxHp: number;
+  maxMp: number;
+  atk: number;
+  spi: number;
+  def: number;
+  agi: number;
+  mor: number;
+  move: number;
+  weapon: EquipSlotView | null;
+  armor: EquipSlotView | null;
+  aux: EquipSlotView | null;
+}
+
+function toEquipState(e: PersonEquip): EquipState {
+  return {
+    weaponId: e.weaponId >= 0 ? e.weaponId : null,
+    weaponLevel: Math.max(1, e.weaponLevel),
+    weaponExp: e.weaponExp ?? 0,
+    armorId: e.armorId >= 0 ? e.armorId : null,
+    armorLevel: Math.max(1, e.armorLevel),
+    armorExp: e.armorExp ?? 0,
+    accessoryId: e.accessoryId >= 0 ? e.accessoryId : null,
+  };
+}
+
+/**
+ * 장수 정보 값. equipOverride 를 주면 그 장비로 바꿨다고 치고 계산한다(구입·장비 화면의 「+999」 미리보기 —
+ * 원작 대화상자 327/328 의 1016~1019 칸) [추정: 미리보기 계산 함수 자체는 끝까지 따라가지 않았다].
+ */
+export function personSheet(state: GameState, personId: number, equipOverride?: PersonEquip): PersonSheet {
+  const person = state.persons[personId];
+  const classId = personClassId(state, personId);
+  const level = state.personLevel(personId);
+  const exp = state.personProgress.get(personId)?.exp ?? person?.exp ?? 0;
+  const eq = equipOverride ?? state.currentEquip(personId);
+  const equipment = buildEquipment(toEquipState(eq), state.items);
+  const a = person?.aptitudes ?? [0, 0, 0, 0, 0];
+  const lv = person && state.classes.length > 0 ? statsAtLevel(person, state.classes, classId, level) : { stats5: [0, 0, 0, 0, 0], maxHp: 0, maxMp: 0 };
+  const stat = (k: number, cap: number): number => Math.min(lv.stats5[k]! + equipBonus(k, equipment), cap);
+  const cls = state.classes[classId];
+  const slot = (id: number, level: number, exp: number | undefined): EquipSlotView | null => (id >= 0 ? { itemId: id, level: Math.max(1, level), exp: exp ?? 0 } : null);
+  return {
+    id: personId,
+    name: state.personName(personId),
+    classId,
+    className: CLASS_NAMES[classId] ?? '',
+    level,
+    exp,
+    might: a[0],
+    command: a[1],
+    intellect: a[2],
+    agility: a[3],
+    luck: a[4],
+    maxHp: Math.min(lv.maxHp + equipBonus(5, equipment), 500),
+    maxMp: Math.min(lv.maxMp + equipBonus(6, equipment), 250),
+    atk: stat(0, 400),
+    def: stat(1, 400),
+    spi: stat(2, 400),
+    agi: stat(3, 400),
+    mor: stat(4, 300),
+    move: Math.min((cls?.move ?? 0) + equipBonus(7, equipment), 255),
+    weapon: slot(eq.weaponId, eq.weaponLevel, eq.weaponExp),
+    armor: slot(eq.armorId, eq.armorLevel, eq.armorExp),
+    aux: slot(eq.accessoryId, 1, 0),
+  };
+}
+
+/** 장비 패널·미리보기에 쓰는 「능력치 8종」 순서(대화상자 327/328 의 HP·MP·공격력·정신력·방어력·순발력·사기·이동력). */
+export const SHEET_STATS: { key: keyof PersonSheet; label: string }[] = [
+  { key: 'maxHp', label: 'HP' },
+  { key: 'maxMp', label: 'MP' },
+  { key: 'atk', label: '공격력' },
+  { key: 'spi', label: '정신력' },
+  { key: 'def', label: '방어력' },
+  { key: 'agi', label: '순발력' },
+  { key: 'mor', label: '사기' },
+  { key: 'move', label: '이동력' },
+];
+
+/** 장수 roster(조조 + 동료, 합류 순서). 구입·장비 화면의 장수 콤보 상자 목록. */
+export function rosterIds(state: GameState): number[] {
+  const out = [0];
+  for (const id of state.partyMembers) if (!out.includes(id)) out.push(id);
+  return out;
+}
