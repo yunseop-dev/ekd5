@@ -8,6 +8,7 @@ import { type BattleUnit, type Direction, UnitStatus } from '../battle/types.js'
 import type { Arg } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { GameState } from './state.js';
+import { withdrawWithFx } from './unitPresence.js';
 
 const NONE = 0xffff;
 /** 원작 대기 `0x4036a0(8)` + `0x42eaa0` = 8틱. */
@@ -224,13 +225,16 @@ export async function execBattleFxOp(op: number, args: Arg[], state: GameState, 
     }
     case 0x31: {
       // 전투 중 0x31(`0x4154ec` 전투 분기): (선택모드, 장수, x1, y1, x2, y2, 진영). 선택 0 = 장수 하나 → 유닛 +0x20 = 0 후
-      // `0x45c7b0`(장수, 1, 0) = 공용 퇴장 루틴 `0x4438a5` 모드 1. 그 밖 = 사각형(`0x45c808`, 진영 기본 6). 퇴각(상태 3)으로 본다 [추정].
+      // `0x45c7b0`(장수, 1, 0) = 공용 퇴장 루틴 `0x4438a5` 모드 1(SE06 앞모습 → SE17 아래부터 사라짐, vm/unitPresence.ts).
+      // 그 밖 = 사각형(`0x45c808`, 진영 기본 6, 같은 인자 1, 0). 퇴각(상태 3)으로 본다 [추정].
+      const story = { story: true, center: false };
       if (a(0) === 0) {
         const person = resolvePerson(s, a(1));
-        s.withdrawPerson(person, false);
+        const u = s.units.find((v) => s.matchesRef(v, person) && v.status !== UnitStatus.Empty && v.status !== UnitStatus.Retreated && v.status !== UnitStatus.Dead);
+        if (u) await withdrawWithFx(state, r, s, u, story, false);
       } else {
         const filter = a(6) === NONE ? 6 : a(6);
-        for (const u of unitsInRectOrdered(s, a(2), a(3), a(4), a(5), filter)) s.withdraw(u.slot, false);
+        for (const u of unitsInRectOrdered(s, a(2), a(3), a(4), a(5), filter)) await withdrawWithFx(state, r, s, u, story, false);
       }
       return true;
     }

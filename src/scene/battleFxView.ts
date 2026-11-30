@@ -137,6 +137,21 @@ export class BattleFxView {
     return this.cached(`${file}:${setIdx}:${frame}`, () => makeTexture(set.subarray(frame * size * size, (frame + 1) * size * size), this.pal, size, size));
   }
 
+  /** UNIT_SPC / UNIT_ATK 프레임 텍스처(등장·퇴장·필살 준비 그림 unitPresenceView.ts 용). 못 읽었으면 null. */
+  spcTexture(setIdx: number, frame: number): Texture | null {
+    return this.unitTexture('spc', setIdx, frame);
+  }
+
+  atkTexture(setIdx: number, frame: number): Texture | null {
+    return this.unitTexture('atk', setIdx, frame);
+  }
+
+  /** 덮어쓴 모습을 (dx, dy) 만큼 옮긴다(공격 반응: 맞은 대상이 공격자 반대쪽으로 밀림 `0x4040e5`). */
+  nudgeOverride(slot: number, dx: number, dy: number): void {
+    const o = this.overrides.get(slot);
+    if (o) this.overrides.set(slot, { ...o, dx: o.dx + dx, dy: o.dy + dy });
+  }
+
   // ---- 매 프레임 ----
 
   /** 맵 오브젝트(불 4프레임 등)를 session.mapObjects 와 맞춘다. tick = 전투 틱. */

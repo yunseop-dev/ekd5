@@ -1,0 +1,47 @@
+// 스크립트 유닛 지정 특수값의 "기억"(EKD5.EXE 객체 `0x4c0568`). BattleSession 을 고치지 않으려고 세션 열쇠 WeakMap 에 둔다.
+// - 0x400~0x402(누구든/아군 아무나/적군 아무나) → `0x45800b`: 객체 +0 의 장수가 맵 위이고 HP > 0 이면 그 장수.
+//   +0 은 조건(COND_UNIT_AT 등 `0x45d36a`)이 특수값으로 맞춘 유닛이다 [추정: 맞춘 유닛을 적어 두는 쓰기 위치는 못 찾음].
+// - 0x403 → `0x4580d0`: 객체 +4 의 장수(같은 검사). 방금 행동을 끝낸 유닛으로 본다 [추정].
+// ITEM_GET(0x3d) 받는 사람 `0x45b8fb` 이 이 값을 쓴다(S_00 장보 퇴장 뒤 (2, 1027), 보물 칸 트리거의 (2, 1025)).
+import { UNIT_REF_ANY, UNIT_REF_ANY_ENEMY, type BattleSession } from '../battle/session.js';
+import { UnitStatus } from '../battle/types.js';
+
+export const UNIT_REF_LAST_ACTOR = 0x403;
+
+interface Refs {
+  matched: number | null;
+  actor: number | null;
+}
+
+const refs = new WeakMap<BattleSession, Refs>();
+
+function of(s: BattleSession): Refs {
+  let r = refs.get(s);
+  if (!r) {
+    r = { matched: null, actor: null };
+    refs.set(s, r);
+  }
+  return r;
+}
+
+/** 조건이 특수값(0x400~0x402)으로 유닛을 맞췄다. */
+export function rememberMatchedUnit(s: BattleSession, personId: number): void {
+  of(s).matched = personId;
+}
+
+/** 유닛 하나가 행동을 끝냈다(트리거 검사 직전). */
+export function rememberActor(s: BattleSession, slot: number): void {
+  const u = s.units[slot];
+  if (u) of(s).actor = u.personId;
+}
+
+/** 장수 지정(특수값 포함)을 실제 장수로. 못 찾으면 null. 일반 장수 번호는 그대로 돌려준다. */
+export function resolveUnitRef(s: BattleSession, ref: number): number | null {
+  let person: number | null = ref;
+  if (ref >= UNIT_REF_ANY && ref <= UNIT_REF_ANY_ENEMY) person = of(s).matched;
+  else if (ref === UNIT_REF_LAST_ACTOR) person = of(s).actor;
+  else return ref;
+  if (person === null) return null;
+  const u = s.units.find((v) => v.personId === person && v.status === UnitStatus.OnMap);
+  return u && u.hp > 0 ? person : null;
+}

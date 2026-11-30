@@ -123,7 +123,7 @@ describe('0x51 UNITS_AFTER_BATTLE', () => {
 });
 
 describe('0x55 퇴각 유닛 재등장(BATTLE_UNIT_55)', () => {
-  it('S_33 장료(14,13 방향1)·이전(17,14 방향3): 퇴각 상태만 다시 맵 위로, HP·MP 최대·능력 3·상태 0, 화면맞춤 + SE42', async () => {
+  it('S_33 장료(14,13 방향1)·이전(17,14 방향3): 퇴각 상태만 다시 맵 위로, HP·MP 최대·능력 3·상태 0, 인형이 아니라 SE15 → 화면맞춤', async () => {
     const { state, s, r } = setup();
     const zhang = s.unitOfPerson(2)!;
     zhang.hp = 0; zhang.mp = 0; zhang.buffs[0] = 1; zhang.ailments = Ailment.Poison;
@@ -132,9 +132,10 @@ describe('0x55 퇴각 유닛 재등장(BATTLE_UNIT_55)', () => {
     expect({ st: zhang.status, x: zhang.x, y: zhang.y, dir: zhang.dir, hp: zhang.hp, mp: zhang.mp, b0: zhang.buffs[0], ail: zhang.ailments }).toEqual({
       st: UnitStatus.OnMap, x: 14, y: 13, dir: 1, hp: 100, mp: 30, b0: 3, ail: 0,
     });
-    expect(r.calls.filter((c) => c.method === 'battleScrollTo' || c.method === 'playSe').map((c) => [c.method, ...c.args])).toEqual([
+    // `0x45b181`: 인형 조건 `0x4593a1`(장수 0xa2~0xa9·병과 0x31/0x32)이 거짓이면 Unit_Init → SE15 → 화면 맞춤(솟음 연출 없음).
+    expect(r.calls.filter((c) => c.method === 'battleScrollTo' || c.method === 'playSe' || c.method === 'battleUnitFx').map((c) => [c.method, ...c.args])).toEqual([
+      ['playSe', 15, 1],
       ['battleScrollTo', 14, 13],
-      ['playSe', 42, 1],
     ]);
     // 맵 위(퇴각 아님)인 이전은 그대로.
     const li = s.unitOfPerson(11)!;
