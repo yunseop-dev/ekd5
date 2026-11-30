@@ -20,6 +20,15 @@ export function itemCategory(type: number): ItemCategory {
   return ItemCategory.Consumable;
 }
 
+/**
+ * 전투 중 "도구" 메뉴에 올릴 수 있는 아이템인가(소모품뿐). 보조구(태평청령서 등)·무기·방어구는
+ * UNIT_EQUIP(개인 장비 설정)로만 쓰는 아이템이라 전투 중 도구로 쓸 수 없다 — `0x41ea39 Item_CanUse` 가
+ * type−0x3f 를 0~13(0x3f~0x4c 소모품 14종) 범위로만 받고 그 밖은 분기표 밖으로 보낸다.
+ */
+export function isBattleUsableItem(item: Item): boolean {
+  return itemCategory(item.type) === ItemCategory.Consumable;
+}
+
 /** 종류가 홀수(고유)일 때만 특수 효과가 유효(Item_IsUnique, 0x40cbf1). */
 export function isUniqueType(type: number): boolean {
   return (type & 1) === 1;

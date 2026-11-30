@@ -125,6 +125,9 @@ export class FakeRenderer implements SceneRenderer {
   async showMessage(text: string): Promise<void> {
     this.log('showMessage', [text]);
   }
+  async showConditionsWindow(text: string): Promise<void> {
+    this.log('showConditionsWindow', [text]);
+  }
   async wait(ms: number): Promise<void> {
     this.log('wait', [ms]);
   }

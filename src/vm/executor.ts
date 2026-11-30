@@ -444,6 +444,12 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // BATTLE_CONDITIONS: 전투 전 "승리조건…패배조건" 안내문 — 전투 자체는 스텁이지만 본문은 그대로 보여준다.
       await renderer.showMessage(s(0));
       break;
+    case 0x1a:
+      // SHOW_CONDITIONS_WND(`0x41600d`→`0x44dd7e`, 디스패처 표 0x4134ff[0x1a]): 전투 중일 때만
+      // (`0x40bd02`) 승리 목표 창을 띄운다(전투 밖이면 조용히 무시 — 원작도 그렇다). S_00에서 첫 대화가
+      // 끝난 뒤 "장보와 장량을 쓰러뜨려라!"(S_00 @0x3126)가 이 op다 — 사용자 보고 4·5.
+      if (state.battle) await renderer.showConditionsWindow(s(0));
+      break;
     case 0x59: {
       // BATTLE_REWARD(ekd5-analysis.md 4.5 "0x59 BATTLE_REWARD?"): tag4 모드 + (아이템ID tag23, 수량/레벨 tag73) × 3.
       // town-shop M2: 전리품도 창고에 더한다(0xFFFF=빈칸 생략). 실측(scan_items.ts, S_00~57 전체)으로

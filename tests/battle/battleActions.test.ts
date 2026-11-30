@@ -139,6 +139,21 @@ describe('resolveItemUse(도구 조립)', () => {
     expect(res).toBeNull();
     expect(target.hp).toBe(10);
   });
+
+  // 사용자 보고 13: 태평청령서(보조구)는 "도구" 로 쓸 수 있는 아이템이 아니다(0x41ea39) — 재고가 있어도
+  // null 을 돌려주고, 재고(아이템)와 대상 상태 모두 그대로여야 한다(턴을 쓰지 않음은 pixiRenderer 쪽에서
+  // performPlayerItem 이 이 null 을 보고 backToBattleMenu 하는 것으로 보장한다).
+  it('보조구(태평청령서 같은 type<63)는 재고가 있어도 null — 아이템도 안 줄고 대상도 안 바뀐다', () => {
+    const accessory: Item = { name: '태평청령서', type: 20, specialEffectCode: 255, price: 255, icon: 76, power: 0, specialEffectValue: 0, powerGrowth: 255, uniqueFlag: 1, raw: new Uint8Array(25) };
+    const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], targetFaction: Faction.Player, items: [accessory] });
+    s.itemBag.set(0, 1);
+    const target = s.unitOfPerson(1)!;
+    const hpBefore = target.hp;
+    const res = resolveItemUse(s, 0, target.slot);
+    expect(res).toBeNull();
+    expect(s.itemBag.get(0)).toBe(1); // 소비되지 않음
+    expect(target.hp).toBe(hpBefore);
+  });
 });
 
 describe('runAiPhase(AI 페이즈 실행 조립)', () => {
