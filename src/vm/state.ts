@@ -114,6 +114,10 @@ export class GameState {
   tactics: Tactic[] = [];
   /** HEXZMAP.E5 지형 격자(전투 58개). null = 아직 안 읽음. */
   battleGrids: BattleGrid[] | null = null;
+  /** IMSG.E5 전체 레코드(932개, phase 2 "소리·연출" 보강). 전투 이름은 battleTitle.ts 가 이 중 250+k(k=mapIndex)를
+   * 읽는다(ekd5-analysis.md 3.5 "Hex Battle Name Start", scene-notes.md 13절). 비어 있으면(IMSG.E5 못 읽음)
+   * battleTitle.ts 가 안전하게 대체 문구를 쓴다. */
+  battleNames: string[] = [];
 
   /**
    * 다음 전투(finalizeBattle)에 넘길 RNG 시드(테스트 전용 훅). null(기본값)이면 session.ts 기본값
@@ -190,6 +194,11 @@ export class GameState {
   /** DATA.E5 책략 표 로드(phase 2b). */
   loadTactics(tactics: Tactic[]): void {
     if (tactics.length) this.tactics = tactics;
+  }
+
+  /** IMSG.E5 전체 레코드 로드(gameLoop.ts ensureBattleData, DATA.E5/HEXZMAP.E5와 같은 자리). */
+  loadImsg(records: string[]): void {
+    if (records.length) this.battleNames = records;
   }
 
   findPersonByName(name: string): number | undefined {
