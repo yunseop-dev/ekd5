@@ -1,0 +1,120 @@
+// 장비 대화상자(RT_DIALOG 328, 391×225 DLU) [확인: EKD5.EXE 리소스·열 구성 `0x46dc9c`].
+// 왼쪽 「창고 일람」 목록(이름·속성·Lv·Exp·효과·장비 ○/×). 오른쪽: 장수 콤보·Lv·얼굴·능력치 8종(+미리보기)·무기/방어구/보조 칸·
+// 앞의 장수로/다음 장수로. 아래 종료.
+// 목록 줄 한 번 누름 = 미리보기, 두 번 누름(더블클릭) = 그 장수에게 장비(원래 장비는 창고로). 오른쪽 장비 칸을 누르면 해제(창고로).
+import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
+import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
+import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
+import { personSheet, rosterIds } from '../../town/personSheet.js';
+import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, equipBagRows } from '../../town/shopModel.js';
+import type { PersonEquip } from '../../vm/state.js';
+import type { TownScreenHost } from './host.js';
+import { equipStatsPanel, facePanel } from './personPanel.js';
+import { alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type ListRow } from './winKit.js';
+
+function previewWith(host: TownScreenHost, personId: number, row: ItemRow): PersonEquip | null {
+  const state = host.state;
+  const item = state.items[row.itemId];
+  if (!item) return null;
+  const slot = equipSlotOf(item);
+  if (!slot) return null;
+  if (state.classes.length > 0 && !canPersonClassEquip(state.classes, personClassId(state, personId), item)) return null;
+  const cur = { ...effectiveEquip(state, personId) };
+  if (slot === 'weapon') return { ...cur, weaponId: row.itemId, weaponLevel: row.level };
+  if (slot === 'armor') return { ...cur, armorId: row.itemId, armorLevel: row.level };
+  return { ...cur, accessoryId: row.itemId };
+}
+
+export function openEquipScreen(host: TownScreenHost): Promise<void> {
+  return new Promise((resolve) => {
+    const state = host.state;
+    const win = makeWindow(host.stage, '장비', 391, 225);
+    const roster = rosterIds(state);
+    let personIdx = 0;
+    let preview: ItemRow | null = null;
+    groupBox(win.body, dx(3), dy(1), dx(233), dy(199), '창고 일람');
+    win.body.addChild(sunken(new Graphics(), dx(240), dy(1), 2, dy(224)));
+    const right = new Container();
+    win.body.addChild(right);
+
+    const cols = LIST_COLUMNS.equipBag.map((k) => COLUMNS[k]);
+    const toRows = (): ListRow<ItemRow>[] =>
+      equipBagRows(state, roster[personIdx]!).map((r) => ({ cells: r.cells, icon: host.itemIcon(r.itemId, 16), colors: r.gray.map((g) => (g ? GRAY : undefined)), data: r }));
+
+    const drawRight = (): void => {
+      for (const c of right.removeChildren()) c.destroy({ children: true });
+      const pid = roster[personIdx]!;
+      combo(right, win.body, dx(247), dy(6), dx(95), roster.map((id) => state.personName(id)), personIdx, (i) => {
+        personIdx = i;
+        preview = null;
+        list.setRows(toRows());
+        drawRight();
+      });
+      const sheet = personSheet(state, pid);
+      right.addChild(label('Lv', dx(347), dy(8)), label(String(sheet.level), dx(359), dy(8), { align: 'right', w: dx(9) }));
+      facePanel(host, right, 256, 22, pid);
+      const pe = preview ? previewWith(host, pid, preview) : null;
+      equipStatsPanel(host, right, 0, sheet, pe ? personSheet(state, pid, pe) : null);
+      // 장비 칸(무기 22·방어구 86·보조 150 DLU)을 누르면 해제.
+      const slots: ['weapon' | 'armor' | 'aux', number, number][] = [
+        ['weapon', 22, 63],
+        ['armor', 86, 63],
+        ['aux', 150, 53],
+      ];
+      for (const [slot, y, h] of slots) {
+        const hit = new Container();
+        hit.position.set(dx(309), dy(y));
+        hit.hitArea = new Rectangle(0, 0, dx(79), dy(h));
+        hit.eventMode = 'static';
+        hit.cursor = 'pointer';
+        hit.on('pointertap', (e: FederatedPointerEvent) => {
+          e.stopPropagation();
+          const r = unequipItem(state, pid, slot);
+          if (!r.ok && r.reason !== '장비하지 않음') void alertBox(host.stage, '장비', r.reason ?? '');
+          refresh();
+        });
+        right.addChild(hit);
+      }
+      button(right, dx(248), dy(207), dx(50), dy(14), '앞의 장수로', () => {
+        personIdx = (personIdx + roster.length - 1) % roster.length;
+        preview = null;
+        list.setRows(toRows());
+        drawRight();
+      });
+      button(right, dx(298), dy(207), dx(50), dy(14), '다음 장수로', () => {
+        personIdx = (personIdx + 1) % roster.length;
+        preview = null;
+        list.setRows(toRows());
+        drawRight();
+      });
+    };
+
+    const refresh = (): void => {
+      preview = null;
+      list.setRows(toRows());
+      drawRight();
+    };
+
+    const list = listView<ItemRow>(win.body, dx(7), dy(12), dx(224), dy(183), cols, {
+      onSelect: (r) => {
+        preview = r;
+        drawRight();
+      },
+      onActivate: (r) => {
+        if (!r.enabled) {
+          void alertBox(host.stage, '장비', '이 장수는 장비할 수 없습니다.');
+          return;
+        }
+        const res = equipItem(state, roster[personIdx]!, r.itemId, r.level);
+        if (!res.ok) void alertBox(host.stage, '장비', res.reason ?? '');
+        refresh();
+      },
+    });
+    list.setRows(toRows());
+    drawRight();
+    button(win.body, dx(191), dy(206), dx(41), dy(15), '종료', () => {
+      win.destroy();
+      resolve();
+    });
+  });
+}

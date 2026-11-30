@@ -14,3 +14,34 @@ export interface HoverTipQuery {
 export function shouldShowHoverTip(q: HoverTipQuery): boolean {
   return q.townPanelVisible && !q.modalOpen && q.hoveredPersonId !== null;
 }
+
+export interface NameTipPlacementInput {
+  /** 인물 스프라이트(48×64) 왼쪽 위의 화면 x. 원작 격자→화면 변환 결과 isoX(`0x429995`)와 같다(`0x42a1ef`). */
+  spriteLeft: number;
+  /** 스프라이트 왼쪽 위의 화면 y. 원작은 isoY + 40(위 막대) − 64 에 그린다(`0x42a1fb`, `0x42c99d`). */
+  spriteTop: number;
+  /** 이름 창 폭(글자 폭, `0x462b8b`). */
+  width: number;
+  /** 화면(클라이언트) 폭. */
+  screenW: number;
+}
+
+/** 이름 창 높이(`[0x48f8d4]` = 20) [확인]. */
+export const NAME_TIP_H = 20;
+
+/**
+ * 이름 말풍선(NameTip `0x4628f6`) 위치 [확인]: 기준점 (isoX, isoY) 에서 (+32, −32). isoY = 스프라이트 위 끝 + 24 이므로
+ * 화면에서는 「스프라이트 왼쪽 + 32, 스프라이트 위 끝 − 8」 — 머리 바로 위 약간 오른쪽이다.
+ * - isoX ≥ 화면폭 − 폭 − 32 이면 왼쪽으로: x = isoX − 폭 − 40 + 32 = 스프라이트 왼쪽 − 폭 − 8
+ * - isoY − 32 < 40(위 막대) 이면 y 를 40 으로 내린다(isoY += 40 − (isoY − 32)).
+ * 예전 구현은 (스프라이트 왼쪽 + 72, 스프라이트 위 끝 − 32)에 그려 이름이 오른쪽 위로 40·24 픽셀 떨어져 보였다(#23).
+ */
+export function nameTipPosition(q: NameTipPlacementInput): { x: number; y: number } {
+  const isoX = q.spriteLeft;
+  const isoY = q.spriteTop + 24;
+  let x = isoX + 32;
+  if (isoX >= q.screenW - q.width - 32) x = isoX - q.width - 40 + 32;
+  let y = isoY - 32;
+  if (y < 40) y = 40;
+  return { x, y };
+}
