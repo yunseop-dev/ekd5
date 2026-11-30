@@ -6,7 +6,8 @@
 import { itemPowerAtLevel } from '../../src/battle/items.js';
 import type { Item } from '../../src/data/master.js';
 import { buyItem, effectiveEquip, equipItem } from '../../src/town/inventory.js';
-import { canClassEquip, equipSlotOf, isTradable } from '../../src/town/items.js';
+import { buyPrice, canPersonClassEquip, equipSlotOf } from '../../src/town/items.js';
+import { inStock } from '../../src/town/shop.js';
 import type { GameState } from '../../src/vm/state.js';
 
 function classOf(state: GameState, personId: number): number {
@@ -33,8 +34,7 @@ export function autoEquipFromBag(state: GameState): void {
       let bestId = -1;
       let bestGain = 0;
       for (const pid of members) {
-        const cls = state.classes[classOf(state, pid)];
-        if (!cls || !canClassEquip(cls, item)) continue;
+        if (!canPersonClassEquip(state.classes, classOf(state, pid), item)) continue;
         const cur = effectiveEquip(state, pid);
         const curId = slot === 'weapon' ? cur.weaponId : slot === 'armor' ? cur.armorId : cur.accessoryId;
         const curLv = slot === 'weapon' ? cur.weaponLevel : slot === 'armor' ? cur.armorLevel : 1;
@@ -53,6 +53,14 @@ export function autoEquipFromBag(state: GameState): void {
   }
 }
 
+/** 지금 장의 상점에서 살 수 있고 금이 되는가(상점 표 미로드면 재고 검사 생략, inventory.buyItem 과 같은 규칙). */
+function canBuy(state: GameState, id: number): boolean {
+  const it = state.items[id];
+  const price = it ? buyPrice(it) : null;
+  if (price === null || price > state.gold) return false;
+  return state.shops.length === 0 || inStock(state.shops, state.scenarioN, id);
+}
+
 /** 회복 도구를 산다(쌀 6개·콩 6개까지, 금이 되는 만큼). 일반 장비 등급 올리기도 금이 남으면 한다. */
 export function buySupplies(state: GameState): void {
   const want: [number, number][] = [
@@ -60,17 +68,15 @@ export function buySupplies(state: GameState): void {
     [87, 6], // 회복의 콩
   ];
   for (const [id, n] of want) {
-    const item = state.items[id];
-    if (!item || !isTradable(item)) continue;
-    while ((state.itemBag.get(id) ?? 0) < n && state.gold >= item.price) {
+    while ((state.itemBag.get(id) ?? 0) < n && canBuy(state, id)) {
       if (!buyItem(state, id).ok) break;
     }
   }
   // 일반 무기·방어구: 동료의 현재 장비보다 위력이 큰 판매품을 금이 허락하는 만큼(레벨 높은 동료부터).
   const members = [...state.partyMembers].filter((id) => id <= 25).sort((a, b) => state.personLevel(b) - state.personLevel(a));
   for (const pid of members) {
-    const cls = state.classes[classOf(state, pid)];
-    if (!cls) continue;
+    const classId = classOf(state, pid);
+    if (!state.classes[classId]) continue;
     for (const slot of ['weapon', 'armor'] as const) {
       const cur = effectiveEquip(state, pid);
       const curId = slot === 'weapon' ? cur.weaponId : cur.armorId;
@@ -80,8 +86,8 @@ export function buySupplies(state: GameState): void {
       let pick = -1;
       let pickVal = curVal;
       state.items.forEach((it, id) => {
-        if (equipSlotOf(it) !== slot || !isTradable(it) || it.price > state.gold) return;
-        if (!canClassEquip(cls, it)) return;
+        if (equipSlotOf(it) !== slot || !canBuy(state, id)) return;
+        if (!canPersonClassEquip(state.classes, classId, it)) return;
         const v = equipValue(it, 1);
         if (v > pickVal + 10) {
           pickVal = v;

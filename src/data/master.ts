@@ -166,9 +166,39 @@ export function parseTactics(block5: Uint8Array): Tactic[] {
   return out;
 }
 
+/**
+ * 장(章)별 상점 표(DATA.E5 블록2, 36B × 58). 런타임에는 `0x4b92e0` + 장번호×0x28(앞 4B = 객체 vtable 자리)에 놓인다.
+ * 장번호 = 진행 번호(상태+7, 이 재구현의 scenarioN) ÷ 2(`0x40d6fd`) — 즉 R_xx 의 xx [확인].
+ * - weapons: 무기상 16칸(`0x474d10`, 레코드 +4..+19 → 런타임 +8), 255 = 빈칸 [확인]
+ * - tools: 도구상 16칸(`0x474d30`, 레코드 +20..+35 → 런타임 +0x18) [확인]
+ * - header: 앞 4B. +0 은 구입/매각/장비 첫 클릭 대사의 담당 장수 ID(`0x463c00`, 9.10) [추정], 나머지 의미 [미확인]
+ */
+export interface Shop {
+  header: [number, number, number, number];
+  weapons: number[];
+  tools: number[];
+}
+
+export function parseShops(block2: Uint8Array): Shop[] {
+  const RECORD = 36;
+  const n = Math.floor(block2.length / RECORD);
+  const out: Shop[] = [];
+  for (let i = 0; i < n; i++) {
+    const r = block2.subarray(i * RECORD, (i + 1) * RECORD);
+    out.push({
+      header: [r[0]!, r[1]!, r[2]!, r[3]!],
+      weapons: Array.from(r.subarray(4, 20)).filter((v) => v !== 255),
+      tools: Array.from(r.subarray(20, 36)).filter((v) => v !== 255),
+    });
+  }
+  return out;
+}
+
 export interface Master {
   persons: Person[];
   items: Item[];
+  /** 장별 상점 표(블록2). writeMaster 는 블록2 를 원본 그대로 보존한다(편집 대상 아님). */
+  shops: Shop[];
   classes: Class[];
   moveTable: MoveRow[];
   tactics: Tactic[];
@@ -180,7 +210,8 @@ export function parseMaster(dataE5: Uint8Array): Master {
   return {
     persons: parsePersons(blocks[0]!),
     items: parseItems(blocks[1]!),
-    // blocks[2] = 전투 58개 설정(36B×58) — M0 범위 밖, 아직 파싱하지 않음
+    // blocks[2] = 장별 상점 표(36B×58). 예전 주석의 "전투 58개 설정"은 틀렸다(0x468af9/0x468c53 [확인]).
+    shops: parseShops(blocks[2]!),
     classes: parseClasses(blocks[3]!),
     moveTable: parseMoveTable(blocks[4]!),
     tactics: parseTactics(blocks[5]!),

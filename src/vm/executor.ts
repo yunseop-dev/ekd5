@@ -19,6 +19,7 @@ import { battleTalk, execTalkTo, runTutorial } from './battleTalk.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 import { grantItem } from '../town/inventory.js';
+import { battleRewardGold, battleRewardItemLevel } from '../town/shop.js';
 
 /** 마을 자유 행동(`ユーザーやりとり`) 섹션이 입력 대기 상태일 때 디버거/UI에 보이는 요약. */
 export interface FreeRoamWaitInfo {
@@ -124,6 +125,15 @@ export interface FreeRoamSession extends FreeRoamWaitInfo {
    * 실행하고 끝날 때까지 기다린다. selectedIds를 주면(장수 선택 대화상자가 확정한 명단) state.applySortieSelection으로
    * 출진 목록을 만들고, 주지 않으면(기존 호출부 호환) state.buildSortieList()로 합류 순서대로 채운다. */
   sortie(selectedIds?: number[]): Promise<void>;
+}
+
+/**
+ * 보상 시점의 조조 레벨(`0x418e01`: 장수 0 런타임 구조체의 레벨). 원작은 전투 유닛이 장수 구조체를 공유하므로 전투 중
+ * 레벨업이 바로 보인다 — 여기서는 전투 중이면 아군 조조 유닛의 레벨, 아니면 영속 레벨(personLevel)을 쓴다.
+ */
+function caoLevelNow(state: GameState): number {
+  const unit = state.battle?.units.find((u) => u.personId === 0 && u.slot < 15);
+  return unit ? unit.level : state.personLevel(0);
 }
 
 function tagVal(a: Arg): number {
@@ -451,20 +461,26 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       if (state.battle) await renderer.showConditionsWindow(s(0));
       break;
     case 0x59: {
-      // BATTLE_REWARD(ekd5-analysis.md 4.5 "0x59 BATTLE_REWARD?"): tag4 모드 + (아이템ID tag23, 수량/레벨 tag73) × 3.
-      // town-shop M2: 전리품도 창고에 더한다(0xFFFF=빈칸 생략). 실측(scan_items.ts, S_00~57 전체)으로
-      // itemId=a(1+slot*2) 위치가 실제 보상 아이템 이름과 맞음을 확인했다[확인].
-      let gotAny = false;
+      // BATTLE_REWARD(`0x418c91`) [확인]: tag4 금 보정 + (tag23 아이템, tag73 레벨) × 3 + tag38 표시 플래그.
+      // 보상금 = 조조 레벨 × 100 + tag4 + 700 → 소지금에 더한다(999999 상한, `0x40e05b`). 예전 구현은 금을 빠뜨려
+      // 영천(S_00)에서 이겨도 다음 마을·전투에 소지금이 0 이었다(#21). 아이템 레벨은 town/shop.ts battleRewardItemLevel.
+      const caoLevel = caoLevelNow(state);
+      const gold = battleRewardGold(caoLevel, a(0));
+      state.gold = Math.min(999999, state.gold + gold);
       const names: string[] = [];
+      let gotAny = false;
       for (let slot = 0; slot < 3; slot++) {
         const itemId = a(1 + slot * 2);
         if (itemId === 0xffff) continue;
         gotAny = true;
-        grantItem(state, itemId, 1);
-        const name = state.items[itemId]?.name;
-        if (name) names.push(name);
+        const item = state.items[itemId];
+        const level = item ? battleRewardItemLevel(item, caoLevel, a(2 + slot * 2)) : 1;
+        grantItem(state, itemId, 1, level);
+        if (item?.name) names.push(item.name);
       }
-      if (gotAny) await renderer.showMessage(names.length > 0 ? `전리품을 손에 넣었다! (${names.join(', ')})` : '전리품을 손에 넣었다!');
+      // 원작은 전투 결과 창(`0x44d5ff`)에 「전리품」 목록과 「보상금 %5u」를 함께 그린다.
+      const loot = gotAny ? (names.length > 0 ? `\n전리품을 손에 넣었다! (${names.join(', ')})` : '\n전리품을 손에 넣었다!') : '';
+      await renderer.showMessage(`보상금 ${gold}${loot}`);
       break;
     }
     case 0x22:
