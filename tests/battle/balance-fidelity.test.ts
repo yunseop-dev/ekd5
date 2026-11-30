@@ -163,12 +163,14 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     execBattleOp(0x44, [], state);
     const recs = state.battleDeploy!.records;
     Object.assign(recs[0]!, { x: 5, y: 5 });
-    Object.assign(recs[35]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Enemy, x: 6, y: 5, relLevel: 0 });
-    Object.assign(recs[36]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Enemy, x: 7, y: 5, relLevel: 0 });
+    // 지원 책략(진영 1)은 같은 편에만 효과가 나므로(0x437ea6 모드 1) 대상 둘을 우군 슬롯(15·16)에 둔다.
+    // 예전에는 적 두 명에게 쏘았는데, 이제 적에게는 효과가 없다(formula-notes 10절).
+    Object.assign(recs[15]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Ally, x: 6, y: 5, relLevel: 0 });
+    Object.assign(recs[16]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Ally, x: 7, y: 5, relLevel: 0 });
     const session = finalizeBattle(state, 0)!;
     const cheng = session.unitOfPerson(0)!;
     cheng.mp = 99;
-    // 39 소보급(지원, 진영1) 을 적 두 명에게 쏘는 대신, 단순히 "같은 대상 둘"로 효과를 두 번 계산시키는 지원 책략으로 본다.
+    // 39 소보급(지원, 진영1) 을 우군 두 명에게 — "같은 대상 둘"로 효과를 두 번 계산시키는 지원 책략으로 본다.
     const res = resolveTacticCast(session, cheng.slot, 39, [
       { x: 6, y: 5 },
       { x: 7, y: 5 },
