@@ -1,0 +1,109 @@
+// 유닛 팝업 내용·배치(vid-hud D21/D23/D24/D29). 영상 547s(조조 아군)·497s(장보 적군)·277s(공격 미리보기)·761s(경험치).
+import { describe, expect, it } from 'vitest';
+import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
+import { generalInfoData, statusText, wrapByWidth } from '../../src/scene/battleUi/generalInfo.js';
+import { tacticEffectName } from '../../src/scene/battleUi/menus.js';
+import { GameState } from '../../src/vm/state.js';
+import { textWidth } from '../../src/scene/town/winKit.js';
+import { session00 } from './hudFixture.js';
+
+describe('popupContent', () => {
+  it('아군: 빨간 이름, 「군웅 Lv 1」, 아래 줄 「Exp n」 + 「평지 100%」', () => {
+    const s = session00();
+    const c = popupContent(s, s.units[0]!, '조조');
+    expect(c.kind).toBe('info');
+    expect(c.nameColor).toBe(NAME_COLORS.player);
+    expect(c.headline).toBe('군웅 Lv 1');
+    expect(c.footLeft).toBe('Exp 0');
+    expect(c.footRight).toBe('평지 100%');
+    expect([c.hp, c.maxHp]).toEqual([s.units[0]!.hp, s.units[0]!.maxHp]);
+  });
+  it('적군: 아래 줄 왼쪽은 편 이름(영상 497s 「적군 요새 120%」)', () => {
+    const s = session00();
+    const c = popupContent(s, s.units[35]!, '황건적');
+    expect(c.footLeft).toBe('적군');
+    expect(c.nameColor).toBe(NAME_COLORS.enemy);
+    expect(c.headline).toBe('황건적 Lv 1');
+  });
+  it('공격 미리보기: 종류 attack, 적이 아군을 치면 붉은 바탕', () => {
+    const s = session00();
+    const pv = { damage: 27, hitRate: 90, hpAfter: 63 };
+    const c = popupContent(s, s.units[35]!, '황건적', { preview: pv, attacker: s.units[0]! });
+    expect(c.kind).toBe('attack');
+    expect(c.hostileTint).toBe(false);
+    const c2 = popupContent(s, s.units[0]!, '조조', { preview: pv, attacker: s.units[35]! });
+    expect(c2.hostileTint).toBe(true);
+  });
+  it('경험치 팝업: 「Lv 1 군웅」 순서(영상 761s 「Lv 3 군웅」)', () => {
+    const s = session00();
+    const c = popupContent(s, s.units[0]!, '조조', { exp: { exp: 6, weaponGain: 2, armorGain: 0 } });
+    expect(c.kind).toBe('exp');
+    expect(c.headline).toBe('Lv 1 군웅');
+  });
+});
+
+describe('barSegments / popupPosition', () => {
+  it('HP 막대: 남는 HP 만큼 초록, 예상 피해만큼 빨강', () => {
+    expect(barSegments(90, 90, 136, 63)).toEqual({ fill: 95, damage: 41 });
+    expect(barSegments(45, 90, 136)).toEqual({ fill: 68, damage: 0 });
+    expect(barSegments(5, 0, 136)).toEqual({ fill: 0, damage: 0 });
+  });
+  const view = { x: 0, y: 56, w: 640, h: 400 };
+  it('기본은 유닛 왼쪽·아래 끝 맞춤(영상 547s·497s·761s)', () => {
+    const p = popupPosition({ x: 335, y: 341 }, POPUP_H, view);
+    expect(p.x).toBe(335 - POPUP_W - 2);
+    expect(p.y).toBe(341 + 48 - POPUP_H);
+  });
+  it('왼쪽에 자리가 없으면 오른쪽', () => {
+    expect(popupPosition({ x: 40, y: 200 }, POPUP_H, view).x).toBe(40 + 48 + 2);
+  });
+  it('공격 미리보기는 공격자 반대쪽·위 끝 맞춤(영상 277s)', () => {
+    const p = popupPosition({ x: 335, y: 197 }, POPUP_H, view, { awayFromX: 287, topAlign: true });
+    expect(p.x).toBe(335 + 48 + 2);
+    expect(p.y).toBe(197);
+  });
+  it('맵 뷰 밖으로 나가지 않는다', () => {
+    const p = popupPosition({ x: 600, y: 60 }, POPUP_H, view);
+    expect(p.y).toBeGreaterThanOrEqual(56);
+    expect(p.x + POPUP_W).toBeLessThanOrEqual(640);
+  });
+});
+
+describe('장수 정보(대화상자 166) 데이터', () => {
+  it('조조: 【아군】·군웅·Exp·상태 「정상」·장비 효과 줄', () => {
+    const s = session00();
+    const state = new GameState();
+    state.loadItems(s.getItems() as never);
+    const d = generalInfoData(s.units[0]!, s, state);
+    expect(d.belong).toBe('【아군】');
+    expect(d.className).toBe('군웅');
+    expect(d.exp).toBe(0);
+    expect(d.status).toBe('정상');
+    expect(d.equip[0]!.name).toBe('단검');
+    expect(d.equip[0]!.effects[0]).toBe('공격력 +10');
+    expect(d.equip[1]!.effects[0]).toBe('방어력 +10');
+    expect(d.weaponAttr).toBe('검');
+  });
+  it('적군은 Exp 칸이 비고 소지금 0', () => {
+    const s = session00();
+    const d = generalInfoData(s.units[35]!, s, new GameState());
+    expect(d.exp).toBeNull();
+    expect(d.gold).toBe(0);
+    expect(d.belong).toBe('【적군】');
+  });
+  it('상태 글자: 상태이상 이름, 없으면 「정상」', () => {
+    expect(statusText(0)).toBe('정상');
+    expect(statusText(0x08)).toContain('혼란');
+  });
+  it('열전 줄바꿈은 칸 폭(px)을 넘지 않는다(D22 잘림 고침)', () => {
+    const text = '자는 맹덕. 문무에 뛰어난 기재로 우수한 지략과 선견성으로';
+    const lines = wrapByWidth(text, 133);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const l of lines) expect(textWidth(l)).toBeLessThanOrEqual(133);
+    expect(lines.join('').replace(/ /g, '')).toBe(text.replace(/ /g, ''));
+  });
+  it('책략 효과 이름: 효과 종류 3 = 「공격 (바람)」(영상 753.5s 선풍)', () => {
+    expect(tacticEffectName(3)).toBe('공격 (바람)');
+    expect(tacticEffectName(19)).toBe('HP회복');
+  });
+});

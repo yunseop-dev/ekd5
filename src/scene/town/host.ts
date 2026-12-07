@@ -14,4 +14,6 @@ export interface TownScreenHost {
   unitTexture(personId: number): Promise<Texture | null>;
   /** 전역 팔레트(PMPALET.E5 0번) 색(0xRRGGBB). */
   paletteColor(index: number): number | null;
+  /** 출진 창 바탕(blue = 파란 돌 무늬, tile = 출진장수 칸 하늘색 타일). 없으면 단색으로 그린다. */
+  pattern?(kind: 'blue' | 'tile'): Texture | null;
 }
