@@ -87,7 +87,7 @@ import { attackPreview } from './battleUi/preview.js';
 import { popupContent, popupPosition, type PopupContent } from './battleUi/unitPopup.js';
 import { UnitPopupView } from './battleUi/unitPopupView.js';
 import { loadSmlmap } from '../data/battleMap.js';
-import { patternFill, setWindowPattern } from './town/winKit.js';
+import { alertBox, confirmBox, patternFill, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -1243,7 +1243,6 @@ export class PixiRenderer implements SceneRenderer {
         return;
       case Cmd.Quit:
         void this.runHudWindow(async () => {
-          const { confirmBox } = await import('./town/winKit.js');
           if (await confirmBox(this.app.stage, '三國志曹操傳', '게임을 종료하겠습니까?')) location.reload();
         });
         return;
@@ -1264,7 +1263,6 @@ export class PixiRenderer implements SceneRenderer {
         return;
       case Cmd.Terrain:
         void this.runHudWindow(async () => {
-          const { alertBox } = await import('./town/winKit.js');
           await alertBox(this.app.stage, '지형 정보 일람', '(지형 정보 일람: 미구현)');
         });
         return;
