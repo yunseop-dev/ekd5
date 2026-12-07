@@ -3,7 +3,7 @@
 // 1 DLU = 가로 1.5px·세로 1.5px 이다(가로 = 평균 글자폭 6 ÷ 4, 세로 = 글자 높이 12 ÷ 8) [확인: EKD5.EXE RT_DIALOG
 // 236/327/328/329 의 글꼴 항목 "굴림체 9pt", 출진 대화상자의 실제 패널 크기 400×296(0x48f8b8)과 DLU 환산이 맞다].
 // 색은 Windows 95 기본 3D 색(버튼 면 C0C0C0, 밝은 테두리 FFFFFF, 그림자 808080, 제목 막대 000080).
-import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 
 export const DLU_X = 1.5;
 export const DLU_Y = 1.5;
@@ -63,18 +63,29 @@ export function sunken(g: Graphics, x: number, y: number, w: number, h: number, 
   return g;
 }
 
-/** 그룹 상자(BS_GROUPBOX): 홈 파인 테두리 + 왼쪽 위 제목. */
+/** 그룹 상자(BS_GROUPBOX): 홈 파인 테두리 + 왼쪽 위 제목(제목 자리는 선을 끊는다 — 무늬 바탕 위에서도 비치게). */
 export function groupBox(parent: Container, x: number, y: number, w: number, h: number, title: string): void {
   const g = new Graphics();
   const top = y + 6;
-  g.rect(x, top, w - 1, h - 7).stroke({ color: C.shadow, width: 1, alignment: 0 });
-  g.rect(x + 1, top + 1, w - 1, h - 7).stroke({ color: C.light, width: 1, alignment: 0 });
+  const t = title ? label(title, x + 8, y - 1) : null;
+  const gapL = x + 6;
+  const gapR = t ? x + 10 + t.width : x;
+  const edge = (ox: number, color: number): void => {
+    const L = x + ox;
+    const T = top + ox;
+    const R = x + w - 2 + ox;
+    const B = top + h - 8 + ox;
+    if (t) {
+      g.moveTo(gapL, T).lineTo(L, T).lineTo(L, B).lineTo(R, B).lineTo(R, T).lineTo(gapR, T);
+    } else {
+      g.rect(L, T, R - L, B - T);
+    }
+    g.stroke({ color, width: 1, alignment: 0 });
+  };
+  edge(0, C.shadow);
+  edge(1, C.light);
   parent.addChild(g);
-  if (title) {
-    const t = label(title, x + 8, y - 1);
-    const bg = new Graphics().rect(x + 6, y, t.width + 4, 13).fill(C.face);
-    parent.addChild(bg, t);
-  }
+  if (t) parent.addChild(t);
 }
 
 export interface Win {
@@ -86,24 +97,89 @@ export interface Win {
   destroy(): void;
 }
 
-/** 모달 창: 화면을 살짝 어둡게 덮고 가운데에 제목 막대 + 회색 본문(DLU 크기)을 그린다. */
-export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: number, screenW = 640, screenH = 480): Win {
+/**
+ * 대화상자 바탕 무늬(LOGO.E5[8], 봉황 원 무늬 대리석 48×48) [확인: 영상 환경설정 2385s·장수 정보 711s·장비 2409s 의 바탕이 같은 그림].
+ * 렌더러가 원본 파일을 읽은 뒤 한 번 넣는다. null 이면 단색(C0C0C0).
+ */
+let windowPattern: Texture | null = null;
+export function setWindowPattern(tex: Texture | null): void {
+  windowPattern = tex;
+}
+export function getWindowPattern(): Texture | null {
+  return windowPattern;
+}
+
+/** 무늬 바탕 칠하기(없으면 단색). */
+export function patternFill(parent: Container, x: number, y: number, w: number, h: number, tex: Texture | null = windowPattern): void {
+  if (tex) {
+    const t = new TilingSprite({ texture: tex, width: w, height: h });
+    t.position.set(x, y);
+    parent.addChild(t);
+  } else {
+    parent.addChild(new Graphics().rect(x, y, w, h).fill(C.face));
+  }
+}
+
+/** 제목 막대(Win98 그러데이션 남색 → 하늘색, 영상 2385s). */
+export function titleBar(g: Graphics, x: number, y: number, w: number, h: number): void {
+  const steps = Math.max(1, Math.floor(w / 4));
+  for (let i = 0; i < steps; i++) {
+    const t = i / steps;
+    const r = Math.round(0x00 + t * 0x10);
+    const gg = Math.round(0x00 + t * 0x84);
+    const b = Math.round(0x80 + t * 0x50);
+    g.rect(x + Math.floor((i * w) / steps), y, Math.ceil(w / steps) + 1, h).fill((r << 16) | (gg << 8) | b);
+  }
+}
+
+export interface WindowOptions {
+  /** 바깥 덮개(뒤 클릭 막기)의 어둡기. 기본 0.25. */
+  veilAlpha?: number;
+  /** 창 왼쪽 위(px). 없으면 가운데. */
+  x?: number;
+  y?: number;
+  /** 바탕 무늬를 쓸지(기본 true). */
+  pattern?: boolean;
+  /** 제목 막대 오른쪽 닫기(×) 단추. */
+  onClose?: () => void;
+}
+
+/** 모달 창: 화면을 살짝 어둡게 덮고 가운데에 제목 막대 + 무늬 본문(DLU 크기)을 그린다. */
+export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: number, screenW = 640, screenH = 480, opts: WindowOptions = {}): Win {
   const w = dx(wDlu);
   const h = dy(hDlu);
   const root = new Container();
-  const veil = new Graphics().rect(0, 0, screenW, screenH).fill({ color: 0x000000, alpha: 0.25 });
+  const veil = new Graphics().rect(0, 0, screenW, screenH).fill({ color: 0x000000, alpha: opts.veilAlpha ?? 0.25 });
   veil.eventMode = 'static'; // 뒤(마을 화면) 클릭을 막는다
   root.addChild(veil);
   const frameW = w + 6;
   const frameH = h + TITLE_H + 6;
-  const fx = Math.max(0, Math.round((screenW - frameW) / 2));
-  const fy = Math.max(0, Math.round((screenH - frameH) / 2));
+  const fx = opts.x ?? Math.max(0, Math.round((screenW - frameW) / 2));
+  const fy = opts.y ?? Math.max(0, Math.round((screenH - frameH) / 2));
   const frame = new Container();
   frame.position.set(fx, fy);
   const g = raised(new Graphics(), 0, 0, frameW, frameH);
-  g.rect(3, 3, frameW - 6, TITLE_H - 1).fill(C.title);
+  titleBar(g, 3, 3, frameW - 6, TITLE_H - 1);
   frame.addChild(g);
+  if (opts.pattern !== false) patternFill(frame, 3, 3 + TITLE_H, w, h);
   if (title) frame.addChild(label(title, 6, 4, { color: C.titleText, bold: true }));
+  if (opts.onClose) {
+    const onClose = opts.onClose;
+    const cb = new Container();
+    const cg = raised(new Graphics(), 0, 0, 16, 14);
+    cg.moveTo(4, 3).lineTo(11, 10).stroke({ color: C.dark, width: 1.5 });
+    cg.moveTo(11, 3).lineTo(4, 10).stroke({ color: C.dark, width: 1.5 });
+    cb.addChild(cg);
+    cb.position.set(frameW - 3 - 18, 5);
+    cb.eventMode = 'static';
+    cb.cursor = 'pointer';
+    cb.hitArea = new Rectangle(0, 0, 16, 14);
+    cb.on('pointertap', (e: FederatedPointerEvent) => {
+      e.stopPropagation();
+      onClose();
+    });
+    frame.addChild(cb);
+  }
   const body = new Container();
   body.position.set(3, 3 + TITLE_H);
   frame.addChild(body);
@@ -220,7 +296,9 @@ export function listView<T>(
   const view = new Container();
   view.position.set(x, y);
   const frame = new Graphics();
-  sunken(frame, 0, 0, w, h, C.window);
+  // 원작 리스트 뷰 바탕도 대화상자와 같은 무늬다(영상 705s 소유 아이템 일람·2409s 창고 일람) — 무늬가 있으면 그것을 깐다.
+  if (windowPattern) patternFill(view, 2, 2, w - 4, h - 4);
+  sunken(frame, 0, 0, w, h, windowPattern ? undefined : C.window);
   frame.rect(1, 1, w - 2, h - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
   view.addChild(frame);
   const innerW = w - 4;

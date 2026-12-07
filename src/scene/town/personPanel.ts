@@ -2,8 +2,9 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import { itemKind } from '../../town/items.js';
 import { type PersonSheet, SHEET_STATS } from '../../town/personSheet.js';
-import { itemEffectText, itemSubEffectText } from '../../town/shop.js';
-import { isUniqueType } from '../../battle/items.js';
+import { itemEfficacyName, itemSubEffectText } from '../../town/shop.js';
+import { isUniqueType, itemPowerAtLevel, statOf } from '../../battle/items.js';
+import type { Item } from '../../data/master.js';
 import type { TownScreenHost } from './host.js';
 import { C, bar, dx, dy, groupBox, label, sunken } from './winKit.js';
 
@@ -23,7 +24,8 @@ export function facePanel(host: TownScreenHost, parent: Container, xDlu: number,
 /**
  * 출진 대화상자 236 의 「장수 정보」(278,0,129,285 DLU) [확인: RT_DIALOG 236 좌표 그대로].
  * 이름·병과·Lv, 무력·지력·통솔력·민첩성·운, 그리고 HP·MP·Exp·공격력·정신력·방어력·순발력·사기 막대 + 이동력.
- * 막대 최대치는 [추정]: HP·MP 는 현재/최대(마을에서는 가득), Exp 100, 능력치 400(사기 300).
+ * 막대 최대치는 [추정]: HP 500·MP 250(영상 2431s 조조 HP 117 막대 ≈24%, MP 33 ≈15%), Exp 100, 능력치 400(사기 300).
+ * 막대 색: HP 초록·MP 노랑·Exp 분홍·나머지 파랑 [확인: 영상 2431s, D37].
  */
 export function sortieInfoPanel(host: TownScreenHost, parent: Container, sheet: PersonSheet | null): Container {
   const c = new Container();
@@ -46,14 +48,14 @@ export function sortieInfoPanel(host: TownScreenHost, parent: Container, sheet: 
     c.addChild(label(String(v), dx(x + 24), dy(y), { align: 'right', w: dx(11) }));
   }
   const rows: [string, number, number, number][] = [
-    ['HP', sheet.maxHp, sheet.maxHp, 0x00a000],
-    ['MP', sheet.maxMp, sheet.maxMp, 0x0060e0],
-    ['Exp', sheet.exp, 100, 0xc0a000],
-    ['공격력', sheet.atk, 400, 0xc00000],
-    ['정신력', sheet.spi, 400, 0x8000c0],
-    ['방어력', sheet.def, 400, 0x0080a0],
-    ['순발력', sheet.agi, 400, 0x00a060],
-    ['사기', sheet.mor, 300, 0xc06000],
+    ['HP', sheet.maxHp, 500, 0x20b020],
+    ['MP', sheet.maxMp, 250, 0xd8c820],
+    ['Exp', sheet.exp, 100, 0xf070d0],
+    ['공격력', sheet.atk, 400, 0x1040d0],
+    ['정신력', sheet.spi, 400, 0x1040d0],
+    ['방어력', sheet.def, 400, 0x1040d0],
+    ['순발력', sheet.agi, 400, 0x1040d0],
+    ['사기', sheet.mor, 300, 0x1040d0],
   ];
   rows.forEach(([name, v, max, color], i) => {
     const gy = 75 + 23 * i;
@@ -112,15 +114,33 @@ export function equipStatsPanel(host: TownScreenHost, parent: Container, xOff: n
       if (kind === 'weapon' || kind === 'armor') {
         c.addChild(label('Lv', dx(337 + xOff), dy(gy + 18)), label(String(slot.level), dx(351 + xOff), dy(gy + 18), { align: 'right', w: dx(8) }));
         c.addChild(label('Exp', dx(337 + xOff), dy(gy + 28)));
-        bar(c, dx(351 + xOff), dy(gy + 27), dx(31), dy(9), slot.exp >= 0xff ? 1 : slot.exp / 100, 0xc0a000);
+        // Exp 막대: 분홍 + 「10/100」 글자(영상 2409s, D36) [확인].
+        const full = slot.exp >= 0xff;
+        bar(c, dx(351 + xOff), dy(gy + 27), dx(31), dy(9), full ? 1 : slot.exp / 100, 0xf070d0);
+        c.addChild(label(full ? 'MAX' : `${slot.exp}/100`, dx(351 + xOff), dy(gy + 27) + 1, { align: 'right', w: dx(31) - 3, size: 11 }));
       }
-      if (i < 2) {
-        c.addChild(label(`효과 ${itemEffectText(item, slot.level)}`, dx(313 + xOff), dy(gy + 42)));
-        if (isUniqueType(item.type) && item.specialEffectCode !== 255) c.addChild(label(`추가 ${itemSubEffectText(item)}`, dx(313 + xOff), dy(gy + 52)));
-      } else {
-        c.addChild(label(`효과 ${itemSubEffectText(item)}`, dx(313 + xOff), dy(gy + 40)));
-      }
+      // 효과 줄: 「공격력 +16」 + 다음 줄 특수 효과 이름(「공격 방어 보조」, 효능 표 0x495fa8) [확인: 영상 2409s, D36].
+      const lines = equipEffectLines(item, slot.level);
+      lines.forEach((t, k) => c.addChild(label(t, dx(313 + xOff), dy(gy + (i < 2 ? 42 : 40) + k * 10))));
     }
   });
   return c;
+}
+
+const STAT_LABELS = ['공격력', '방어력', '정신력', '순발력', '사기', 'HP', 'MP', '이동력', '획득 Exp'];
+
+/** 장비 칸 효과 줄(무기·방어구 = 「능력치 +위력」 + 고유 효과 이름, 보조 = 효능 이름 + 값). */
+export function equipEffectLines(item: Item, level: number): string[] {
+  const kind = itemKind(item);
+  if (kind === 'weapon' || kind === 'armor') {
+    const out = [`${STAT_LABELS[statOf(item.type)] ?? '효과'} +${itemPowerAtLevel(item, level)}`];
+    if (isUniqueType(item.type) && item.specialEffectCode !== 255) {
+      const name = itemEfficacyName(item);
+      if (name) out.push(name);
+    }
+    return out;
+  }
+  const name = itemEfficacyName(item);
+  const v = itemSubEffectText(item);
+  return [name ? (v && v !== '--' ? `${name} ${v}` : name) : v];
 }

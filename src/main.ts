@@ -10,6 +10,7 @@ import { mountDebugPanel } from './app/debugPanel.js';
 import { mountEditor } from './app/editor.js';
 import { runGameLoop } from './app/gameLoop.js';
 import { mountStartScreen } from './app/startScreen.js';
+import { mountMenuBar } from './scene/hud/menuBar.js';
 import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
 import { restoreStateForScenarioJump } from './vm/scenarioRestore.js';
 import { GameState } from './vm/state.js';
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
   const pixiApp = new Application();
   await pixiApp.init({ width: 640, height: 480, backgroundColor: 0x000000, antialias: false });
   canvasHost.appendChild(pixiApp.canvas as HTMLCanvasElement);
+  (pixiApp.canvas as HTMLCanvasElement).style.display = 'block';
   (pixiApp.canvas as HTMLCanvasElement).style.width = '960px';
   (pixiApp.canvas as HTMLCanvasElement).style.height = '720px';
 
@@ -65,11 +67,12 @@ async function main(): Promise<void> {
   const panel = mountDebugPanel(debugHost, state, () => renderer.currentBgmTrack);
   const saveAvailability = createSaveAvailabilityTracker(panel.hooks);
   const saveUIHandle = mountSaveUI(saveHost, state, saveAvailability, (cb) => saveAvailability.onChange(cb));
-  void saveUIHandle;
+  // 원작 창 메뉴바(파일/기능/정보, D16) — 캔버스 바로 위. 저장·불러오기는 기존 저장 패널을 연다.
+  mountMenuBar(canvasHost, { modeInput: () => renderer.modeInput(), run: (cmd) => renderer.runCommand(cmd) });
+  renderer.onOpenSavePanel = () => saveUIHandle.open();
   // 승리 뒤 「여기서 저장하겠습니까?」에서 예 → 저장 패널을 연다(원작 「데이터 보존」 슬롯 창 대신).
   renderer.onSaveRequested = () => {
-    const body = saveHost.querySelector<HTMLElement>('#save-body');
-    if (body && body.style.display === 'none') saveHost.querySelector<HTMLButtonElement>('#save-toggle')?.click();
+    saveUIHandle.open();
   };
   renderer.onUnimplemented = (op, name, at) => {
     const ul = debugHost.querySelector('#dbg-unimpl');
@@ -171,6 +174,25 @@ async function main(): Promise<void> {
       debugVictory: (gold: number) => void renderer.battleVictory(gold, [], false),
       /** 클릭 대기 커서가 걸려 있는지. */
       waitCursor: () => renderer.debugWaitCursor(),
+      /** 원작 창 틀 상태(툴바 켜짐·띠 라벨·전장 지도·유닛 팝업, vid-hud). */
+      hud: () => renderer.debugHud(),
+      /** 메뉴·툴바 명령 실행(APPMENU 명령 번호, hud/commands.ts Cmd). */
+      hudCommand: (cmd: number) => renderer.runCommand(cmd as Parameters<typeof renderer.runCommand>[0]),
+      /** 전투 중 ITEM_GET(0x3d) 연출을 바로 돌린다(아이템 획득 양피지 띠 D30 확인용). */
+      debugItemGet: async (personId: number, itemId: number) => {
+        const { presentBattleItemGet } = await import('./vm/itemGetFx.js');
+        await presentBattleItemGet(state, renderer, [itemId, 1, 0, personId]);
+      },
+      /** 전투 중 퇴각 연출(0x53 마지막 인자 1 = 가운데로 → 깜빡 → 하얗게 사라짐, D31 확인용). */
+      debugWithdraw: async (personId: number) => {
+        const s = state.battle;
+        const u = s?.unitOnMapOfPerson(personId);
+        if (!s || !u) return false;
+        const { withdrawWithFx } = await import('./vm/unitPresence.js');
+        return withdrawWithFx(state, renderer, s, u, { story: false, center: true }, false);
+      },
+      /** 슬롯의 「장수 정보」 대화상자를 연다(오른쪽 클릭과 같음). */
+      generalInfo: (slot: number) => void renderer.openGeneralInfoFor(slot),
     };
   }
 }

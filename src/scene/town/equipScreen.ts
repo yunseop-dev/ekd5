@@ -1,6 +1,7 @@
 // 장비 대화상자(RT_DIALOG 328, 391×225 DLU) [확인: EKD5.EXE 리소스·열 구성 `0x46dc9c`].
 // 왼쪽 「창고 일람」 목록(이름·속성·Lv·Exp·효과·장비 ○/×). 오른쪽: 장수 콤보·Lv·얼굴·능력치 8종(+미리보기)·무기/방어구/보조 칸·
 // 앞의 장수로/다음 장수로. 아래 종료.
+// 콤보 줄은 「조조　　군웅」처럼 이름 + 병과(영상 2409s, D36) [확인].
 // 목록 줄 한 번 누름 = 미리보기, 두 번 누름(더블클릭) = 그 장수에게 장비(원래 장비는 창고로). 오른쪽 장비 칸을 누르면 해제(창고로).
 import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
 import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
@@ -44,7 +45,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     const drawRight = (): void => {
       for (const c of right.removeChildren()) c.destroy({ children: true });
       const pid = roster[personIdx]!;
-      combo(right, win.body, dx(247), dy(6), dx(95), roster.map((id) => state.personName(id)), personIdx, (i) => {
+      combo(right, win.body, dx(247), dy(6), dx(95), roster.map((id) => `${state.personName(id).padEnd(4, '\u3000')}${personSheet(state, id).className}`), personIdx, (i) => {
         personIdx = i;
         preview = null;
         list.setRows(toRows());
