@@ -1,6 +1,5 @@
 // 유닛 팝업 내용·배치(vid-hud D21/D23/D24/D29). 영상 547s(조조 아군)·497s(장보 적군)·277s(공격 미리보기)·761s(경험치).
 import { describe, expect, it } from 'vitest';
-import { Faction } from '../../src/battle/types.js';
 import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
 import { generalInfoData, statusText, wrapByWidth } from '../../src/scene/battleUi/generalInfo.js';
 import { tacticEffectName } from '../../src/scene/battleUi/menus.js';

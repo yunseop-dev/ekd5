@@ -162,6 +162,19 @@ async function main(): Promise<void> {
       hud: () => renderer.debugHud(),
       /** 메뉴·툴바 명령 실행(APPMENU 명령 번호, hud/commands.ts Cmd). */
       hudCommand: (cmd: number) => renderer.runCommand(cmd as Parameters<typeof renderer.runCommand>[0]),
+      /** 전투 중 ITEM_GET(0x3d) 연출을 바로 돌린다(아이템 획득 양피지 띠 D30 확인용). */
+      debugItemGet: async (personId: number, itemId: number) => {
+        const { presentBattleItemGet } = await import('./vm/itemGetFx.js');
+        await presentBattleItemGet(state, renderer, [itemId, 1, 0, personId]);
+      },
+      /** 전투 중 퇴각 연출(0x53 마지막 인자 1 = 가운데로 → 깜빡 → 하얗게 사라짐, D31 확인용). */
+      debugWithdraw: async (personId: number) => {
+        const s = state.battle;
+        const u = s?.unitOnMapOfPerson(personId);
+        if (!s || !u) return false;
+        const { withdrawWithFx } = await import('./vm/unitPresence.js');
+        return withdrawWithFx(state, renderer, s, u, { story: false, center: true }, false);
+      },
       /** 슬롯의 「장수 정보」 대화상자를 연다(오른쪽 클릭과 같음). */
       generalInfo: (slot: number) => void renderer.openGeneralInfoFor(slot),
     };
