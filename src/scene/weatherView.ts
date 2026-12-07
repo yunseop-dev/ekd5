@@ -58,6 +58,20 @@ export class WeatherView {
     this.kind = -1;
   }
 
+  /**
+   * 원작 날씨 창은 툴바 오른쪽의 테두리 없는 자식 창이고 글자가 없다(영상 267s) — false 면 금색 테두리·이름 글자를 숨기고
+   * 오목 테두리만 그린다.
+   */
+  setChrome(on: boolean): void {
+    this.label.visible = on;
+    this.frameGfx.clear();
+    if (on) this.frameGfx.rect(-1, -1, WEATHER_W + 2, WEATHER_H + 2).stroke({ color: 0xffe08a, width: 1 });
+    else {
+      this.frameGfx.moveTo(-1, WEATHER_H).lineTo(-1, -1).lineTo(WEATHER_W, -1).stroke({ color: 0x808080, width: 1, alignment: 0 });
+      this.frameGfx.moveTo(WEATHER_W, -1).lineTo(WEATHER_W, WEATHER_H).lineTo(-1, WEATHER_H).stroke({ color: 0xffffff, width: 1, alignment: 0 });
+    }
+  }
+
   get loaded(): boolean {
     return this.textures.length > 0;
   }

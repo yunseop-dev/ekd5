@@ -1,0 +1,111 @@
+// 커서 옆 짙은 녹색 유닛 정보 팝업(D21)·공격 미리보기(D23)·경험치 팝업(D24)·UNIT_BLINK 팝업(D29)의 내용 조립(순수).
+// 영상 근거 [확인]:
+//  547s 조조(아군): 「조조」(빨강) 「군웅 Lv 3」 / 하트 + 초록 HP 막대 「117 / 117」 / 깃털 + 노랑 MP 막대 「33 / 33」 / 「Exp 0  평지 100%」
+//  497s 장보(적군, UNIT_BLINK): 「장보 도사 Lv 5」 / 92/92 / 48/48 / 「적군  요새 120%」
+//  277s 황건적(공격 대상): HP 막대 끝이 빨강(예상 피해) / 「손해 27  명중 90%」
+//  761s 공격 뒤 조조: 「Lv 3 군웅」 / HP / MP / 두루마리 + 분홍 Exp 막대 「6 / 100」 / 칼 「2」 갑옷 「0」(무기·방어구 경험치)
+// 배치: 기본은 유닛 왼쪽·아래 끝 맞춤, 왼쪽에 자리가 없으면 오른쪽. 공격 미리보기는 공격자 반대쪽·위 끝 맞춤 [근사: 영상 4장면].
+import { terrainEffect } from '../../battle/combatStats.js';
+import type { BattleSession } from '../../battle/session.js';
+import { Faction, type BattleUnit } from '../../battle/types.js';
+import { TERRAIN_NAMES } from '../../data/battleMap.js';
+import { CLASS_NAMES } from '../../town/personSheet.js';
+import type { AttackPreview } from './preview.js';
+
+export const POPUP_W = 190;
+export const POPUP_H = 95;
+export const POPUP_EXP_H = 140;
+
+export type PopupKind = 'info' | 'attack' | 'exp';
+
+export interface PopupContent {
+  kind: PopupKind;
+  name: string;
+  nameColor: number;
+  /** 「군웅 Lv 3」 또는 경험치 팝업의 「Lv 3 군웅」. */
+  headline: string;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  /** 아래 줄 왼쪽: 아군은 「Exp n」, 그 밖은 편 이름. */
+  footLeft: string;
+  footLeftColor: number;
+  /** 아래 줄 오른쪽: 「평지 100%」. */
+  footRight: string;
+  /** 공격 미리보기. */
+  preview: AttackPreview | null;
+  /** 경험치 팝업: 경험치(0~99)·무기/방어구 경험치 증가. */
+  exp: { exp: number; weaponGain: number; armorGain: number } | null;
+  /** 적이 아군을 칠 때 팝업 바탕이 붉다(영상 949s). */
+  hostileTint: boolean;
+}
+
+export const NAME_COLORS = { player: 0xff4a3a, ally: 0xffb040, enemy: 0x9cc8ff } as const;
+
+/** 장수 이름 끝 숫자 지우기는 vid-dialog 쪽 일(D08) — 여기서는 받은 이름 그대로. */
+export function popupContent(
+  session: BattleSession,
+  unit: BattleUnit,
+  name: string,
+  opts: { kind?: PopupKind; preview?: AttackPreview | null; exp?: PopupContent['exp']; attacker?: BattleUnit | null } = {},
+): PopupContent {
+  const kind = opts.kind ?? (opts.preview ? 'attack' : opts.exp ? 'exp' : 'info');
+  const cls = CLASS_NAMES[unit.classId] ?? '';
+  const t = session.terrainAt(unit.x, unit.y);
+  const tname = t === null ? '' : (TERRAIN_NAMES[t] ?? '');
+  const pct = t === null ? 100 : terrainEffect(unit.classId, t, session.getMoveTable()) * 10;
+  const side = unit.faction === Faction.Player ? '아군' : unit.faction === Faction.Ally ? '우군' : '적군';
+  const nameColor = unit.faction === Faction.Player ? NAME_COLORS.player : unit.faction === Faction.Ally ? NAME_COLORS.ally : NAME_COLORS.enemy;
+  const isPlayer = unit.faction === Faction.Player;
+  const hostile = !!opts.attacker && opts.attacker.faction !== Faction.Player && unit.faction !== Faction.Enemy && kind === 'attack';
+  return {
+    kind,
+    name,
+    nameColor,
+    headline: kind === 'exp' ? `Lv ${unit.level} ${cls}` : `${cls} Lv ${unit.level}`,
+    hp: unit.hp,
+    maxHp: unit.maxHp,
+    mp: unit.mp,
+    maxMp: unit.maxMp,
+    footLeft: isPlayer ? `Exp ${unit.exp}` : side,
+    footLeftColor: isPlayer ? 0xffffff : 0x40e0e0,
+    footRight: `${tname} ${pct}%`,
+    preview: opts.preview ?? null,
+    exp: opts.exp ?? null,
+    hostileTint: hostile,
+  };
+}
+
+/** 막대 칸 길이(px). 빨간 부분 = 예상 피해. */
+export function barSegments(cur: number, max: number, width: number, after?: number): { fill: number; damage: number } {
+  if (max <= 0) return { fill: 0, damage: 0 };
+  const f = Math.round((Math.max(0, Math.min(cur, max)) / max) * width);
+  if (after === undefined) return { fill: f, damage: 0 };
+  const a = Math.round((Math.max(0, Math.min(after, max)) / max) * width);
+  return { fill: a, damage: f - a };
+}
+
+/**
+ * 팝업 왼쪽 위(화면 좌표). cell = 유닛 칸의 화면 왼쪽 위, view = 맵 뷰 사각형.
+ * awayFromX 를 주면(공격자 칸 x) 그 반대쪽에 둔다.
+ */
+export function popupPosition(
+  cell: { x: number; y: number },
+  h: number,
+  view: { x: number; y: number; w: number; h: number },
+  opts: { awayFromX?: number; topAlign?: boolean } = {},
+  cellPx = 48,
+): { x: number; y: number } {
+  const leftX = cell.x - POPUP_W - 2;
+  const rightX = cell.x + cellPx + 2;
+  let x: number;
+  if (opts.awayFromX !== undefined) x = opts.awayFromX <= cell.x ? rightX : leftX;
+  else x = leftX >= view.x ? leftX : rightX;
+  if (x + POPUP_W > view.x + view.w) x = leftX;
+  if (x < view.x) x = rightX;
+  x = Math.max(view.x, Math.min(view.x + view.w - POPUP_W, x));
+  let y = opts.topAlign ? cell.y : cell.y + cellPx - h;
+  y = Math.max(view.y, Math.min(view.y + view.h - h, y));
+  return { x, y };
+}

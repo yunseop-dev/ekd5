@@ -23,6 +23,8 @@ function slotSummary(slot: SaveSlot | null): string {
 
 export interface SaveUIHandle {
   destroy(): void;
+  /** 패널을 펼친다(메뉴 「파일 > 저장/불러오기」·툴바에서). */
+  open(): void;
 }
 
 /** 저장 패널을 마운트한다. availability는 "지금 저장해도 되는지"를 보여주는 읽기 전용 소스
@@ -139,6 +141,10 @@ export function mountSaveUI(root: HTMLElement, state: GameState, availability: S
   return {
     destroy() {
       el.remove();
+    },
+    open() {
+      body.style.display = '';
+      render();
     },
   };
 }
