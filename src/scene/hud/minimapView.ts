@@ -1,0 +1,178 @@
+// 「전장 지도」 자식 창(Pixi). 계산은 minimap.ts. 입력은 PixiRenderer 의 캔버스 DOM 핸들러가 pointerDown/Move/Up 으로 넘긴다
+// (전투 맵 클릭보다 먼저 — 창 위 클릭은 맵으로 새지 않는다).
+import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+import { MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick } from './minimap.js';
+import type { BattleUnit } from '../../battle/types.js';
+
+const FACE = 0xc0c0c0;
+const FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
+const B = 3; // 창 테두리
+
+export interface MinimapHost {
+  grid(): { w: number; h: number } | null;
+  scroll(): { x: number; y: number };
+  units(): readonly BattleUnit[];
+  setScroll(x: number, y: number): void;
+  viewOrigin(): { x: number; y: number };
+}
+
+export class MinimapView {
+  readonly container = new Container();
+  private readonly frame = new Graphics();
+  private readonly map = new Sprite();
+  private readonly overlay = new Graphics();
+  private readonly title = new Text({ text: '전장 지도', style: new TextStyle({ fill: 0xffffff, fontFamily: FONT, fontSize: 12, fontWeight: 'bold' }) });
+  private size = { w: 0, h: 0 };
+  private drag: { dx: number; dy: number } | null = null;
+  private scrubbing = false;
+  private placed = false;
+
+  private readonly host: MinimapHost;
+  constructor(host: MinimapHost) {
+    this.host = host;
+    this.title.resolution = 2;
+    this.container.addChild(this.frame, this.map, this.overlay, this.title);
+    this.container.visible = false;
+  }
+
+  get visible(): boolean {
+    return this.container.visible;
+  }
+
+  /** 전투가 바뀌면 그림·자리를 새로. */
+  setMapTexture(tex: Texture | null): void {
+    this.map.texture = tex ?? this.map.texture;
+    this.placed = false;
+  }
+
+  show(): void {
+    const g = this.host.grid();
+    if (!g) return;
+    this.size = minimapSize(g.w, g.h);
+    if (!this.placed) {
+      const o = this.host.viewOrigin();
+      const p = minimapDefaultPos(g.w, g.h, o.x, o.y);
+      this.container.position.set(p.x, p.y);
+      this.placed = true;
+    }
+    this.drawFrame();
+    this.container.visible = true;
+    this.update();
+  }
+
+  hide(): void {
+    this.container.visible = false;
+    this.drag = null;
+    this.scrubbing = false;
+  }
+
+  toggle(): void {
+    if (this.visible) this.hide();
+    else this.show();
+  }
+
+  reset(): void {
+    this.hide();
+    this.placed = false;
+  }
+
+  private drawFrame(): void {
+    const { w, h } = this.size;
+    const W = w + B * 2;
+    const H = h + MINIMAP_TITLE_H + B * 2;
+    const g = this.frame.clear();
+    g.rect(0, 0, W, H).fill(FACE);
+    g.moveTo(0, H - 1).lineTo(0, 0).lineTo(W - 1, 0).stroke({ color: 0xdfdfdf, width: 1, alignment: 0 });
+    g.moveTo(1, H - 2).lineTo(1, 1).lineTo(W - 2, 1).stroke({ color: 0xffffff, width: 1, alignment: 0 });
+    g.moveTo(W - 1, 0).lineTo(W - 1, H - 1).lineTo(0, H - 1).stroke({ color: 0x000000, width: 1, alignment: 0 });
+    g.moveTo(W - 2, 1).lineTo(W - 2, H - 2).lineTo(1, H - 2).stroke({ color: 0x808080, width: 1, alignment: 0 });
+    // 제목 막대(작은 창: WS_EX_TOOLWINDOW 모양, 남색 → 하늘색 그러데이션).
+    const tw = W - B * 2;
+    for (let i = 0; i < tw; i++) {
+      const t = i / tw;
+      const r = Math.round(0x00 + t * 0x10);
+      const gg = Math.round(0x00 + t * 0x84);
+      const b = Math.round(0x80 + t * 0x50);
+      g.rect(B + i, B, 1, MINIMAP_TITLE_H - 1).fill((r << 16) | (gg << 8) | b);
+    }
+    // 닫기 단추(×).
+    const cx = W - B - 14;
+    const cy = B + 1;
+    g.rect(cx, cy, 13, 12).fill(FACE);
+    g.moveTo(cx, cy + 11).lineTo(cx, cy).lineTo(cx + 12, cy).stroke({ color: 0xffffff, width: 1, alignment: 0 });
+    g.moveTo(cx + 12, cy).lineTo(cx + 12, cy + 11).lineTo(cx, cy + 11).stroke({ color: 0x000000, width: 1, alignment: 0 });
+    g.moveTo(cx + 3, cy + 3).lineTo(cx + 9, cy + 8).stroke({ color: 0x000000, width: 1.5 });
+    g.moveTo(cx + 9, cy + 3).lineTo(cx + 3, cy + 8).stroke({ color: 0x000000, width: 1.5 });
+    this.title.position.set(B + 4, B + 1);
+    this.map.position.set(B, B + MINIMAP_TITLE_H);
+    this.map.width = w;
+    this.map.height = h;
+    this.overlay.position.set(B, B + MINIMAP_TITLE_H);
+  }
+
+  /** 매 프레임: 유닛 점·현재 영역 사각형. */
+  update(): void {
+    if (!this.container.visible) return;
+    const g = this.overlay.clear();
+    for (const d of minimapDots(this.host.units())) g.rect(d.x, d.y, d.size, d.size).fill(d.color);
+    const v = minimapViewport(this.host.scroll());
+    g.rect(v.x + 0.5, v.y + 0.5, Math.min(v.w, this.size.w) - 1, Math.min(v.h, this.size.h) - 1).stroke({ color: 0xffffff, width: 1 });
+  }
+
+  private local(x: number, y: number): { x: number; y: number } {
+    return { x: x - this.container.x, y: y - this.container.y };
+  }
+
+  contains(x: number, y: number): boolean {
+    if (!this.container.visible) return false;
+    const p = this.local(x, y);
+    return p.x >= 0 && p.y >= 0 && p.x < this.size.w + B * 2 && p.y < this.size.h + MINIMAP_TITLE_H + B * 2;
+  }
+
+  /** true = 이 창이 클릭을 먹었다. */
+  pointerDown(x: number, y: number): boolean {
+    if (!this.contains(x, y)) return false;
+    const p = this.local(x, y);
+    const W = this.size.w + B * 2;
+    if (p.y < B + MINIMAP_TITLE_H) {
+      if (p.x >= W - B - 14 && p.x < W - B - 1) this.hide();
+      else this.drag = { dx: p.x, dy: p.y };
+      return true;
+    }
+    this.scrubbing = true;
+    this.scrubTo(p);
+    return true;
+  }
+
+  private scrubTo(p: { x: number; y: number }): void {
+    const g = this.host.grid();
+    if (!g) return;
+    const s = scrollForMinimapClick(p.x - B, p.y - B - MINIMAP_TITLE_H, g.w, g.h);
+    this.host.setScroll(s.x, s.y);
+    this.update();
+  }
+
+  /** true = 끌기 중이라 이동을 먹었다. */
+  pointerMove(x: number, y: number): boolean {
+    if (this.drag) {
+      const nx = Math.max(-this.size.w, Math.min(640 - 20, x - this.drag.dx));
+      const ny = Math.max(0, Math.min(480 - 20, y - this.drag.dy));
+      this.container.position.set(nx, ny);
+      return true;
+    }
+    if (this.scrubbing) {
+      this.scrubTo(this.local(x, y));
+      return true;
+    }
+    return false;
+  }
+
+  pointerUp(): void {
+    this.drag = null;
+    this.scrubbing = false;
+  }
+
+  debugState(): { visible: boolean; x: number; y: number; w: number; h: number } {
+    return { visible: this.visible, x: this.container.x, y: this.container.y, w: this.size.w, h: this.size.h };
+  }
+}

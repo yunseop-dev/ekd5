@@ -10,6 +10,7 @@ import { mountDebugPanel } from './app/debugPanel.js';
 import { mountEditor } from './app/editor.js';
 import { runGameLoop } from './app/gameLoop.js';
 import { mountStartScreen } from './app/startScreen.js';
+import { mountMenuBar } from './scene/hud/menuBar.js';
 import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
 import { restoreStateForScenarioJump } from './vm/scenarioRestore.js';
 import { GameState } from './vm/state.js';
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
   const pixiApp = new Application();
   await pixiApp.init({ width: 640, height: 480, backgroundColor: 0x000000, antialias: false });
   canvasHost.appendChild(pixiApp.canvas as HTMLCanvasElement);
+  (pixiApp.canvas as HTMLCanvasElement).style.display = 'block';
   (pixiApp.canvas as HTMLCanvasElement).style.width = '960px';
   (pixiApp.canvas as HTMLCanvasElement).style.height = '720px';
 
@@ -65,7 +67,9 @@ async function main(): Promise<void> {
   const panel = mountDebugPanel(debugHost, state, () => renderer.currentBgmTrack);
   const saveAvailability = createSaveAvailabilityTracker(panel.hooks);
   const saveUIHandle = mountSaveUI(saveHost, state, saveAvailability, (cb) => saveAvailability.onChange(cb));
-  void saveUIHandle;
+  // 원작 창 메뉴바(파일/기능/정보, D16) — 캔버스 바로 위. 저장·불러오기는 기존 저장 패널을 연다.
+  mountMenuBar(canvasHost, { modeInput: () => renderer.modeInput(), run: (cmd) => renderer.runCommand(cmd) });
+  renderer.onOpenSavePanel = () => saveUIHandle.open();
   renderer.onUnimplemented = (op, name, at) => {
     const ul = debugHost.querySelector('#dbg-unimpl');
     if (ul) {
@@ -154,6 +158,12 @@ async function main(): Promise<void> {
       debugShowDialog: (speakerId: number | undefined, name: string, body: string) => void renderer.showDialog(speakerId, name, body),
       /** 선택지를 즉시 띄운다(Playwright 스크린샷 전용 — 실제 선택지는 전투 중 조건에서만 나온다). */
       debugShowChoice: (lines: string[]) => void renderer.showChoice(lines, 0),
+      /** 원작 창 틀 상태(툴바 켜짐·띠 라벨·전장 지도·유닛 팝업, vid-hud). */
+      hud: () => renderer.debugHud(),
+      /** 메뉴·툴바 명령 실행(APPMENU 명령 번호, hud/commands.ts Cmd). */
+      hudCommand: (cmd: number) => renderer.runCommand(cmd as Parameters<typeof renderer.runCommand>[0]),
+      /** 슬롯의 「장수 정보」 대화상자를 연다(오른쪽 클릭과 같음). */
+      generalInfo: (slot: number) => void renderer.openGeneralInfoFor(slot),
     };
   }
 }

@@ -306,6 +306,10 @@ export function castAt(session: BattleSession, casterSlot: number, tacticId: num
 // ---- AI 페이즈 실행 ----
 
 export interface AiHooks {
+  /** 계획을 세운 직후·움직이기 전(화면의 AI 행동 미리보기: 정보 팝업·이동/공격 범위). */
+  onBeforeAct?(slot: number): Promise<void> | void;
+  /** 공격을 계산하기 직전(화면의 「손해·명중」 미리보기 — 결과가 상태를 바꾸기 전에 불러야 한다). */
+  onBeforeAttack?(attackerSlot: number, targetSlot: number): Promise<void> | void;
   /** 유닛이 움직이기 전에 한 번(걷기 애니메이션 등). path 는 출발 칸 포함. */
   onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
   /** 공격 실행 결과(애니메이션·대미지 표시용). */
@@ -330,6 +334,7 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
     const unit = session.units[slot]!;
     if (unit.status !== UnitStatus.OnMap || unit.actionDone) continue; // 사이에 죽었거나 이미 끝남
     const plan = planAiAction(session, slot, session.rng);
+    await hooks.onBeforeAct?.(slot);
     if (plan.moveTo && (plan.moveTo.x !== unit.x || plan.moveTo.y !== unit.y)) {
       const range = session.moveRangeOf(slot);
       const path = range?.pathTo(plan.moveTo.x, plan.moveTo.y) ?? [
@@ -340,6 +345,7 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
       session.applyMove(slot, path);
     }
     if (plan.action === 'attack' && plan.targetSlot !== null) {
+      await hooks.onBeforeAttack?.(slot, plan.targetSlot);
       const result = resolveAttack(session, slot, plan.targetSlot, session.rng);
       await hooks.onAttack?.(result);
     } else if (plan.action === 'tactic' && plan.tacticId !== undefined && plan.tacticCenter) {
