@@ -10,6 +10,7 @@ import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTact
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
+import { rebaseGrowth } from './stats.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { type BattleUnit, UnitStatus, isAllySide } from './types.js';
@@ -285,6 +286,8 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
   if (eff.classUp && canClassUp(target.classId, target.level)) {
     const next = classUp(target.classId);
     if (session.getClasses()[next]) {
+      // 병과가 바뀌기 전까지의 성장을 고정한다(원작은 성장을 장수 구조체에 쌓아 두므로 이후 레벨만 새 병과 성장).
+      rebaseGrowth(target, session.getClasses());
       target.classId = next;
       session.refreshMaxHpMp(target);
       res.classUpTo = next;

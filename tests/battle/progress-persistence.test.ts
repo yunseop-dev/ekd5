@@ -57,7 +57,9 @@ describe('전투 간 레벨/경험치 영속화(progressSnapshot/progress)', () 
     expect(cheng.exp).toBe(0);
     addExp(cheng, 45); // 레벨업 없이 exp만 쌓인다(45 < 100).
     const snap = new Map(s1.progressSnapshot());
-    expect(snap.get(0)).toEqual({ level: 1, exp: 45, classId: 0 }); // 병과도 영속화(JOIN_PARTY 단계 올림·클래스 업)
+    // 병과도 영속화(JOIN_PARTY 단계 올림·클래스 업). 누적 성장도 남는다 — 합류 기록이 없는 Lv1 이므로
+    // "Lv1 에 합류" 대체값 1 × g(자질 40 = A → (3+3)>>1 = 3, HP 5, MP 1).
+    expect(snap.get(0)).toEqual({ level: 1, exp: 45, classId: 0, growth: [3, 3, 3, 3, 3, 5, 1] });
   });
 
   it('레벨업까지 경험치를 얻으면 레벨·경험치(초과분) 둘 다 스냅샷에 반영된다', () => {
@@ -68,7 +70,8 @@ describe('전투 간 레벨/경험치 영속화(progressSnapshot/progress)', () 
     expect(cheng.level).toBe(3);
     expect(cheng.exp).toBe(45);
     const snap = new Map(s1.progressSnapshot());
-    expect(snap.get(0)).toEqual({ level: 3, exp: 45, classId: 0 });
+    // 레벨업 2번 = 성장 2 × g 를 더 쌓는다(Person_LevelUp 0x407758).
+    expect(snap.get(0)).toEqual({ level: 3, exp: 45, classId: 0, growth: [9, 9, 9, 9, 9, 15, 3] });
   });
 
   it('다음 전투(BattleSession.create)가 progress 를 받으면 마스터 고정 레벨(1) 대신 이어받은 값으로 시작한다', () => {

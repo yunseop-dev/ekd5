@@ -9,6 +9,7 @@ import {
   type DeployRecord,
   type EquipState,
   Faction,
+  type Growth7,
   NO_PERSON,
   SORTIE_SLOT_END,
   UnitStatus,
@@ -61,11 +62,15 @@ export function growthPerLevel(cls: Class, aptitudes: readonly number[], k: numb
 }
 
 /**
- * 누적 성장 Person_CalcGrowth(k)(0x408dbd). 1단계 병과면 (L−1)×g_k.
- * 2·3단계 병과는 Lv15·Lv30 구간을 해당 단계 병과의 성장값으로 따로 더한다.
- * 추정: 구간 경계는 "Lv15 까지는 1단계 병과, Lv16~30 은 2단계, Lv31~ 은 3단계"로 잡았다
- * (클래스 업 조건이 Lv ≥ (단계+1)×15 이므로 Lv15 도달분까지는 이전 단계 병과로 성장했다고 본다).
- * 0x408dbd 의 분기를 끝까지 읽지 못해 경계 ±1 은 미확인.
+ * 누적 성장 Person_CalcGrowth(k)(`0x408dbd`) — 전투 시작 때 적·우군 NPC(동료가 아닌 장수)의 능력치를 정하는
+ * 식(Unit_SetLevelAndClass `0x4449e5` 가 마스터를 다시 읽은 뒤 AddStat(k, 이 값)). n = L − 1 [확인]:
+ * - 병과 > 38(단계 없음) 또는 1단계: n × g(병과).
+ * - 3단계(병과 % 3 == 2)이고 L ≥ 30: 15 × g(병과−1)을 더하고 n = sat(n − 15). 이어서 아래 2단계 처리로 내려간다.
+ * - 2·3단계이고 (남은 n)+1 ≥ 15: 15 × g(**장수 병과 − 1**)을 더하고 n = sat(n − 15).
+ * - 마지막에 n × g(병과).
+ * 원작 그대로의 특징: 3단계 병과도 1단계 병과 성장은 쓰지 않는다(두 번째 15레벨 구간도 `0x408ec0` 이 지역 변수가
+ * 아니라 장수 +0x2b − 1 = 2단계 병과를 읽는다). 2단계 병과라도 L < 15 면 전부 2단계 성장이다.
+ * 예전 재구현은 "Lv15 까지 1단계, Lv16~30 2단계, Lv31~ 3단계"로 추정했다(정정).
  */
 export function cumulativeGrowth(
   classes: readonly Class[],
@@ -74,20 +79,82 @@ export function cumulativeGrowth(
   level: number,
   k: number,
 ): number {
-  const L = Math.max(1, level);
-  if (!hasClassStages(classId) || classId % 3 === 0) {
-    return (L - 1) * growthPerLevel(classes[classId]!, aptitudes, k);
-  }
+  const g = (c: number): number => growthPerLevel(classes[c]!, aptitudes, k);
+  let n = Math.max(1, level) - 1;
+  if (classId > 38) return n * g(classId);
   const stage = classId % 3;
-  const base = classId - stage;
   let total = 0;
-  let from = 1; // 이 구간 시작 레벨(이 레벨에서 다음 레벨로 오르는 것부터 센다)
-  for (let s = 0; s <= stage; s++) {
-    const to = s === stage ? L : Math.min(L, (s + 1) * 15);
-    if (to > from) total += (to - from) * growthPerLevel(classes[base + s]!, aptitudes, k);
-    from = Math.max(from, to);
+  if (stage === 2 && n + 1 >= 30) {
+    total += 15 * g(classId - 1);
+    n = Math.max(0, n - 15);
   }
-  return total;
+  if (stage >= 1 && n + 1 >= 15) {
+    total += 15 * g(classId - 1);
+    n = Math.max(0, n - 15);
+  }
+  return total + n * g(classId);
+}
+
+/** 7종(k = 0~6) 성장량 묶음을 만든다. */
+function growth7(f: (k: number) => number): Growth7 {
+  return [f(0), f(1), f(2), f(3), f(4), f(5), f(6)];
+}
+
+/** NPC 식(Person_CalcGrowth) 7종 묶음. */
+export function npcGrowth(classes: readonly Class[], classId: number, aptitudes: readonly number[], level: number): Growth7 {
+  return growth7((k) => cumulativeGrowth(classes, classId, aptitudes, level, k));
+}
+
+/**
+ * JOIN_PARTY 합류 성장(`0x40c70f`): 마스터에서 장수를 다시 읽고(`0x41dba2`) 레벨을 0 으로 둔 뒤(`0x40e460(0)`)
+ * Person_LevelUp(레벨)(`0x407758`)을 부른다. LevelUp 은 그때의 병과(+0x2b = 아직 마스터 병과)로 레벨마다
+ * g_k 를 더하므로 성장 = L × g_k(마스터 병과) — 같은 레벨 NPC 식((L−1) × g)보다 1레벨분 많다.
+ * 병과 단계 올림(Lv ≥ 15/30)은 LevelUp **다음에**(`0x40c972` 0x40e440) 하므로 합류분 성장에는 반영되지 않는다 [확인].
+ */
+export function joinGrowth(classes: readonly Class[], masterClassId: number, aptitudes: readonly number[], level: number): Growth7 {
+  const cls = classes[masterClassId];
+  const L = Math.max(0, Math.min(level, MAX_LEVEL));
+  return growth7((k) => (cls ? L * growthPerLevel(cls, aptitudes, k) : 0));
+}
+
+/** Person_LevelUp(n)(`0x407758`) 의 성장분: n × g_k(현재 병과). */
+export function addLevelGrowth(growth: Growth7, cls: Class | undefined, aptitudes: readonly number[], n: number): Growth7 {
+  if (!cls || n <= 0) return [...growth] as Growth7;
+  return growth7((k) => growth[k]! + n * growthPerLevel(cls, aptitudes, k));
+}
+
+/**
+ * 유닛의 누적 성장 k. growthAnchor 가 있으면(동료) 기준점 + (레벨 − 기준 레벨) × g_k(현재 병과),
+ * 없으면(NPC) Person_CalcGrowth.
+ */
+export function unitGrowth(unit: Pick<BattleUnit, 'classId' | 'level' | 'aptitudes' | 'growthAnchor'>, classes: readonly Class[], k: number): number {
+  const a = unit.growthAnchor;
+  if (!a) return cumulativeGrowth(classes, unit.classId, unit.aptitudes, unit.level, k);
+  const extra = unit.level - a.level;
+  const cls = classes[unit.classId];
+  return a.growth[k]! + (cls && extra > 0 ? extra * growthPerLevel(cls, unit.aptitudes, k) : 0);
+}
+
+/** 유닛의 현재 누적 성장 7종. */
+export function unitGrowth7(unit: Pick<BattleUnit, 'classId' | 'level' | 'aptitudes' | 'growthAnchor'>, classes: readonly Class[]): Growth7 {
+  return growth7((k) => unitGrowth(unit, classes, k));
+}
+
+/**
+ * 현재 성장량을 기준점으로 고정한다. 병과를 바꾸기 직전(인수)이나 NPC 의 레벨을 스크립트로 올리기 직전(LEVEL_UP op)에
+ * 부른다 — 이후 레벨은 그때의 병과 성장으로 더해진다(원작은 성장을 장수 구조체에 쌓아 두므로).
+ */
+export function rebaseGrowth(unit: BattleUnit, classes: readonly Class[]): void {
+  unit.growthAnchor = { level: unit.level, growth: unitGrowth7(unit, classes) };
+}
+
+/**
+ * 동료(합류한 장수)의 현재 누적 성장. 영속 기록(PersonProgress.growth)이 있으면 그것, 없으면(옛 세이브·테스트·
+ * 디버그 직행으로 합류 기록이 없는 경우) 그 레벨에 마스터 병과로 합류했다고 보고 joinGrowth 로 근사한다 [추정: 대체값].
+ */
+export function partyGrowth(person: Person, classes: readonly Class[], level: number, recorded?: readonly number[]): Growth7 {
+  if (recorded && recorded.length === 7) return [...recorded] as Growth7;
+  return joinGrowth(classes, person.classId, person.aptitudes, level);
 }
 
 /** 레벨 L 장수의 능력치(장비 보정 전). stats5 = 공격·방어·정신·순발·사기 현재값. */
@@ -98,18 +165,22 @@ export interface LeveledStats {
 }
 
 /**
- * 레벨 L, 병과 classId 인 장수의 능력치. Lv1 값(자질·hpBase·mpBase)에 누적 성장을 더한다.
+ * 자질·HP/MP 기본값에 누적 성장을 더한 값(= 원작 장수 +0x15~+0x19, +0x1c, +0x20).
  * HP 상한 500, MP 상한 250(Person_AddStat 0x4071b7).
  */
-export function statsAtLevel(person: Person, classes: readonly Class[], classId: number, level: number): LeveledStats {
+export function statsFromGrowth(person: Person, growth: readonly number[]): LeveledStats {
   const a = person.aptitudes;
-  const g = (k: number): number => cumulativeGrowth(classes, classId, a, level, k);
   return {
     // 추정: 능력치 5종의 상한(바이트 저장이면 255)은 노트에 없다. 상한 없이 둔다(phase 2 공격 공식에서 400 으로 자름).
-    stats5: [a[0] + g(0), a[1] + g(1), a[2] + g(2), a[3] + g(3), a[4] + g(4)],
-    maxHp: Math.min(person.hpBase + g(5), HP_CAP),
-    maxMp: Math.min(person.mpBase + g(6), MP_CAP),
+    stats5: [a[0] + growth[0]!, a[1] + growth[1]!, a[2] + growth[2]!, a[3] + growth[3]!, a[4] + growth[4]!],
+    maxHp: Math.min(person.hpBase + growth[5]!, HP_CAP),
+    maxMp: Math.min(person.mpBase + growth[6]!, MP_CAP),
   };
+}
+
+/** 레벨 L, 병과 classId 인 NPC 장수의 능력치(Person_CalcGrowth 식). */
+export function statsAtLevel(person: Person, classes: readonly Class[], classId: number, level: number): LeveledStats {
+  return statsFromGrowth(person, npcGrowth(classes, classId, person.aptitudes, level));
 }
 
 /**
@@ -150,14 +221,21 @@ export interface InitUnitArgs {
   classIdOverride?: number;
   /** 아군 출진 장수의 현재 장비(GameState.personEquip). 있으면 resolveEquip 대신 그대로 쓴다. */
   equipOverride?: EquipState;
+  /**
+   * 아군 출진 장수의 누적 성장 기록(PersonProgress.growth, 레벨 level 기준). 아군 슬롯은 이 값을 growthAnchor 로
+   * 쓰고, 없으면 partyGrowth 대체값(그 레벨 합류분 L × g)을 쓴다. 적·우군 슬롯은 무시하고 NPC 식을 쓴다.
+   */
+  growthOverride?: readonly number[];
 }
 
 /** 배치 레코드 → 런타임 유닛(HP·MP 최대로 시작). 빈 슬롯이면 status Empty. */
-export function initUnit({ slot, rec, person, classes, level, items, classIdOverride, equipOverride }: InitUnitArgs): BattleUnit {
+export function initUnit({ slot, rec, person, classes, level, items, classIdOverride, equipOverride, growthOverride }: InitUnitArgs): BattleUnit {
   const playerSlot = slot < SORTIE_SLOT_END;
   // 추정: 아군 출진 장수는 클래스 단계 모드를 적용하지 않고 마스터(=현재) 병과를 쓴다(클래스 업 상태 저장소가 아직 없음).
   const classId = playerSlot ? (classIdOverride ?? person.classId) : classForStageMode(person.classId, level, rec.classStageMode);
-  const s = statsAtLevel(person, classes, classId, level);
+  // 동료(아군 출진 슬롯)는 영속 성장(합류 L × g + 이후 레벨업), NPC 는 Person_CalcGrowth((L−1) × g) [확인: 0x44ed71/0x4449e5].
+  const growthAnchor = playerSlot ? { level, growth: partyGrowth(person, classes, level, growthOverride) } : undefined;
+  const s = statsFromGrowth(person, growthAnchor ? growthAnchor.growth : npcGrowth(classes, classId, person.aptitudes, level));
   const empty = rec.personId === NO_PERSON;
   const equip = equipOverride
     ? { ...equipOverride }
@@ -198,5 +276,6 @@ export function initUnit({ slot, rec, person, classes, level, items, classIdOver
     mpBase: person.mpBase,
     exp: person.exp,
     equip,
+    ...(growthAnchor ? { growthAnchor } : {}),
   };
 }
