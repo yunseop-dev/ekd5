@@ -9,8 +9,13 @@ import {
   cumulativeGrowth,
   effectiveMovePower,
   growthPerLevel,
+  addLevelGrowth,
   initUnit,
+  joinGrowth,
+  npcGrowth,
+  rebaseGrowth,
   statsAtLevel,
+  unitGrowth,
   trimmedMean,
   unitLevel,
 } from '../../src/battle/stats.js';
@@ -96,13 +101,47 @@ describe('성장 공식(ekd5-analysis.md 3.4)', () => {
     expect(statsAtLevel(caocao, classes, 0, 1).maxHp).toBe(100);
   });
 
-  it('2·3단계 병과: Lv15/Lv30 구간을 단계별 성장으로 더한다', () => {
-    // 병과 2(3단계), Lv40: 14×5 + 15×6 + 10×7
-    expect(cumulativeGrowth(classes, 2, caocao.aptitudes, 40, 5)).toBe(14 * 5 + 15 * 6 + 10 * 7);
-    // 병과 1(2단계), Lv40: 14×5 + 25×6
-    expect(cumulativeGrowth(classes, 1, caocao.aptitudes, 40, 5)).toBe(14 * 5 + 25 * 6);
-    // 3단계 병과라도 Lv10 이면 1단계 구간만
-    expect(cumulativeGrowth(classes, 2, caocao.aptitudes, 10, 5)).toBe(9 * 5);
+  it('2·3단계 병과: Person_CalcGrowth(0x408dbd) 그대로 — 15레벨 구간은 늘 "병과 − 1" 성장', () => {
+    // 병과 2(3단계), Lv40: n=39 → L≥30 이라 15×g(1), n=24 → 15×g(장수 병과−1 = 1), n=9 → 9×g(2).
+    // 1단계 병과(5) 성장은 쓰지 않는다(원작 0x408ec0 이 지역 변수 대신 장수 +0x2b − 1 을 읽음).
+    expect(cumulativeGrowth(classes, 2, caocao.aptitudes, 40, 5)).toBe(15 * 6 + 15 * 6 + 9 * 7);
+    // 병과 1(2단계), Lv40: 15×g(0) + 24×g(1)
+    expect(cumulativeGrowth(classes, 1, caocao.aptitudes, 40, 5)).toBe(15 * 5 + 24 * 6);
+    // 병과 1(2단계), Lv15: 15×g(0) + 0
+    expect(cumulativeGrowth(classes, 1, caocao.aptitudes, 15, 5)).toBe(15 * 5);
+    // 2단계 병과라도 Lv < 15 면 전부 2단계 성장
+    expect(cumulativeGrowth(classes, 1, caocao.aptitudes, 10, 5)).toBe(9 * 6);
+    // 3단계 병과 Lv10 도 전부 3단계 성장, Lv20 이면 15×g(1) + 4×g(2)
+    expect(cumulativeGrowth(classes, 2, caocao.aptitudes, 10, 5)).toBe(9 * 7);
+    expect(cumulativeGrowth(classes, 2, caocao.aptitudes, 20, 5)).toBe(15 * 6 + 4 * 7);
+  });
+
+  it('합류 성장(JOIN_PARTY 0x40c70f → LevelUp(L) 레벨 0 부터): L × g(마스터 병과) — NPC 식보다 1레벨분 많다', () => {
+    expect(joinGrowth(classes, 0, caocao.aptitudes, 3)).toEqual([9, 9, 9, 9, 9, 15, 3]);
+    expect(npcGrowth(classes, 0, caocao.aptitudes, 3)).toEqual([6, 6, 6, 6, 6, 10, 2]);
+    // 합류 레벨이 15 이상이라 병과가 2단계로 오르더라도 합류분 성장은 마스터 병과(단계 올림은 LevelUp 뒤)
+    expect(joinGrowth(classes, 0, caocao.aptitudes, 20)[5]).toBe(20 * 5);
+    expect(addLevelGrowth([9, 9, 9, 9, 9, 15, 3], classes[1], caocao.aptitudes, 2)).toEqual([15, 15, 15, 15, 15, 27, 7]);
+  });
+
+  it('유닛 성장: 기준점 + (레벨 − 기준 레벨) × g(현재 병과), 병과가 바뀌면 rebaseGrowth 로 고정', () => {
+    const rec = { ...emptyDeployRecord(), personId: 0 };
+    const u = initUnit({ slot: 0, rec, person: caocao, classes, level: 3 }); // 아군 슬롯 = 동료
+    expect(u.growthAnchor).toEqual({ level: 3, growth: [9, 9, 9, 9, 9, 15, 3] });
+    expect(u.maxHp).toBe(100 + 15);
+    u.level = 5;
+    expect(unitGrowth(u, classes, 5)).toBe(15 + 2 * 5);
+    rebaseGrowth(u, classes);
+    u.classId = 1;
+    u.level = 7;
+    expect(unitGrowth(u, classes, 5)).toBe(25 + 2 * 6);
+    // 적 슬롯(NPC)은 기준점 없이 Person_CalcGrowth
+    const e = initUnit({ slot: 40, rec, person: caocao, classes, level: 3 });
+    expect(e.growthAnchor).toBeUndefined();
+    expect(e.maxHp).toBe(100 + 10);
+    // 영속 기록(PersonProgress.growth)이 있으면 그 값이 기준점
+    const g = initUnit({ slot: 0, rec, person: caocao, classes, level: 3, growthOverride: [1, 2, 3, 4, 5, 6, 7] });
+    expect(g.maxHp).toBe(106);
   });
 
   it('HP 500·MP 250 상한', () => {

@@ -3,6 +3,7 @@ import type { BattleSession, PersonProgress } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
 import { autoEquipFor, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
+import { joinGrowth } from '../battle/stats.js';
 import type { Class, Item, MoveRow, Person, Shop, Tactic } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
@@ -386,8 +387,9 @@ export class GameState {
    *   `0x4083d7(slot, 1)`), 동료 플래그 = 0.
    * 전투 중(`0x40bd02`)에는 아무것도 안 한다(데이터상 S 파일에는 0x3b 가 없다). 예전 구현은 모드와 상대 레벨을
    * 무시하고 "동료 집합에 추가"만 해서, 합류 장수가 전부 Lv1 로 남고 이탈(R_11 전위 등)도 처리되지 않았다.
-   * [추정/단순화] 원작 LevelUp 은 레벨 0 에서 n 번 성장시키므로 능력치가 같은 레벨의 일반 성장보다 1레벨분
-   * 많다 — 이 재구현은 능력치를 레벨에서 다시 계산하므로(stats.ts) 이 1레벨분 차이는 재현하지 않는다.
+   * 원작 LevelUp 은 레벨 0 에서 n 번, 그때의 병과(아직 마스터 병과 — 단계 올림 `0x40e440` 은 LevelUp 뒤)로
+   * 성장시키므로 능력치가 같은 레벨 NPC 식((L−1) × g)보다 1레벨분 많다 [확인]. 그 성장량을 PersonProgress.growth
+   * 에 남긴다(stats.ts joinGrowth). 원작 영상 R_01 출진 창 조조 Lv3 HP 117·공격력 66 등이 이 값이다.
    */
   joinParty(personId: number, mode: number, relLevel: number): void {
     if (personId === 0xffff || personId >= 512) return;
@@ -411,7 +413,9 @@ export class GameState {
     const person = this.persons[personId];
     let classId = person?.classId ?? 0;
     if (classId <= 38) classId += level >= 30 ? 2 : level >= 15 ? 1 : 0;
-    this.personProgress.set(personId, { level, exp: 0, classId });
+    const progress: PersonProgress = { level, exp: 0, classId };
+    if (person && this.classes[person.classId]) progress.growth = joinGrowth(this.classes, person.classId, person.aptitudes, level);
+    this.personProgress.set(personId, progress);
     const cls = this.classes[classId] ?? (person ? this.classes[person.classId] : undefined);
     if (cls && this.items.length > 0) {
       const w = autoEquipFor('weapon', cls, level, this.items, true);

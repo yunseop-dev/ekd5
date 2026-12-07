@@ -6,6 +6,7 @@ import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
 import { runTurnStart } from '../battle/turnStart.js';
 import { type Direction, UnitStatus } from '../battle/types.js';
+import { addLevelGrowth, partyGrowth, rebaseGrowth } from '../battle/stats.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
@@ -386,6 +387,8 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       if (state.battle) {
         for (const u of state.battle.units) {
           if (u.personId !== person || u.status === 0) continue;
+          // 원작 LevelUp 은 장수 구조체에 n × g(현재 병과)를 더한다 — NPC 도 지금 성장량을 기준점으로 고정한 뒤 올린다.
+          if (!u.growthAnchor && state.classes[u.classId]) rebaseGrowth(u, state.classes);
           u.level = Math.min(u.level + n, 50);
           state.battle.refreshMaxHpMp(u);
           shown = u.level;
@@ -393,8 +396,16 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       }
       if (person <= 25 && !state.battle) {
         const cur = state.personProgress.get(person) ?? { level: state.personLevel(person), exp: 0 };
-        state.personProgress.set(person, { ...cur, level: Math.min(cur.level + n, 50) });
-        shown = Math.min(cur.level + n, 50);
+        const applied = Math.max(0, Math.min(n, 50 - cur.level));
+        const next = { ...cur, level: cur.level + applied };
+        const p = state.persons[person];
+        if (p && state.classes[p.classId]) {
+          // Person_LevelUp(n): 누적 성장에 applied × g(현재 병과)를 더한다(stats.ts addLevelGrowth).
+          const grown = partyGrowth(p, state.classes, cur.level, cur.growth);
+          next.growth = addLevelGrowth(grown, state.classes[cur.classId ?? p.classId], p.aptitudes, applied);
+        }
+        state.personProgress.set(person, next);
+        shown = next.level;
       }
       await renderer.showMessage(`${state.personName(person)} 레벨 ${shown}이(가) 되었다!`);
       break;

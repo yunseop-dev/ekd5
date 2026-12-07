@@ -185,7 +185,9 @@ export interface BattleUnit {
   roughMove: boolean; // 0x22 험로 이동(적로): 통과 가능한 칸 비용 1
   /**
    * 장수 자질 5종(공격·방어·정신·순발·사기 Lv1 값, 불변, phase 2a 추가). Person.aptitudes 사본 —
-   * 전투 중 레벨업으로 능력치가 바뀌어도 stats.ts cumulativeGrowth() 로 그때그때 다시 계산하기 위해 둔다.
+   * 전투 중 레벨업으로 능력치가 바뀌어도 stats.ts unitGrowth() 로 그때그때 다시 계산하기 위해 둔다.
+   * 저장값 그대로다(DATA.E5 +0x12~ 원값, 로더 `0x408fd5` 가 ×2 없이 복사). 화면에는 ×2 로 보인다
+   * (`0x40743a` 둘째 인자 1 → 값 << 1, 출진·장수 정보 대화상자 `0x45e7ba`·`0x47a60a`) — town/personSheet.ts.
    */
   aptitudes: [number, number, number, number, number];
   /** 장수 Lv1 HP/MP 기준값(불변, phase 2a 추가). Person.hpBase/mpBase 사본. */
@@ -194,6 +196,23 @@ export interface BattleUnit {
   /** 경험치(0~99, phase 2a 추가). 레벨업 대상(장수 ID 0~25)만 의미 있다(formula-notes 0.6). */
   exp: number;
   equip: EquipState;
+  /**
+   * 누적 성장의 기준점(stats.ts unitGrowth). 있으면 성장 k = growth[k] + (현재 레벨 − level) × 현재 병과의 g_k —
+   * 원작이 장수 구조체(+0x15~+0x19, +0x1c, +0x20)에 성장을 더해 두는 방식(Person_LevelUp `0x407758`)을
+   * 그대로 따른다. 동료(JOIN_PARTY `0x40c70f` 로 합류한 장수)의 출진 유닛은 늘 이 값을 가진다(합류 때 레벨 0 에서
+   * LevelUp(레벨) → L × g, 전투 시작 `0x44ed71` 은 동료를 다시 계산하지 않는다). 없으면(적·우군 NPC) 전투 시작
+   * 계산식 Person_CalcGrowth(`0x408dbd`, (L−1) × g)로 그때그때 구한다. 병과가 바뀌면 rebaseGrowth 로 다시 잡는다.
+   */
+  growthAnchor?: GrowthAnchor;
+}
+
+/** 능력치 7종(공격·방어·정신·순발·사기·HP·MP) 누적 성장량. */
+export type Growth7 = [number, number, number, number, number, number, number];
+
+/** 레벨 level 에서의 누적 성장량(BattleUnit.growthAnchor). */
+export interface GrowthAnchor {
+  level: number;
+  growth: Growth7;
 }
 
 /** 전투 전체 설정(op 0x45 BATTLE_SETUP). */

@@ -151,7 +151,7 @@ describe.skipIf(!hasDataDir)('구입/매각/장비 목록 줄·장수 정보(실
     expect(sheet.name).toBe('조조');
     expect(sheet.className).toBe('군웅');
     expect(sheet.level).toBe(s.persons[0]!.level);
-    expect(sheet.might).toBe(s.persons[0]!.aptitudes[0]);
+    expect(sheet.might).toBe(s.persons[0]!.aptitudes[0] * 2); // 화면은 저장값 × 2(0x40743a 둘째 인자 1)
     expect(sheet.weapon?.itemId).toBe(0); // 단검
     expect(sheet.maxHp).toBeGreaterThan(0);
     const withSword = personSheet(s, 0, { ...s.currentEquip(0), weaponId: 1, weaponLevel: 1 });

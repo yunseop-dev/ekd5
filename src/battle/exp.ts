@@ -79,10 +79,11 @@ export function growthPerLevelFor(cls: Class, aptitudes: readonly number[], k: n
 }
 
 /**
- * Person_LevelUp(0x407758): n = min(n, 50-Lv), Lv += n. 능력치 자체는 저장해 두지 않고
- * stats.ts cumulativeGrowth(classes, classId, aptitudes, level, k) 로 그때그때 다시 계산하므로(BattleUnit 설계,
- * types.ts 참고) 여기서는 레벨만 올리면 된다 — growthPerLevelFor 는 호출부가 "책략 습득 메시지" 등에 쓸 수
- * 있게 남겨 둔다(레벨업 자체의 수치 반영에는 쓰지 않는다).
+ * Person_LevelUp(0x407758): n = min(n, 50-Lv), Lv += n, 레벨마다 g_k(현재 병과)를 더한다. 능력치 자체는 저장해
+ * 두지 않고 stats.ts unitGrowth() 가 growthAnchor + (레벨 − 기준 레벨) × g_k(현재 병과)로 그때그때 다시 계산하므로
+ * (BattleUnit 설계, types.ts 참고) 여기서는 레벨만 올리면 된다. growthAnchor 가 없는 NPC(우군으로 나온 장수 ≤25)는
+ * Person_CalcGrowth 식으로 다시 계산된다 — 1단계 병과면 원작과 같고, 2·3단계 병과의 구간 경계에서는 차이가 날 수
+ * 있다 [단순화]. growthPerLevelFor 는 호출부가 "책략 습득 메시지" 등에 쓸 수 있게 남겨 둔다.
  */
 export function levelUp(unit: BattleUnit, n: number): number {
   const applied = Math.max(0, Math.min(n, MAX_LEVEL - unit.level));

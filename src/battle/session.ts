@@ -8,7 +8,7 @@ import { EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { buildEquipment, equipBonus } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
 import { Rng } from './rng.js';
-import { baseLevel, cumulativeGrowth, effectiveMovePower, initUnit, unitLevel } from './stats.js';
+import { baseLevel, effectiveMovePower, initUnit, unitGrowth, unitGrowth7, unitLevel } from './stats.js';
 import {
   ALLY_NPC_SLOT_END,
   type BattleSetup,
@@ -37,6 +37,12 @@ export interface PersonProgress {
   exp: number;
   /** 현재 병과(JOIN_PARTY 의 단계 올림·인수 클래스 업). 없으면 마스터 병과. */
   classId?: number;
+  /**
+   * 레벨 level 시점의 누적 성장 7종(공격·방어·정신·순발·사기·HP·MP — 원작 장수 구조체에 더해 둔 양).
+   * JOIN_PARTY 가 L × g(마스터 병과)로 시작하고, 레벨업마다 그때 병과의 g 를 더한다(stats.ts joinGrowth/
+   * addLevelGrowth). 없으면(옛 세이브) stats.ts partyGrowth 대체값을 쓴다.
+   */
+  growth?: number[];
 }
 
 /** 전투 결과(전투 상태 B+1). 0 진행, 2 승리/종료, 3 패배(map 노트 0.6). */
@@ -207,7 +213,9 @@ export class BattleSession {
     for (const u of this.units) {
       if (u.slot >= SORTIE_SLOT_END) continue;
       if (u.personId === NO_PERSON || u.personId > EXP_ELIGIBLE_MAX_ID) continue;
-      out.push([u.personId, { level: u.level, exp: u.exp, classId: u.classId }]);
+      const p: PersonProgress = { level: u.level, exp: u.exp, classId: u.classId };
+      if (u.growthAnchor && this.classes[u.classId]) p.growth = unitGrowth7(u, this.classes);
+      out.push([u.personId, p]);
     }
     return out;
   }
@@ -254,7 +262,7 @@ export class BattleSession {
       if (person && classes[person.classId]) {
         const classOverride = playerSlot && prog?.classId !== undefined && classes[prog.classId] ? prog.classId : undefined;
         const equipOverride = playerSlot ? init.playerEquip?.get(rec.personId) : undefined;
-        unit = initUnit({ slot, rec, person, classes, level, items: init.items, classIdOverride: classOverride, equipOverride });
+        unit = initUnit({ slot, rec, person, classes, level, items: init.items, classIdOverride: classOverride, equipOverride, growthOverride: prog?.growth });
         if (prog) unit.exp = prog.exp; // phase 2b: 영속화된 경험치(레벨은 이미 initUnit 에 반영됨).
       } else {
         // 마스터가 없거나(헤드리스 테스트) 병과 표가 없으면 HP/MP 를 자리표시 값으로 둔다.
@@ -331,7 +339,7 @@ export class BattleSession {
   refreshMaxHpMp(u: BattleUnit): void {
     if (u.personId === NO_PERSON || !this.classes[u.classId]) return;
     const equip = buildEquipment(u.equip, this.items);
-    const g = (k: number) => cumulativeGrowth(this.classes, u.classId, u.aptitudes, u.level, k);
+    const g = (k: number) => unitGrowth(u, this.classes, k);
     const maxHp = Math.min(u.hpBase + g(5), 500) + equipBonus(5, equip);
     const maxMp = Math.min(u.mpBase + g(6), 250) + equipBonus(6, equip);
     if (u.hp >= u.maxHp) u.hp = maxHp;
