@@ -1395,7 +1395,10 @@ export class PixiRenderer implements SceneRenderer {
   private async buildTownButton(spec: { key: string; x: number; resId: number; label: string }): Promise<Container> {
     const c = new Container();
     c.position.set(spec.x, 390);
-    const bg = new Graphics().rect(0, 0, 50, 50).fill({ color: 0x1a1a2e, alpha: 0.9 }).stroke({ color: 0xffe08a, width: 1 });
+    // 원작 버튼(대화상자 297, BS_OWNERDRAW 53×56 DLU)은 Win32 볼록 테두리 안에 그림 — 금색 테두리는 없다(영상 2385s).
+    const bg = new Graphics().rect(0, 0, 50, 50).fill(0xc0c0c0);
+    bg.moveTo(0, 49).lineTo(0, 0).lineTo(49, 0).stroke({ color: 0xffffff, width: 1, alignment: 0 });
+    bg.moveTo(49, 0).lineTo(49, 49).lineTo(0, 49).stroke({ color: 0x000000, width: 1, alignment: 0 });
     c.addChild(bg);
     const tex = await this.getButtonTexture(spec.resId);
     if (tex) {
@@ -1526,6 +1529,8 @@ export class PixiRenderer implements SceneRenderer {
         const c = this.curPalette[idx];
         return c ? (c[0] << 16) | (c[1] << 8) | c[2] : null;
       },
+      // 출진 창 파란 무늬(D37): LOGO.E5[5] 파랑 칠 [추정], 출진장수 칸 = LOGO.E5[9] 회색 무늬를 하늘색으로.
+      pattern: (k) => (k === 'blue' ? this.hudAssets.bluePattern() : this.hudAssets.pattern(9)),
     };
   }
 
