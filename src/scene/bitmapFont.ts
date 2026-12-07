@@ -294,6 +294,12 @@ export class HybridText extends Container {
     this.applyVisibility();
   }
 
+  /** 글자 색 바꾸기(비트맵·폴백 둘 다). 원작 대사창은 창마다 색이 다르다(이름 파랑·본문 검정·가운데 창 남색). */
+  setFill(color: number): void {
+    this.bmp.setFill(color);
+    this.pixi.style.fill = color;
+  }
+
   get text(): string {
     return this.pixi.text;
   }

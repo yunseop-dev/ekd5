@@ -56,7 +56,13 @@ describe.skipIf(!hasDataDir)('S_00 승리 보상금 → R_01 · 세이브', () =
     expect(battleSession).not.toBeNull();
     expect(caoLevel).toBeGreaterThanOrEqual(1);
     expect(goldAtR01).toBe(caoLevel * 100 + 700);
-    expect(renderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).startsWith(`보상금 ${caoLevel * 100 + 700}`))).toBe(true);
+    // 결과 화면(「작전 종료」 + 「보상금 %5u」, renderer.battleVictory)에 보상금이 넘어간다(D15, 영상 1051 s 「보상금 1000」).
+    expect(renderer.calls.some((c) => c.method === 'battleVictory' && c.args[0] === caoLevel * 100 + 700 && c.args[2] === false)).toBe(true);
+    // 결과 화면 → 「여기서 저장하겠습니까?」 → 다음 파일(R_01) 순서(`0x450da1`, 영상 1051 → 1053 → 1063 s).
+    const iVictory = renderer.calls.findIndex((c) => c.method === 'battleVictory');
+    const iSave = renderer.calls.findIndex((c) => c.method === 'battleSavePrompt');
+    expect(iSave).toBeGreaterThan(iVictory);
+    expect(renderer.calls.slice(iSave + 1).length).toBe(0); // 저장 묻기 뒤 곧바로 R_01 경계(onScenario 2)에서 멈췄다
 
     const slot = JSON.parse(JSON.stringify(createSaveSlot(state))) as ReturnType<typeof createSaveSlot>;
     expect(slot.gold).toBe(goldAtR01);

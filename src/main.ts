@@ -66,6 +66,11 @@ async function main(): Promise<void> {
   const saveAvailability = createSaveAvailabilityTracker(panel.hooks);
   const saveUIHandle = mountSaveUI(saveHost, state, saveAvailability, (cb) => saveAvailability.onChange(cb));
   void saveUIHandle;
+  // 승리 뒤 「여기서 저장하겠습니까?」에서 예 → 저장 패널을 연다(원작 「데이터 보존」 슬롯 창 대신).
+  renderer.onSaveRequested = () => {
+    const body = saveHost.querySelector<HTMLElement>('#save-body');
+    if (body && body.style.display === 'none') saveHost.querySelector<HTMLButtonElement>('#save-toggle')?.click();
+  };
   renderer.onUnimplemented = (op, name, at) => {
     const ul = debugHost.querySelector('#dbg-unimpl');
     if (ul) {
@@ -154,6 +159,18 @@ async function main(): Promise<void> {
       debugShowDialog: (speakerId: number | undefined, name: string, body: string) => void renderer.showDialog(speakerId, name, body),
       /** 선택지를 즉시 띄운다(Playwright 스크린샷 전용 — 실제 선택지는 전투 중 조건에서만 나온다). */
       debugShowChoice: (lines: string[]) => void renderer.showChoice(lines, 0),
+      /** 선택지 i번 줄 강조(마우스 올림과 같은 그림, 헤드리스 확인용). */
+      debugHoverChoice: (i: number) => renderer.debugHoverChoice(i),
+      /** 선택지 i번 줄을 누른다(헤드리스 진행용). */
+      debugPickChoice: (i: number) => renderer.debugPickChoice(i),
+      /** 저장 묻기 상자의 예/아니오를 누른다(헤드리스 확인용). */
+      answerSavePrompt: (yes: boolean) => renderer.debugAnswerSavePrompt(yes),
+      /** 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지. */
+      overlay: () => renderer.debugOverlay(),
+      /** 전투 결과 화면을 바로 띄운다(헤드리스 확인용 — 실제로는 BATTLE_REWARD 가 부른다). */
+      debugVictory: (gold: number) => void renderer.battleVictory(gold, [], false),
+      /** 클릭 대기 커서가 걸려 있는지. */
+      waitCursor: () => renderer.debugWaitCursor(),
     };
   }
 }

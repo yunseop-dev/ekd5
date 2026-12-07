@@ -1,6 +1,6 @@
-// 전투 시작 배너(0x5a BATTLE_START_BANNER)에 "OO 전투"가 뜨는지(과제 g5-24, ekd5-scene-notes.md 13절).
-// IMSG.E5 레코드 250+k(k=S_k.EEX)가 전투 이름이다 — direct-jump-sortie.test.ts와 같은 방식으로 각
-// 전투에 직접 점프해(마을 출진 절차 없이) 戦前処理만 돌리고 BATTLE_START_BANNER 호출 인자를 본다.
+// 전투 이름 「OO 전투」(IMSG.E5 250+k)와 0x5a 배너 글자(ekd5-scene-notes.md 13.2 — 정정: 영상 160 s / 693 s).
+// 전투 이름은 전투 진입 타이틀(battleTitleCard, `0x44f481` 돌 문양 화면)에 나오고, 0x5a BATTLE_START_BANNER(`0x44db19`)의
+// 글자는 늘 「작전개시」(문자열 `0x498a04`)다. direct-jump-sortie.test.ts와 같은 방식으로 각 전투에 직접 점프해 본다.
 import { describe, expect, it } from 'vitest';
 import { loadHexzmap } from '../../src/data/battleMap.js';
 import { NodeGameFiles } from '../../src/data/fs.js';
@@ -44,18 +44,28 @@ describe.skipIf(!hasDataDir)('전투 시작 배너 — "OO 전투" 제목(IMSG.E
     return renderer;
   }
 
-  it('S_00(k=0) 배너 = "영천 전투"', async () => {
+  it('S_00(k=0) 전투 타이틀 = "영천 전투", 0x5a 배너 = "작전개시"', async () => {
     const renderer = await runBattlePrelude(0);
+    const titles = renderer.calls.filter((c) => c.method === 'battleTitleCard');
+    expect(titles.map((c) => c.args)).toEqual([['영천 전투']]);
+    // 타이틀은 SCENE_SETUP 모드 3 의 beginBattle 바로 앞이다.
+    const iTitle = renderer.calls.findIndex((c) => c.method === 'battleTitleCard');
+    expect(renderer.calls[iTitle + 1]!.method).toBe('beginBattle');
     const banners = renderer.calls.filter((c) => c.method === 'battleStartBanner');
     expect(banners.length).toBeGreaterThan(0);
-    expect(banners[0]!.args).toEqual(['영천 전투']);
+    expect(banners[0]!.args).toEqual(['작전개시']);
   });
 
-  it('S_01(k=1) 배너 = "사수관 전투"', async () => {
+  it('S_01(k=1) 전투 타이틀 = "사수관 전투", 0x5a 배너 = "작전개시"', async () => {
     const renderer = await runBattlePrelude(1);
+    const titles = renderer.calls.filter((c) => c.method === 'battleTitleCard');
+    expect(titles.map((c) => c.args)).toEqual([['사수관 전투']]);
+    // 타이틀은 SCENE_SETUP 모드 3 의 beginBattle 바로 앞이다.
+    const iTitle = renderer.calls.findIndex((c) => c.method === 'battleTitleCard');
+    expect(renderer.calls[iTitle + 1]!.method).toBe('beginBattle');
     const banners = renderer.calls.filter((c) => c.method === 'battleStartBanner');
     expect(banners.length).toBeGreaterThan(0);
-    expect(banners[0]!.args).toEqual(['사수관 전투']);
+    expect(banners[0]!.args).toEqual(['작전개시']);
   });
 
   it('battleTitleFor: IMSG.E5 레코드가 없으면(빈 배열) 대체 문구', () => {
