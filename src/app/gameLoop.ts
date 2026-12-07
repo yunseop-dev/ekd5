@@ -151,10 +151,14 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
         hooks.onHalt?.(`${name} 실행 중 오류`);
         return;
       }
+      const won = state.battleOutcome === 'win';
       state.battleOutcome = null;
       state.battle = null;
       // RETURN_TO_GAME 뒤 전후처리가 끝난 다음 다음 시나리오를 정한다(10.0, advanceScenario 참고).
       advanceScenario(state);
+      // 이긴 전투가 끝나면 원작은 「여기서 저장하겠습니까?」를 묻는다(`0x450c43` → `0x450da1`, 영상 1053~1063 s:
+      // 결과 화면 → 저장 묻기 → 「데이터 보존」 슬롯 창 → 다음 장면 동영상). 다음 파일 시작 전 = 저장해도 되는 경계.
+      if (won) await renderer.battleSavePrompt?.();
     }
   }
 }

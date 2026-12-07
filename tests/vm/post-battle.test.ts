@@ -65,7 +65,9 @@ describe.skipIf(!hasDataDir)('S 파일 전후처리(戦後処理) — Track A 2�
     const renderer = new FakeRenderer();
     await runFile(readFile('S_06.EEX'), { state, renderer }, 'S_06.EEX');
     expect(renderer.dialogTexts.some((t) => t.includes('적을 전멸시켰다'))).toBe(true);
-    expect(renderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).includes('전리품'))).toBe(true);
+    // 보상·전리품은 결과 화면(renderer.battleVictory, `0x44d5ff`)으로 넘어간다(D15). 이 테스트는 아이템 표를 읽지 않아
+    // 전리품 이름 목록은 비어 있다 — 이름이 넘어가는지는 item-get-reward.test.ts 가 본다.
+    expect(renderer.calls.some((c) => c.method === 'battleVictory')).toBe(true);
     expect(state.flags[0]).toBe(true);
     expect(state.flags[606]).toBe(true);
     expect(state.flags[706]).toBe(true); // R_07이 읽는 분기 플래그(ekd5-scene-notes.md 추가 조사)

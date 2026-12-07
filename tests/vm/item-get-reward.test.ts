@@ -74,6 +74,7 @@ describe.skipIf(!hasDataDir)('ITEM_GET(0x3d)/BATTLE_REWARD(0x59) → 창고', ()
     const renderer = new FakeRenderer();
     await runSection([trig], { state, renderer });
     expect(bagCount(state, 29)).toBe(1);
-    expect(renderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).includes('이광궁'))).toBe(true);
+    // 결과 화면(`0x44d5ff`, renderer.battleVictory)에 전리품 이름이 넘어간다(D15).
+    expect(renderer.calls.some((c) => c.method === 'battleVictory' && (c.args[1] as string[]).includes('이광궁'))).toBe(true);
   });
 });

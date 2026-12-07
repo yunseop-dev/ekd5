@@ -3,7 +3,7 @@
 import type { BattleSession } from '../battle/session.js';
 import { UnitStatus, scriptDirToRuntime, type BattleUnit } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
-import { battleTitleFor } from '../scene/battleTitle.js';
+import { BATTLE_START_TEXT } from '../scene/turnBanner.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { GameState } from './state.js';
 import { reappearFx } from './unitPresence.js';
@@ -155,10 +155,10 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
   const s = state.battle;
   switch (op) {
     case 0x5a:
-      // BATTLE_START_BANNER(`0x44db19`): 맵 뷰(0x4be9c8)를 훑어 보이며 전투 시작 연출. 모델 변화 없음.
-      // 제목은 IMSG.E5 레코드 250+mapIndex = "OO 전투"(battleTitle.ts, scene-notes.md 13절) — 세션이 없거나
-      // IMSG.E5를 못 읽었으면 battleTitleFor가 기존 대체 문구를 돌려준다.
-      await r.battleStartBanner?.(s ? battleTitleFor(s.mapIndex, state.battleNames) : undefined);
+      // BATTLE_START_BANNER(`0x44db19`): 맵 뷰(0x4be9c8)를 어둡게 훑은 뒤 큰 글자 「작전개시」(문자열 `0x498a04`)를 20틱.
+      // 모델 변화 없음. 정정(영상 693 s): 예전엔 IMSG 250+k 「OO 전투」를 이 배너 글자로 썼지만, 원작 배너 글자는 늘
+      // 「작전개시」이고 「OO 전투」는 전투 진입 타이틀(executor SCENE_SETUP 모드 3 → battleTitleCard)에 나온다.
+      await r.battleStartBanner?.(BATTLE_START_TEXT);
       return true;
     case 0x5b: {
       if (!s) return true;
