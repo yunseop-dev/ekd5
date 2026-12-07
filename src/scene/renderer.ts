@@ -107,9 +107,9 @@ export interface SceneRenderer {
   /** 간단한 안내 메시지(참가/아이템 획득/레벨업). */
   showMessage(text: string): Promise<void>;
   /**
-   * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 전투 중 승리 목표 창(BATTLE_CONDITIONS 0x19 와 별개 — 그
-   * 본문은 보여 주지 않고 보관만 한다). 가운데 위 테두리 창, 최소 20틱(1s) 보인 뒤 클릭 또는 1s 더
-   * 지나면 닫힌다(책략 이름 자막 `0x431c4c` 와 같은 타이밍 규칙). 전투 밖에서는 호출되지 않는다(executor.ts).
+   * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 전투 중 승리 목표 화면(BATTLE_CONDITIONS 0x19 와 별개 — 그
+   * 본문은 보여 주지 않고 보관만 한다). 테두리 상자가 아니라 맵을 어둡게 하고 왼쪽 위 「승리조건」 + 큰 글자 본문 +
+   * 「제한 턴 수」(turnBanner.ts conditionsPlan, 영상 491~495 s). 전투 밖에서는 호출되지 않는다(executor.ts).
    */
   showConditionsWindow(text: string): Promise<void>;
 
@@ -192,9 +192,27 @@ export interface SceneRenderer {
   battleWeatherChanged?(change: WeatherChange): Promise<void>;
   /** 목표 지역 표시(0x5b SHOW_TARGET_AREA)/지우기(0x6a, area=null). 모델은 session.targetArea(battleMiscOps.ts). 선택 구현. */
   battleTargetArea?(area: TargetArea | null): void;
-  /** 전투 시작 배너(0x5a BATTLE_START_BANNER, 0x44db19). title은 battleTitle.ts가 IMSG.E5에서 찾은
-   * "OO 전투"(예: 사수관 전투) — 없으면(IMSG.E5 못 읽음) 안 넘어온다. 선택 구현. */
-  battleStartBanner?(title?: string): Promise<void>;
+  /** 전투 시작 배너(0x5a BATTLE_START_BANNER, `0x44db19`). 글자는 늘 「작전개시」(문자열 `0x498a04`, turnBanner.ts
+   * BATTLE_START_TEXT — 영상 693 s). 전투 이름은 이 배너가 아니라 battleTitleCard 에 나온다. 선택 구현. */
+  battleStartBanner?(text?: string): Promise<void>;
+  /**
+   * 전투 진입 타이틀(`0x44f481`): 돌 문양(LOGO.E5[4]) 위 「OO 전투」(IMSG 250+k). 戦前処理의 SCENE_SETUP 모드 3(beginBattle)
+   * 직전에 불린다(영상 160~161.5 s). 선택 구현.
+   */
+  battleTitleCard?(title: string): Promise<void>;
+  /**
+   * 턴 배너(`0x44cc86`): 'player' = 「아군 차례 / 제 N턴」(마지막 턴 「마지막 차례」), 'enemy' = 「적군 차례」. 우군 페이즈는
+   * 부르지 않는다. executor.runBattleSection 이 그 페이즈의 트리거 검사 **전에** 부른다(영상 339 s → 341 s). turn 은 0부터.
+   * 선택 구현.
+   */
+  battleTurnBanner?(kind: 'player' | 'enemy', turn: number, limit: number): Promise<void>;
+  /**
+   * 전투 결과 화면(BATTLE_REWARD 0x59 → `0x44d5ff`): 「작전 종료」 + 「보상금 %5u」(final 이면 「전작전 종료」 +
+   * 「Congratulations!」). loot = 전리품 이름. 없으면 executor 가 showMessage 로 대신한다. 선택 구현.
+   */
+  battleVictory?(gold: number, loot: string[], final: boolean): Promise<void>;
+  /** 이긴 전투 파일이 끝난 뒤 「여기서 저장하겠습니까?」(`0x450da1`). 예면 저장 창을 연다. 선택 구현. */
+  battleSavePrompt?(): Promise<void>;
   /**
    * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
    * 모델(경험치)은 VM 이 이미 바꿨다 — 'end' 의 exp 는 표시용.

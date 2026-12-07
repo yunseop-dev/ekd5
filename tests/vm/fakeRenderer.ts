@@ -246,8 +246,21 @@ export class FakeRenderer implements SceneRenderer {
   async battleScrollTo(x: number, y: number): Promise<void> {
     this.log('battleScrollTo', [x, y]);
   }
-  async battleStartBanner(title?: string): Promise<void> {
-    this.log('battleStartBanner', [title]);
+  async battleStartBanner(text?: string): Promise<void> {
+    this.log('battleStartBanner', [text]);
+  }
+  async battleTitleCard(title: string): Promise<void> {
+    this.log('battleTitleCard', [title]);
+  }
+  /** 턴 배너(kind, 0부터 센 턴, 제한 턴). */
+  async battleTurnBanner(kind: 'player' | 'enemy', turn: number, limit: number): Promise<void> {
+    this.log('battleTurnBanner', [kind, turn, limit]);
+  }
+  async battleVictory(gold: number, loot: string[], final: boolean): Promise<void> {
+    this.log('battleVictory', [gold, loot, final]);
+  }
+  async battleSavePrompt(): Promise<void> {
+    this.log('battleSavePrompt', []);
   }
   async battleUnitAnim(slot: number, anim: number): Promise<void> {
     this.log('battleUnitAnim', [slot, anim]);

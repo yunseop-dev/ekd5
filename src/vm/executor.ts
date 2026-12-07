@@ -20,6 +20,8 @@ import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 import { grantItem } from '../town/inventory.js';
 import { battleRewardGold, battleRewardItemLevel } from '../town/shop.js';
+import { battleTitleFor } from '../scene/battleTitle.js';
+import { isFinalReward } from '../scene/victoryScreen.js';
 
 /** 마을 자유 행동(`ユーザーやりとり`) 섹션이 입력 대기 상태일 때 디버거/UI에 보이는 요약. */
 export interface FreeRoamWaitInfo {
@@ -260,7 +262,11 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
         // 맵 번호 = tag21(58개 전투 모두 파일 번호와 같다, map 노트 2.2).
         const k = a(4) === 0xffff ? 0 : a(4);
         const session = finalizeBattle(state, k);
-        if (session) await renderer.beginBattle(session);
+        if (session) {
+          // 전투 준비(`0x44f481`)가 맵을 읽는 동안 돌 문양 타이틀 「OO 전투」(IMSG 250+k)를 보인다(영상 160 s, D09).
+          await renderer.battleTitleCard?.(battleTitleFor(session.mapIndex, state.battleNames));
+          await renderer.beginBattle(session);
+        }
       }
       await renderer.sceneSetup(mode, [a(1), a(2), a(3), a(4)]);
       break;
@@ -350,13 +356,13 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
     case 0x3b: {
       // JOIN_PARTY(장수, 모드 tag14: 0 합류 / 0xFF 이탈, 상대 레벨 tag62) — 레벨·장비 규칙은 state.joinParty(0x40c70f).
       const person = a(0);
-      const wasMember = state.partyMembers.has(person);
       const opt = (i: number, dflt: number) => {
         const x = args[i];
         return x === undefined ? dflt : Array.isArray(x) && x[0] === 'omit' ? 0xffff : a(i);
       };
       state.joinParty(person, opt(1, 0), opt(2, 0));
-      if (!wasMember && state.partyMembers.has(person)) await renderer.showMessage(`${state.personName(person)}이(가) 참가했습니다.`);
+      // 원작 핸들러 `0x416d15` 는 전투가 아닐 때 `0x40c70f`(합류 처리)만 부르고 아무 글자도 띄우지 않는다 — EKD5.EXE 에
+      // 「참가했습니다」 문자열 자체가 없다(D07, 영상 23~25 s 새 게임 직후 메시지 없음). 예전 안내 메시지는 지웠다.
       break;
     }
     case 0x3d: {
@@ -478,9 +484,15 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
         grantItem(state, itemId, 1, level);
         if (item?.name) names.push(item.name);
       }
-      // 원작은 전투 결과 창(`0x44d5ff`)에 「전리품」 목록과 「보상금 %5u」를 함께 그린다.
-      const loot = gotAny ? (names.length > 0 ? `\n전리품을 손에 넣었다! (${names.join(', ')})` : '\n전리품을 손에 넣었다!') : '';
-      await renderer.showMessage(`보상금 ${gold}${loot}`);
+      // 원작은 전투 결과 화면(`0x418f1d` → `0x44d5ff`)에 「작전 종료」 + 「보상금 %5u」 + 「전리품」을 그린다(D15, 영상 1051 s).
+      // 마지막 인자 tag38 이 켜진 전투는 「전작전 종료」 + 「Congratulations!」(victoryScreen.ts). renderer 가 결과 화면을
+      // 못 그리면 예전 안내 메시지로 대신한다.
+      if (renderer.battleVictory) {
+        await renderer.battleVictory(gold, names, isFinalReward(args.length > 7 ? a(7) : 0));
+      } else {
+        const loot = gotAny ? (names.length > 0 ? `\n전리품을 손에 넣었다! (${names.join(', ')})` : '\n전리품을 손에 넣었다!') : '';
+        await renderer.showMessage(`보상금 ${gold}${loot}`);
+      }
       break;
     }
     case 0x22:
@@ -717,6 +729,9 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       const wx = turnStartWeather(session);
       if (wx?.kindChanged) await renderer.battleWeatherChanged?.(wx);
       session.startPhase(0);
+      // Battle_OneTurn(`0x450dd9`): 턴 표시(`0x47850d`) → 배너 「아군 차례 / 제 N턴」(`0x44cc86`) → B.phase = 0 → 트리거 검사.
+      // 배너가 그 턴 트리거(2턴 불·주작·튜토리얼 등)보다 먼저다(D13, 영상 339 s 배너 → 341 s 유비 대사).
+      await renderer.battleTurnBanner?.('player', session.turn, session.setup.turnLimit);
       await check();
       if (ended()) break;
       // 아군 페이즈 시작: 슬롯 0~34 턴 시작 처리(상태 회복·증감 감쇠·독·지형 회복, map 노트 0.6 / formula 0.7).
@@ -729,6 +744,8 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       await renderer.runBattleAiPhase('ally', session, controls);
       if (ended()) break;
       session.startPhase(2);
+      // AI_Phases(`0x4508a8`) k=1: 배너 「적군 차례」 → B.phase = 2 → 트리거 검사(D14, 영상 279 s 배너 → 281 s 유비 등장).
+      await renderer.battleTurnBanner?.('enemy', session.turn, session.setup.turnLimit);
       await check();
       if (ended()) break;
       runTurnStart(session, 'enemy'); // 적군 페이즈 시작: 슬롯 35~114 턴 시작 처리
