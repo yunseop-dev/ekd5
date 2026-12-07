@@ -1,11 +1,11 @@
 // 전투 중 파생 능력치(장비 보정 + 증감 버프 + 상한). 근거: formula-notes 0.3.
-// stats.ts 의 cumulativeGrowth() 를 그대로 재사용해 "자질 + 누적 성장"(= 원작 person+0x15~+0x19 현재값)을
+// stats.ts 의 unitGrowth() 를 그대로 재사용해 "자질 + 누적 성장"(= 원작 person+0x15~+0x19 현재값)을
 // 구하고, 여기에 장비 보정(items.ts)·버프 배율·상한을 씌운다. BattleUnit.level/classId 가 전투 중 바뀌어도
 // (레벨업·클래스업) 다시 부르기만 하면 되므로 캐시하지 않는다.
 import type { Class, Item, MoveRow } from '../data/master.js';
 import { INVALID_FAMILY, familyOf } from './family.js';
 import { type Equipment, buildEquipment, equipBonus } from './items.js';
-import { cumulativeGrowth } from './stats.js';
+import { unitGrowth } from './stats.js';
 import type { BattleUnit } from './types.js';
 
 /** Stat_ApplyBuff(0x4416ad): lvl>=4 → v*12/10, lvl<=2 → v*7/10(모두 버림), 3 → v. */
@@ -36,7 +36,7 @@ export interface CombatStats {
  */
 export function computeCombatStats(unit: BattleUnit, classes: readonly Class[], items: readonly Item[]): CombatStats {
   const equipment = buildEquipment(unit.equip, items);
-  const g = (k: number): number => cumulativeGrowth(classes, unit.classId, unit.aptitudes, unit.level, k);
+  const g = (k: number): number => unitGrowth(unit, classes, k);
   const base = (k: number, cap: number): number => Math.min(unit.aptitudes[k]! + g(k) + equipBonus(k, equipment), cap);
   const atkBase = base(0, 400);
   const defBase = base(1, 400);

@@ -1,7 +1,7 @@
 // 마을 대화상자(출진 236·구입 327·장비 328)의 「장수 정보」 칸에 들어갈 값 묶음. 순수 함수 — 화면은 scene/town/*.ts.
 // 능력치 계산은 전투와 같은 규칙(battle/stats.ts 누적 성장 + battle/items.ts 장비 보정)을 쓴다.
 import { buildEquipment, equipBonus } from '../battle/items.js';
-import { statsAtLevel } from '../battle/stats.js';
+import { partyGrowth, statsFromGrowth } from '../battle/stats.js';
 import type { EquipState } from '../battle/types.js';
 import type { PersonEquip } from '../vm/state.js';
 import type { GameState } from '../vm/state.js';
@@ -29,8 +29,11 @@ export interface PersonSheet {
   level: number;
   exp: number;
   /**
-   * 자질 5종. 마스터 +0x12~+0x16 순서가 무력·통솔·지력·민첩·운이다 — 공격(0)·방어(1)·정신(2)·순발(3)·사기(4) 성장의
-   * 바탕이 되는 순서(formula-notes 0.3, battle/items.ts 열매 대응) [추정: 이름 대응].
+   * 자질 5종(화면 값 = 저장값 × 2). 마스터 +0x12~+0x16 순서가 무력·통솔·지력·민첩·운이다 — 공격(0)·방어(1)·정신(2)·
+   * 순발(3)·사기(4) 성장의 바탕이 되는 순서(formula-notes 0.3, battle/items.ts 열매 대응) [추정: 이름 대응].
+   * 원작은 저장값(조조 41/49/46/40/42)을 계산·등급에 그대로 쓰고, 대화상자에 그릴 때만 Person_GetAptitude(k, 1)
+   * (`0x40743a`, 둘째 인자 ≠ 0 → 값 << 1)로 두 배 해서 보여 준다(`0x45e7ba`·`0x47a60a` 가 push 1) [확인].
+   * 원작 영상 R_01 출진 창: 조조 무력 82·지력 92·통솔력 98·민첩성 80·운 84.
    */
   might: number;
   intellect: number;
@@ -74,7 +77,11 @@ export function personSheet(state: GameState, personId: number, equipOverride?: 
   const eq = equipOverride ?? state.currentEquip(personId);
   const equipment = buildEquipment(toEquipState(eq), state.items);
   const a = person?.aptitudes ?? [0, 0, 0, 0, 0];
-  const lv = person && state.classes.length > 0 ? statsAtLevel(person, state.classes, classId, level) : { stats5: [0, 0, 0, 0, 0], maxHp: 0, maxMp: 0 };
+  // 능력치 = 자질 + 동료 누적 성장(합류 L × g + 이후 레벨업, PersonProgress.growth) — 전투 출진 유닛과 같은 값
+  // (battle/stats.ts initUnit 의 아군 슬롯 growthAnchor).
+  const growth = person && state.classes.length > 0 ? partyGrowth(person, state.classes, level, state.personProgress.get(personId)?.growth) : null;
+  const lv = person && growth ? statsFromGrowth(person, growth) : { stats5: [0, 0, 0, 0, 0], maxHp: 0, maxMp: 0 };
+  const shown = (v: number): number => v * 2;
   const stat = (k: number, cap: number): number => Math.min(lv.stats5[k]! + equipBonus(k, equipment), cap);
   const cls = state.classes[classId];
   const slot = (id: number, level: number, exp: number | undefined): EquipSlotView | null => (id >= 0 ? { itemId: id, level: Math.max(1, level), exp: exp ?? 0 } : null);
@@ -85,11 +92,11 @@ export function personSheet(state: GameState, personId: number, equipOverride?: 
     className: CLASS_NAMES[classId] ?? '',
     level,
     exp,
-    might: a[0],
-    command: a[1],
-    intellect: a[2],
-    agility: a[3],
-    luck: a[4],
+    might: shown(a[0]),
+    command: shown(a[1]),
+    intellect: shown(a[2]),
+    agility: shown(a[3]),
+    luck: shown(a[4]),
     maxHp: Math.min(lv.maxHp + equipBonus(5, equipment), 500),
     maxMp: Math.min(lv.maxMp + equipBonus(6, equipment), 250),
     atk: stat(0, 400),
