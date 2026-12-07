@@ -36,8 +36,26 @@ function checkerTexture(rgb: number): Texture {
   return new Texture({ source: new BufferImageSource({ resource: px, width: 2, height: 2, scaleMode: 'nearest' }) });
 }
 
-/** 그림자 두 겹 + 본 글자를 담은 컨테이너. align/top 은 OverlayText 규칙(CLIENT_* 사각형 기준). */
-export function shadowText(item: OverlayText, pal: RGB[]): Container {
+/** 글자 사각형(캔버스 좌표). 기본값은 turnBanner.ts 의 원래 가정(0,0)-(CLIENT_W,CLIENT_H) — 화면 전체를 쓰는
+ * 장 화면(battleTitleCard.ts)·전투 타이틀 카드는 이 기본값을 그대로 쓴다. 전투 맵 위 연출(MapOverlay)은 실제 맵 뷰
+ * 사각형(hooks.view())을 넘겨 그 사각형 기준으로 그린다 — HUD 틀이 맵 뷰를 옮기거나 줄여도 글자가 같이 따라간다. */
+export interface TextRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const DEFAULT_RECT: TextRect = { x: 0, y: 0, w: CLIENT_W, h: CLIENT_H };
+
+/** 글자 하나의 draw 위치(순수). item.top 은 rect 위쪽 기준, rect 아래쪽은 항상 rect.y + rect.h(OverlayText 규칙). */
+export function textPosition(item: OverlayText, rect: TextRect, offset: number): { x: number; y: number } {
+  if (item.align === 'center') return { x: rect.x + rect.w / 2 + offset, y: rect.y + (item.top + rect.h) / 2 + offset };
+  return { x: rect.x + 4 + offset, y: rect.y + item.top + offset };
+}
+
+/** 그림자 두 겹 + 본 글자를 담은 컨테이너. align/top 은 OverlayText 규칙(rect 사각형 기준, 기본은 CLIENT_* 전체 화면). */
+export function shadowText(item: OverlayText, pal: RGB[], rect: TextRect = DEFAULT_RECT): Container {
   const c = new Container();
   const offsets = [2, 1, 0];
   item.colors.forEach((color, i) => {
@@ -47,12 +65,9 @@ export function shadowText(item: OverlayText, pal: RGB[]): Container {
       style: new TextStyle({ fill: hex(pal[color]), fontFamily: BIG_FONT, fontSize: item.size, fontWeight: 'bold', letterSpacing: Math.round(item.size * 0.15) }),
     });
     const d = offsets[i]!;
-    if (item.align === 'center') {
-      t.anchor.set(0.5);
-      t.position.set(CLIENT_W / 2 + d, (item.top + CLIENT_H) / 2 + d);
-    } else {
-      t.position.set(4 + d, item.top + d);
-    }
+    const p = textPosition(item, rect, d);
+    if (item.align === 'center') t.anchor.set(0.5);
+    t.position.set(p.x, p.y);
     c.addChild(t);
   });
   return c;
@@ -134,7 +149,7 @@ export class MapOverlay {
             await this.tint(st.color, st.sweep);
             break;
           case 'text':
-            this.textLayer.addChild(shadowText(st.item, this.hooks.palette()));
+            this.textLayer.addChild(shadowText(st.item, this.hooks.palette(), this.hooks.view()));
             break;
           case 'wait':
             await this.hooks.sleep(st.ms);
