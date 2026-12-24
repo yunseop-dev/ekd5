@@ -164,6 +164,7 @@ describe('화면 계획(duelPlan.ts)', () => {
     expect(drawX(0, { file: 'atk', frame: 8, flip: false })).toBe(8);
     expect(drawX(600, { file: 'mov', frame: 8, flip: false })).toBe(632 - 96 - 1);
     expect(balloonPages('a\nb\nc\nd')).toEqual([['a', 'b', 'c'], ['d']]);
+    expect(balloonPages('a\nb\nc\n')).toEqual([['a', 'b', 'c']]);
   });
 });
 

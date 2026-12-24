@@ -19,7 +19,7 @@ import type { UnitFxStep } from '../../src/scene/renderer.js';
 import { presentStrikeWindup, strikeReactionSe } from '../../src/vm/attackFx.js';
 import { checkBattleTriggers, runSection } from '../../src/vm/executor.js';
 import { setImsg } from '../../src/vm/imsgStore.js';
-import { itemGetCaption } from '../../src/vm/itemGetFx.js';
+import { itemGetCaption } from '../../src/vm/josa.js';
 import { GameState } from '../../src/vm/state.js';
 import { isRiseAppear, withdrawZeroHpWithFx } from '../../src/vm/unitPresence.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';

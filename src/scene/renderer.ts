@@ -105,7 +105,8 @@ export interface SceneRenderer {
   /** CHOICE(0x12): 줄 목록, 화자 ID. 선택된 0-based 인덱스를 돌려준다. */
   showChoice(lines: string[], speakerId: number): Promise<number>;
   /** 간단한 안내 메시지(참가/아이템 획득/레벨업). */
-  showMessage(text: string): Promise<void>;
+  /** strip = 원작 `0x431c4c` 모드 2 의 화면 위 양피지 띠(아이템 획득·레벨업). 없으면 일반 안내 자막. */
+  showMessage(text: string, opts?: { strip?: boolean }): Promise<void>;
   /**
    * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 전투 중 승리 목표 화면(BATTLE_CONDITIONS 0x19 와 별개 — 그
    * 본문은 보여 주지 않고 보관만 한다). 테두리 상자가 아니라 맵을 어둡게 하고 왼쪽 위 「승리조건」 + 큰 글자 본문 +

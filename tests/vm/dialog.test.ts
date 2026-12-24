@@ -36,6 +36,12 @@ describe('paginateDialogBody(0x42fa65 Dialog_Show 페이지 넘김, 사용자 �
   it('빈 본문은 빈 페이지 1장', () => {
     expect(paginateDialogBody('', 3)).toEqual(['']);
   });
+
+  it('끝의 줄바꿈은 빈 쪽을 만들지 않는다(R_02 병사 대사, 영상 1257 s)', () => {
+    expect(paginateDialogBody('예.\n현재 동맹군은 낙양을 향한 진군을\n재개했다는 보고입니다.\n', 3)).toHaveLength(1);
+    expect(paginateDialogBody('한\n\n', 3)).toEqual(['한']);
+    expect(paginateDialogBody('\n', 3)).toEqual(['']);
+  });
 });
 
 describe.skipIf(!hasDataDir)('실제 R_01.EEX 「황제 폐위」 대사(사용자 보고 14)', () => {

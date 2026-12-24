@@ -11,6 +11,7 @@ import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip 
 import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
 import { presentBattleItemGet } from './itemGetFx.js';
+import { itemGetCaption, levelUpCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
 import { rememberActor } from './unitRefs.js';
 import { turnStartWeather } from '../battle/weather.js';
@@ -379,7 +380,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       const itemId = args.length > 0 ? a(0) : undefined;
       const name = itemId !== undefined ? state.items[itemId]?.name : undefined;
       if (itemId !== undefined) grantItem(state, itemId, 1);
-      await renderer.showMessage(name ? `${name}을(를) 손에 넣었습니다!` : '아이템을 손에 넣었습니다!');
+      await renderer.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!', { strip: true });
       break;
     }
     case 0x39: {
@@ -413,7 +414,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
         state.personProgress.set(person, next);
         shown = next.level;
       }
-      await renderer.showMessage(`${state.personName(person)} 레벨 ${shown}이(가) 되었다!`);
+      await renderer.showMessage(levelUpCaption(state.personName(person), shown), { strip: true });
       break;
     }
     case 0x06: {
