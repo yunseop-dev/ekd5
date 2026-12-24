@@ -40,7 +40,7 @@ describe('createSaveAvailabilityTracker', () => {
     expect(t.safe).toBe(true);
     t.hooks.onBattle?.({} as never, null);
     expect(t.safe).toBe(true);
-    expect(t.reason).toBe('전투 중(불러오면 이 전투를 처음부터 다시 시작)');
+    expect(t.reason).toBe('전투 중');
     t.hooks.onBattle?.(null, null);
     expect(t.safe).toBe(false);
     expect(t.reason).toBe('장면 진행 중');
@@ -59,6 +59,19 @@ describe('createSaveAvailabilityTracker', () => {
     t.hooks.onInstr?.([0, 0x08, []]); // SET_GAME_MODE(0) — 출진 확정 트리거의 첫 명령
     expect(t.safe).toBe(false);
     expect(t.reason).toBe('장면 진행 중');
+  });
+
+  it('[B15] 승리 뒤 저장 묻기(onSavePoint)는 안전 지점이고, 끝나면 다시 내려간다', () => {
+    const t = createSaveAvailabilityTracker({});
+    t.hooks.onScenario?.(3, 'S_01.EEX');
+    t.hooks.onInstr?.([0, 0, []]);
+    expect(t.safe).toBe(false);
+    t.hooks.onSavePoint?.({ battleTitle: '사수관 전투' });
+    expect(t.safe).toBe(true);
+    expect(t.savePoint).toEqual({ battleTitle: '사수관 전투' });
+    t.hooks.onSavePoint?.(null);
+    expect(t.safe).toBe(false);
+    expect(t.savePoint).toBeNull();
   });
 
   it('onHalt는 항상 safe=true(게임이 멈췄으니 되돌릴 상태가 없음)', () => {

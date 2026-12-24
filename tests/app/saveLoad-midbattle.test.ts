@@ -1,0 +1,142 @@
+// 전투 중 저장·복원(D-T1)과 승리 뒤 저장 묻기(B15). 실제 S_01(사수관)을 gameLoop 로 돌린다.
+import { describe, expect, it } from 'vitest';
+import { runGameLoop } from '../../src/app/gameLoop.js';
+import { createSaveAvailabilityTracker } from '../../src/app/saveAvailability.js';
+import { createSaveContext, type SaveViewSource } from '../../src/app/saveContext.js';
+import { deserializeGameState, type SaveSlot } from '../../src/app/saveData.js';
+import { MemoryStorage, loadSlot } from '../../src/app/saveStorage.js';
+import { runAiPhase } from '../../src/battle/battleActions.js';
+import type { BattleSession } from '../../src/battle/session.js';
+import { NodeGameFiles, type GameFiles } from '../../src/data/fs.js';
+import type { BattlePhaseControls } from '../../src/vm/executor.js';
+import { captureBattle } from '../../src/vm/battleSnapshot.js';
+import { GameState } from '../../src/vm/state.js';
+import { DATA_DIR, hasDataDir } from '../helpers.js';
+import { FakeRenderer, type FakeRendererOptions } from '../vm/fakeRenderer.js';
+
+class StopAt implements GameFiles {
+  readonly reads: string[] = [];
+  private readonly inner = new NodeGameFiles(DATA_DIR);
+  private readonly stopName: string;
+  constructor(stopName: string) {
+    this.stopName = stopName;
+  }
+  async read(name: string): Promise<Uint8Array> {
+    this.reads.push(name.toUpperCase());
+    if (name.toUpperCase() === this.stopName) throw new Error(`테스트: ${this.stopName} 에서 멈춤`);
+    return this.inner.read(name);
+  }
+}
+
+const view: SaveViewSource = {
+  sceneLabels: () => ({ left: '조조 거병', right: '사수관 조조군 본진' }),
+  captureBattleView: () => ({ scroll: { x: 48, y: 96 }, personGfx: [], bgm: 3, labels: { left: '조조 거병', right: '사수관 조조군 본진' } }),
+  modeInput: () => ({ playerInput: true }),
+};
+
+const aiDriver: NonNullable<FakeRendererOptions['battleAiDriver']> = async (session, kind, controls) => {
+  await runAiPhase(session, kind, {
+    onUnitActed: async () => {
+      if (!controls.ended) await controls.unitActionDone();
+    },
+  });
+};
+
+/** 비교용: 화면 상태를 뺀 전투 전체. */
+const dump = (s: BattleSession) => captureBattle(s, 3, null);
+
+describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
+  it('2턴 조작 대기에서 저장하면 그 자리(턴·유닛·RNG·플래그)부터 이어지고, 이어진 결과가 원래 진행과 같다', async () => {
+    const storage = new MemoryStorage();
+    const state = new GameState();
+    state.nextBattleSeed = 0x1234;
+    const tracker = createSaveAvailabilityTracker({});
+    const context = createSaveContext(state, tracker, view, storage);
+    let atSave: ReturnType<typeof dump> | null = null;
+    let next: ReturnType<typeof dump> | null = null;
+    const renderer = new FakeRenderer({
+      battleAiDriver: aiDriver,
+      battleDriver: async (session, controls: BattlePhaseControls) => {
+        if (state.scenarioN !== 3) return controls.forceOutcome('win');
+        if (session.turn === 1) {
+          // 유닛 하나를 행동 끝으로 만든 뒤 저장한다 — 행동 끝 비트가 남아야 한다.
+          const u = session.controllableUnits()[0]!;
+          session.markActionDone(u.slot);
+          await controls.unitActionDone(u.slot);
+          expect(context.canSave()).toBe(true);
+          expect(context.save(2)).toBe(true);
+          atSave = dump(session);
+        } else if (session.turn === 2) {
+          next = dump(session);
+          controls.forceOutcome('win');
+        }
+      },
+    });
+    await runGameLoop(new StopAt('R_02.EEX'), renderer, state, tracker.hooks);
+    expect(atSave).not.toBeNull();
+    expect(next).not.toBeNull();
+
+    const slot = JSON.parse(JSON.stringify(loadSlot(2, storage))) as SaveSlot;
+    expect(slot.fileLabel).toBe('S_01.EEX');
+    expect(slot.title).toBe('조조 거병 - 사수관 전투 - (제 2턴)');
+    expect(slot.level).toBeGreaterThanOrEqual(1);
+
+    const loaded = new GameState();
+    deserializeGameState(slot.gameState, loaded);
+    loaded.battleResume = slot.battle!;
+    let resumedAt: ReturnType<typeof dump> | null = null;
+    let resumedNext: ReturnType<typeof dump> | null = null;
+    const resumed = new FakeRenderer({
+      battleAiDriver: aiDriver,
+      battleDriver: async (session, controls) => {
+        if (session.turn === 1) {
+          resumedAt = dump(session);
+          expect(session.itemBag).toBe(loaded.itemBag);
+        } else {
+          resumedNext = dump(session);
+          controls.forceOutcome('win');
+        }
+      },
+    });
+    const files = new StopAt('R_02.EEX');
+    await runGameLoop(files, resumed, loaded, {});
+
+    expect(files.reads.filter((n) => n.endsWith('.EEX'))).toEqual(['S_01.EEX', 'R_02.EEX']);
+    expect(resumedAt).toEqual(atSave);
+    expect(resumedNext).toEqual(next);
+    expect(loaded.battleResume).toBeNull();
+    const methods = resumed.calls.map((c) => c.method);
+    // 저장한 자리부터라 첫 아군 차례 앞에 턴 배너·챕터 화면이 없다.
+    const firstPhase = methods.indexOf('runBattlePlayerPhase');
+    expect(methods.slice(0, firstPhase)).not.toContain('battleTurnBanner');
+    expect(methods).not.toContain('chapterScreen');
+    expect(methods).toContain('beginBattle');
+  }, 60_000);
+
+  it('[B15] 승리 뒤 저장 묻기 동안 다음 파일을 열지 않고, 저장하면 다음 시나리오에서 이어진다', async () => {
+    const storage = new MemoryStorage();
+    const state = new GameState();
+    state.scenarioN = 3;
+    const tracker = createSaveAvailabilityTracker({});
+    const context = createSaveContext(state, tracker, view, storage);
+    const files = new StopAt('R_02.EEX');
+    const renderer = new FakeRenderer({});
+    let checked = false;
+    renderer.battleSavePrompt = async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      expect(files.reads).not.toContain('R_02.EEX');
+      expect(context.canSave()).toBe(true);
+      expect(context.save(3)).toBe(true);
+      checked = true;
+    };
+    await runGameLoop(files, renderer, state, tracker.hooks);
+
+    expect(checked).toBe(true);
+    expect(files.reads).toContain('R_02.EEX');
+    const slot = loadSlot(3, storage)!;
+    expect(slot.scenarioN).toBe(4);
+    expect(slot.fileLabel).toBe('R_02.EEX');
+    expect(slot.battle).toBeUndefined();
+    expect(slot.title).toBe('조조 거병 - 사수관 전투 - 전투 종료');
+  }, 30_000);
+});

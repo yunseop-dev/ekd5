@@ -24,6 +24,16 @@ function of(s: BattleSession): Refs {
   return r;
 }
 
+export type UnitRefsSnapshot = Refs;
+
+/** 전투 중 저장(vm/battleSnapshot.ts)용. */
+export function snapshotUnitRefs(s: BattleSession): UnitRefsSnapshot {
+  return { ...of(s) };
+}
+export function restoreUnitRefs(s: BattleSession, snapshot: UnitRefsSnapshot): void {
+  refs.set(s, { ...snapshot });
+}
+
 /** 조건이 특수값(0x400~0x402)으로 유닛을 맞췄다. */
 export function rememberMatchedUnit(s: BattleSession, personId: number): void {
   of(s).matched = personId;

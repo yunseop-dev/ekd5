@@ -1,9 +1,10 @@
-// 게임 중 저장 패널(원작 "파일 > 저장" 메뉴에 해당, ekd5-scene-notes.md 9.0). 10슬롯, localStorage +
+// 캔버스 밖 개발·관리용 저장 패널. 게임 안의 「파일 > 저장」·툴바는 원작 모양 창(scene/saveDialog.ts)을 연다 — 이 패널은
+// 내보내기·가져오기·삭제와 「불러오기」에 쓴다. 10슬롯, localStorage +
 // 내보내기(파일 다운로드)/가져오기. 불러오기는 시작 화면의 "이어하기"에서만 한다(startScreen.ts) —
 // 실행 중인 게임 루프를 안전하게 중단할 방법이 없어, 불러오기는 늘 "새로고침 → 이어하기"로 유도한다
 // (아래 "새로고침해서 불러오기" 버튼).
-import type { GameState } from '../vm/state.js';
-import { createSaveSlot, type SaveSlot } from './saveData.js';
+import type { SaveSlot } from './saveData.js';
+import type { SaveContext } from './saveContext.js';
 import type { SaveAvailability } from './saveAvailability.js';
 import { SAVE_SLOT_COUNT, deleteSlot, exportSlotToBlob, importSlotFromFile, loadSlots, saveSlot } from './saveStorage.js';
 
@@ -29,7 +30,7 @@ export interface SaveUIHandle {
 
 /** 저장 패널을 마운트한다. availability는 "지금 저장해도 되는지"를 보여주는 읽기 전용 소스
  * (saveAvailability.ts의 createSaveAvailabilityTracker()가 돌려준 객체 + onChange). */
-export function mountSaveUI(root: HTMLElement, state: GameState, availability: SaveAvailability, onAvailabilityChange: (cb: (a: SaveAvailability) => void) => void): SaveUIHandle {
+export function mountSaveUI(root: HTMLElement, context: SaveContext, availability: SaveAvailability, onAvailabilityChange: (cb: (a: SaveAvailability) => void) => void): SaveUIHandle {
   const el = document.createElement('div');
   el.className = 'ekd5-save-panel';
   el.innerHTML = `
@@ -63,14 +64,7 @@ export function mountSaveUI(root: HTMLElement, state: GameState, availability: S
   let importTargetIndex = 0;
 
   function render(): void {
-    // 전투 중 저장(과제 g5-26 보강)은 safe=true지만 reason에 "불러오면 처음부터 다시 시작"이 담겨 있다 —
-    // 그 경우에만 상태줄에 덧붙여 사용자가 알고 저장하게 한다(다른 안전 상태는 reason이 UI 문구로 어색해
-    // 그대로 보여주지 않는다, saveAvailability.ts).
-    statusEl.textContent = availability.safe
-      ? availability.reason.includes('전투 중')
-        ? `지금 저장할 수 있음 — ${availability.reason}`
-        : '지금 저장할 수 있음'
-      : `지금은 저장할 수 없음 — ${availability.reason}`;
+    statusEl.textContent = context.canSave() ? '지금 저장할 수 있음' : `지금은 저장할 수 없음 — ${availability.reason}`;
     slotsEl.innerHTML = '';
     const slots = loadSlots();
     for (let i = 0; i < SAVE_SLOT_COUNT; i++) {
@@ -85,11 +79,11 @@ export function mountSaveUI(root: HTMLElement, state: GameState, availability: S
         <button data-act="delete" data-idx="${i}" ${slot ? '' : 'disabled'}>삭제</button>
       `;
       const saveBtn = row.querySelector<HTMLButtonElement>('[data-act="save"]')!;
-      saveBtn.disabled = !availability.safe;
+      saveBtn.disabled = !context.canSave();
       saveBtn.addEventListener('click', () => {
-        if (!availability.safe) return;
+        if (!context.canSave()) return;
         if (slot && !confirm(`슬롯 ${i}을 덮어쓸까요?\n기존: ${slotSummary(slot)}`)) return;
-        const newSlot = createSaveSlot(state);
+        const newSlot = context.makeSlot();
         const ok = saveSlot(i, newSlot);
         statusEl.textContent = ok ? `슬롯 ${i}에 저장했습니다.` : '저장 실패 — 브라우저 저장소를 쓸 수 없습니다(프라이빗 모드/용량 초과 등).';
         render();
