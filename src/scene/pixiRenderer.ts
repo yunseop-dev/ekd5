@@ -3481,6 +3481,7 @@ export class PixiRenderer implements SceneRenderer {
             return v ? this.battleUnitTexture(spriteSet(unitGfx(v.personId, v.classId), v.faction), 6) : null;
           },
           itemIcon: (id, size) => this.townItemIcon(id, size),
+          hitAreaImage: async (n) => load(await this.files.read('HITAREA.E5'))[n] ?? null,
         },
         (sl) => {
           const v = s.units[sl];

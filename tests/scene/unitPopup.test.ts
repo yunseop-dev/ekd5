@@ -84,11 +84,12 @@ describe('장수 정보(대화상자 166) 데이터', () => {
     expect(d.equip[1]!.effects[0]).toBe('방어력 +10');
     expect(d.weaponAttr).toBe('검');
   });
-  it('적군은 Exp 칸이 비고 소지금 0', () => {
+  it('적군도 Exp n/100 을 그리고, 소지금 칸은 조조(장수 0)만(영상 1787s, 0x47ab78)', () => {
     const s = session00();
     const d = generalInfoData(s.units[35]!, s, new GameState());
-    expect(d.exp).toBeNull();
-    expect(d.gold).toBe(0);
+    expect(d.exp).toBe(s.units[35]!.exp);
+    expect(d.gold).toBeNull();
+    expect(generalInfoData(s.units[0]!, s, new GameState()).gold).toBe(0);
     expect(d.belong).toBe('【적군】');
   });
   it('상태 글자: 상태이상 이름, 없으면 「정상」', () => {

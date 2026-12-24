@@ -8,13 +8,14 @@ import { attackCells } from '../../battle/attackRange.js';
 import { computeCombatStats } from '../../battle/combatStats.js';
 import { equipEffectValue } from '../../battle/items.js';
 import type { BattleSession } from '../../battle/session.js';
-import { AILMENT_NAMES, Faction, type BattleUnit } from '../../battle/types.js';
+import { AILMENT_NAMES, type BattleUnit } from '../../battle/types.js';
 import { CLASS_NAMES } from '../../town/personSheet.js';
 import { itemAttrName } from '../../town/shop.js';
 import type { GameState } from '../../vm/state.js';
 import { buildUnitInfo, personBiography } from '../unitInfoView.js';
 import { equipEffectLines } from '../town/personPanel.js';
 import { C, bar, button, dx, dy, groupBox, label, makeWindow, sunken, textWidth } from '../town/winKit.js';
+import { aptitudeRows, classDescription, classGradeRows, HIT_COLORS, hitAreaFromImage, hitAreaPixels, hitAreaRuns, type HitColor, lastGeneralInfoTab, rememberGeneralInfoTab } from './generalInfoModel.js';
 import { tacticEffectName } from './menus.js';
 
 export const GENERAL_TABS = ['장수열전', '부대특성', '능력', '장비', '책략'] as const;
@@ -29,10 +30,12 @@ export interface GeneralInfoData {
   personId: number;
   name: string;
   belong: string;
-  gold: number;
+  /** 소지금 칸: 원작은 장수 번호 0(조조)일 때만 보인다(`0x47ab78` → ShowWindow 1323·1074) [확인]. 그 밖은 null(칸 숨김). */
+  gold: number | null;
   className: string;
   level: number;
-  exp: number | null;
+  /** 원작은 적·우군도 「Exp n/100」을 그린다(영상 1787s 여포 「0/100」). */
+  exp: number;
   hp: number;
   maxHp: number;
   mp: number;
@@ -47,6 +50,9 @@ export interface GeneralInfoData {
   /** 부대특성 쪽 「무기: 보검」「방어구: 갑옷」(속성 이름, 0x93cd4~ 표). */
   weaponAttr: string;
   armorAttr: string;
+  /** 부대특성: 등급 표(공격력·정신력·방어력·순발·사기 S~C + 이동력)와 병과 설명(IMSG 350+병과). */
+  grades: { label: string; value: string }[];
+  classDescription: string | null;
 }
 
 /** 원작 상태 칸: 상태이상이 없으면 「정상」. */
@@ -82,10 +88,10 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
     personId: unit.personId,
     name: info.name,
     belong: `【${info.side}】`,
-    gold: unit.faction === Faction.Player ? state.gold : 0,
+    gold: unit.personId === 0 ? state.gold : null,
     className: CLASS_NAMES[unit.classId] ?? '',
     level: unit.level,
-    exp: unit.faction === Faction.Player ? unit.exp : null,
+    exp: unit.exp,
     hp: unit.hp,
     maxHp: unit.maxHp,
     mp: unit.mp,
@@ -99,6 +105,8 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
     attackPattern: weaponPattern,
     weaponAttr: attr(eq.weaponId),
     armorAttr: attr(eq.armorId),
+    grades: classGradeRows(session.getClasses()[unit.classId]),
+    classDescription: classDescription(state.imsg, unit.classId),
   };
 }
 
@@ -123,13 +131,17 @@ export interface GeneralInfoHost {
   faceTexture(personId: number): Texture | undefined;
   unitTexture(slot: number): Texture | null;
   itemIcon(itemId: number, size: 16 | 32): Promise<Texture | null>;
+  /** HITAREA.E5 n번 그림(64×64 팔레트 번호). 없으면 칸 규칙(hitAreaPixels)으로 그린다. */
+  hitAreaImage?(pattern: number): Promise<ArrayLike<number> | null>;
 }
 
 /**
  * 장수 정보 창을 연다. order = 앞/다음 장수로 넘길 슬롯 순서. 닫히면 resolve.
- * 창은 맵 오른쪽(영상 711s: 클라이언트 x 333~612, y 71~403)에 뜬다.
+ * 창은 맵 오른쪽(영상 711s: 클라이언트 x 333~612, y 71~403)에 뜬다. 원작 리소스 위치는 (360, 10) DLU 라 처음엔 오른쪽 끝에
+ * 걸쳐 뜨고(영상 1784s), 1787s 의 가운데 왼쪽 위치는 방송자가 끌어 옮긴 것이다(1784s→1785s) — 여기는 끌기가 없어 화면 안에 둔다.
+ * initialTab 기본값 = 마지막으로 고른 탭(generalInfoModel.ts lastGeneralInfoTab, 처음엔 「능력」).
  */
-export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) => GeneralInfoData | null, order: number[], startSlot: number, initialTab = 2): Promise<void> {
+export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) => GeneralInfoData | null, order: number[], startSlot: number, initialTab = lastGeneralInfoTab()): Promise<void> {
   return new Promise((resolve) => {
     let idx = Math.max(0, order.indexOf(startSlot));
     let tab = initialTab;
@@ -161,15 +173,17 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
         b.addChild(sp);
       }
       b.addChild(label(d.name, dx(45), dy(9)), label(d.belong, dx(45), dy(21)));
-      groupBox(b, dx(45), dy(36), dx(35), dy(20), '소지금');
-      b.addChild(label(String(d.gold), dx(46), dy(45), { align: 'right', w: dx(29) }));
+      if (d.gold !== null) {
+        groupBox(b, dx(45), dy(36), dx(35), dy(20), '소지금');
+        b.addChild(label(String(d.gold), dx(46), dy(45), { align: 'right', w: dx(29) }));
+      }
       groupBox(b, dx(2), dy(62), dx(77), dy(41), '부대 속성');
       b.addChild(label(d.className, dx(6), dy(76)));
       b.addChild(label('Lv', dx(8), dy(89)), label(String(d.level), dx(18), dy(89)));
       b.addChild(label('Exp', dx(30), dy(89)));
       const eb = new Graphics();
       sunken(eb, dx(44), dy(88), dx(31), dy(9), C.window);
-      b.addChild(eb, label(d.exp === null ? '--' : `${d.exp}/100`, dx(44), dy(88) + 1, { align: 'right', w: dx(31) - 3, size: 11 }));
+      b.addChild(eb, label(`${d.exp}/100`, dx(44), dy(88) + 1, { align: 'right', w: dx(31) - 3, size: 11 }));
       groupBox(b, dx(2), dy(107), dx(77), dy(78), '상태');
       b.addChild(label('HP', dx(6), dy(118)), label('MP', dx(6), dy(131)));
       bar(b, dx(18), dy(117), dx(57), dy(9), d.maxHp > 0 ? d.hp / d.maxHp : 0, 0x20c030);
@@ -182,6 +196,7 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
       // 탭(1029: 82,3,99,182) 두 줄.
       drawTabs(b, tab, (t) => {
         tab = t;
+        rememberGeneralInfoTab(t);
         draw();
       });
       const page = new Container();
@@ -247,16 +262,9 @@ function drawTabs(b: Container, active: number, onPick: (t: number) => void): vo
 
 function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: number): void {
   if (tab === 0) {
-    // 205 장수열전: 기본 능력(무력·지력·통솔력 / 민첩성·운) + 열전 글.
+    // 205 장수열전: 기본 능력(무력·지력·통솔 / 민첩·운, 저장값 × 2) + 열전 글.
     groupBox(p, dx(1), dy(4), dx(94), dy(45), '기본 능력');
-    const apt: [string, number, number, number][] = [
-      ['무력', d.aptitudes[0], 7, 14],
-      ['지력', d.aptitudes[2], 7, 25],
-      ['통솔력', d.aptitudes[1], 7, 36],
-      ['민첩성', d.aptitudes[3], 53, 14],
-      ['운', d.aptitudes[4], 53, 25],
-    ];
-    for (const [n, v, x, y] of apt) p.addChild(label(n, dx(x), dy(y)), label(String(v), dx(x + 24), dy(y), { align: 'right', w: dx(11) }));
+    for (const r of aptitudeRows(d.aptitudes)) p.addChild(label(r.label, dx(r.x), dy(r.y)), label(String(r.value), dx(r.x + 24), dy(r.y), { align: 'right', w: dx(11) }));
     const sb = new Graphics();
     sunken(sb, dx(1), dy(52), dx(94), dy(100));
     p.addChild(sb);
@@ -266,7 +274,7 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
     return;
   }
   if (tab === 1) {
-    // 284 부대특성: 유닛 그림·병과·공격 범위(7×7 격자 근사).
+    // 284 부대특성: 유닛 그림·병과·무기/방어구 속성·등급 표·공격 범위 그림·병과 설명.
     const ug = new Graphics();
     sunken(ug, dx(2), dy(1), dx(32), dy(36), 0x406040);
     p.addChild(ug);
@@ -279,15 +287,37 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
     p.addChild(label(d.className, dx(36), dy(3)));
     p.addChild(label(`무기: ${d.weaponAttr}`, dx(36), dy(15)));
     p.addChild(label(`방어구: ${d.armorAttr}`, dx(36), dy(25)));
+    // 등급 칸(리소스 284: 라벨 3,40~ / 값 29,40~ 10 DLU 간격, 값은 가운데 맞춤 SS_CENTER).
+    d.grades.forEach((r, k) => p.addChild(label(r.label, dx(3), dy(40 + 10 * k)), label(r.value, dx(29), dy(40 + 10 * k), { align: 'center', w: dx(8) })));
     p.addChild(label('공격 범위', dx(39), dy(41), { align: 'center', w: dx(56) }));
+    // 공격 범위 그림(1449: 50,51,44,45 SS_SUNKEN 안에 64×64 HITAREA 그림을 가운데).
     const gx = dx(50);
     const gy = dy(51);
-    const cell = 9;
     const gg = new Graphics();
-    sunken(gg, gx, gy, cell * 7 + 2, cell * 7 + 2, 0x202020);
-    for (const c of attackCells(d.attackPattern, 3, 3, 7, 7)) gg.rect(gx + 1 + c.x * cell, gy + 1 + c.y * cell, cell - 1, cell - 1).fill(0xd02020);
-    gg.rect(gx + 1 + 3 * cell, gy + 1 + 3 * cell, cell - 1, cell - 1).fill(0x2050f0);
+    sunken(gg, gx, gy, dx(44), dy(45), C.face);
     p.addChild(gg);
+    const ox = gx + Math.round((dx(44) - 64) / 2);
+    const oy = gy + Math.round((dy(45) - 64) / 2);
+    const pic = new Graphics();
+    const paint = (px: readonly HitColor[]): void => {
+      pic.clear();
+      for (const r of hitAreaRuns(px, 64)) pic.rect(ox + r.x, oy + r.y, r.w, 1).fill(HIT_COLORS[r.color]);
+    };
+    paint(hitAreaPixels(attackCells(d.attackPattern, 3, 3, 7, 7)));
+    p.addChild(pic);
+    void host
+      .hitAreaImage?.(d.attackPattern)
+      .then((img) => {
+        if (img && !pic.destroyed) paint(hitAreaFromImage(img));
+      })
+      .catch(() => undefined);
+    // 병과 설명(1446: 1,102,94,50 SS_SUNKEN, `0x40c3b6`).
+    const db = new Graphics();
+    sunken(db, dx(1), dy(102), dx(94), dy(50));
+    p.addChild(db);
+    // 원작 칸(50 DLU)엔 다섯 줄이 들어간다(영상 1791s) — 한 줄 13px 로 맞춘다.
+    const lines = wrapByWidth(d.classDescription ?? '', dx(94) - 8).slice(0, Math.floor((dy(50) - 4) / 13));
+    lines.forEach((l, i) => p.addChild(label(l, dx(1) + 4, dy(102) + 2 + i * 13, { size: 12 })));
     return;
   }
   if (tab === 2) {
