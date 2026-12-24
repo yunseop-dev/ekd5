@@ -4,8 +4,11 @@
 // 굳히고, 전투 루프(runBattleSection)와 화면(SceneRenderer.runBattlePlayerPhase 등)이 이 객체 하나를 함께 본다.
 import type { BattleGrid } from '../data/battleMap.js';
 import type { Class, Item, MoveRow, Person, Tactic } from '../data/master.js';
+import { attackCells } from './attackRange.js';
+import { computeCombatStats } from './combatStats.js';
 import { EXP_ELIGIBLE_MAX_ID } from './exp.js';
-import { buildEquipment, equipBonus } from './items.js';
+import { familyOf, isRangedFamily } from './family.js';
+import { buildEquipment, equipBonus, equipEffectValue } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
 import { Rng } from './rng.js';
 import { baseLevel, effectiveMovePower, initUnit, unitGrowth, unitGrowth7, unitLevel } from './stats.js';
@@ -393,11 +396,43 @@ export class BattleSession {
     return countUnits(this.units, factionFilter, rect);
   }
 
-  /** 두 유닛(지정)이 맵 위에서 상하좌우로 붙어 있는가(0x45cfc3). */
-  isAdjacent(refA: number, refB: number): boolean {
-    const as = this.onMapUnitsMatching(refA);
-    const bs = this.onMapUnitsMatching(refB);
-    return as.some((a) => bs.some((b) => a.slot !== b.slot && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1));
+  /**
+   * COND_ADJACENT(A, B, 태그38)(`0x45cfc3`, 호출 `0x413f0a`). 원작은 A 의 주변 **8칸**(표 `0x498778`: 상·우·하·좌 + 대각선
+   * 4칸, `0x437b95`)을 훑는다 — 예전 재구현은 상하좌우만 봐서 S_01 화웅이 대각선에서 정보를 쳐도 「내 이름은 화웅!」
+   * (플래그 41)이 열리지 않았다(2026-12 정정).
+   * - B 가 그룹 지정(≥ 0x200: 0x400 누구나·0x401 아군 아무나·0x402 적군 아무나)이면 8칸 안에 맞는 유닛이 있으면 참
+   *   (`0x45d36a`, 셋째 인자는 보지 않는다).
+   * - 둘 다 장수 지정이면 8칸 안에 B 가 있고, 셋째 인자 ≠ 0 이면 그대로 참. 셋째 인자 = 0 이면 **서로의 공격 범위 안**
+   *   이어야 참(`0x45d2a1(A,B) && 0x45d2a1(B,A)`) — 일기토 트리거가 이 형태다. 그 검사에서 궁병·궁기병·포차 계열
+   *   (`0x407bc0` = 2·4·5)은 공격 범위를 주변 8칸(패턴 1)으로 본다.
+   * 두 유닛 모두 맵 위(상태 2)·HP > 0 이어야 한다(`0x428200`·`0x4069d0`).
+   */
+  isAdjacent(refA: number, refB: number, plain = 1): boolean {
+    const alive = (u: BattleUnit) => u.hp > 0;
+    const as = this.onMapUnitsMatching(refA).filter(alive);
+    const bs = this.onMapUnitsMatching(refB).filter(alive);
+    const groupB = refB >= 0x200;
+    const near = (a: BattleUnit, b: BattleUnit) => a.slot !== b.slot && Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) === 1;
+    return as.some((a) =>
+      bs.some((b) => {
+        if (!near(a, b)) return false;
+        if (groupB || plain !== 0) return true;
+        return this.canReachForAdjacency(a, b) && this.canReachForAdjacency(b, a);
+      }),
+    );
+  }
+
+  /** `0x45d2a1(A, B)`: B 가 A 의 공격 범위(0x441a1f, 원거리 계열은 패턴 1) 안에 있는가. */
+  private canReachForAdjacency(a: BattleUnit, b: BattleUnit): boolean {
+    const g = this.grid;
+    if (!g) return false;
+    let pattern: number;
+    if (isRangedFamily(familyOf(a.classId))) pattern = 1;
+    else {
+      const equip = computeCombatStats(a, this.getClasses(), this.getItems()).equipment;
+      pattern = equipEffectValue(0x2a, equip) ?? this.getClasses()[a.classId]?.attackRange ?? 11;
+    }
+    return attackCells(pattern, a.x, a.y, g.w, g.h).some((c) => c.x === b.x && c.y === b.y);
   }
 
   /** 플레이어가 조작할 수 있는(맵 위, AI 7, 행동 전) 유닛. */

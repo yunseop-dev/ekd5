@@ -65,21 +65,51 @@ describe('AI 모드 2(제자리 공격만)', () => {
   });
 });
 
-describe('AI 모드 0(이동 범위 안에서 공격할 수 있을 때만 이동) — 스크립트 모드 3·4 가 내부 모드 0으로 바뀐다(types.ts SCRIPT_AI_TO_INTERNAL)', () => {
+describe('스크립트 AI 0 → 내부 3(`0x43d39e`): 이동 범위 안에서 칠 수 있을 때만 움직여 공격, 아니면 제자리', () => {
   it('이동 범위 안에 적이 있으면 다가가 공격', () => {
     // 이동력4, 공격범위(패턴1=주변8칸) — (5,5)에서 2칸 이동하면 (5,3)의 적과 인접 가능.
-    const s = makeSession({ playerXY: [5, 5], enemyXY: [5, 2], aiMode: 3 });
+    const s = makeSession({ playerXY: [5, 5], enemyXY: [5, 2], aiMode: 0 });
     const enemy = s.unitOfPerson(1)!;
     const plan = planAiAction(s, enemy.slot, RNG);
     expect(plan.action).toBe('attack');
     expect(plan.targetSlot).toBe(0);
   });
-  it('이동 범위 밖이면 제자리 대기', () => {
-    const s = makeSession({ playerXY: [0, 0], enemyXY: [9, 9], aiMode: 3 });
+  it('이동 범위 밖이면 제자리 대기(가장 가까운 적을 쫓지 않는다 — S_02 호로관 C07)', () => {
+    const s = makeSession({ playerXY: [0, 0], enemyXY: [9, 9], aiMode: 0 });
     const enemy = s.unitOfPerson(1)!;
     const plan = planAiAction(s, enemy.slot, RNG);
     expect(plan.action).toBe('wait');
     expect(plan.moveTo).toBeNull();
+  });
+});
+
+describe('스크립트 AI 3·4 → 내부 0(`0x43d0c4`): 목표 유닛/좌표 쪽으로 이동, 도중 공격', () => {
+  it('3: 목표 장수 쪽으로 다가간다(공격 기회 없음)', () => {
+    const s = makeSession({ playerXY: [0, 0], enemyXY: [9, 9], aiMode: 3, w: 20, h: 20 });
+    const enemy = s.unitOfPerson(1)!;
+    enemy.aiTargetPerson = 0; // 플레이어 장수
+    const plan = planAiAction(s, enemy.slot, RNG);
+    expect(plan.action).toBe('wait');
+    expect(plan.moveTo).not.toBeNull();
+    expect(plan.moveTo!.x + plan.moveTo!.y).toBeLessThan(18);
+  });
+  it('4: 목표 좌표 쪽으로 다가간다(적과 반대 방향이어도)', () => {
+    const s = makeSession({ playerXY: [0, 0], enemyXY: [9, 9], aiMode: 4, w: 20, h: 20 });
+    const enemy = s.unitOfPerson(1)!;
+    enemy.aiTargetPerson = 0xffff;
+    enemy.aiTargetX = 19;
+    enemy.aiTargetY = 19;
+    const plan = planAiAction(s, enemy.slot, RNG);
+    expect(plan.moveTo).not.toBeNull();
+    expect(plan.moveTo!.x + plan.moveTo!.y).toBeGreaterThan(18);
+  });
+  it('공격할 수 있으면 공격', () => {
+    const s = makeSession({ playerXY: [5, 5], enemyXY: [5, 2], aiMode: 4 });
+    const enemy = s.unitOfPerson(1)!;
+    enemy.aiTargetPerson = 0xffff;
+    enemy.aiTargetX = 9;
+    enemy.aiTargetY = 0;
+    expect(planAiAction(s, enemy.slot, RNG).action).toBe('attack');
   });
 });
 
@@ -121,5 +151,30 @@ describe('혼란 상태면 AI 루틴을 건너뛴다(0.11)', () => {
     enemy.ailments |= 0x08;
     const plan = planAiAction(s, enemy.slot, RNG);
     expect(plan).toEqual({ moveTo: null, action: 'wait', targetSlot: null });
+  });
+});
+
+describe('모드 전환(`0x43cea4` 목표 소실 → 1, `0x4423b3` 목표 좌표 도착 → 3)', () => {
+  it('목표 유닛이 맵에 없으면 목표를 지우고 내부 1', async () => {
+    const { dropLostAiTarget } = await import('../../src/battle/ai.js');
+    const s = makeSession({ playerXY: [0, 0], enemyXY: [9, 9], aiMode: 3 });
+    const enemy = s.unitOfPerson(1)!;
+    enemy.aiTargetPerson = 77; // 없는 장수
+    dropLostAiTarget(s, enemy);
+    expect(enemy.aiMode).toBe(1);
+    expect(enemy.aiTargetPerson).toBe(0xffff);
+  });
+  it('목표 좌표에 도착하면 내부 3', async () => {
+    const { arriveAtAiTarget } = await import('../../src/battle/ai.js');
+    const s = makeSession({ playerXY: [0, 0], enemyXY: [9, 9], aiMode: 6 });
+    const enemy = s.unitOfPerson(1)!;
+    enemy.aiTargetPerson = 0xffff;
+    enemy.aiTargetX = 8;
+    enemy.aiTargetY = 9;
+    arriveAtAiTarget(enemy);
+    expect(enemy.aiMode).toBe(4);
+    enemy.x = 8;
+    arriveAtAiTarget(enemy);
+    expect(enemy.aiMode).toBe(3);
   });
 });

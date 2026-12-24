@@ -3,7 +3,7 @@
 // "상태를 바꾸지 않는다"는 설계와 달리, 여기는 "실행기" 자리다.
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
 import { familyOf, isMageFamily } from './family.js';
-import { planAiAction } from './ai.js';
+import { arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
 import { resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
 import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
@@ -336,6 +336,7 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
   for (const slot of order) {
     const unit = session.units[slot]!;
     if (unit.status !== UnitStatus.OnMap || unit.actionDone) continue; // 사이에 죽었거나 이미 끝남
+    dropLostAiTarget(session, unit);
     const plan = planAiAction(session, slot, session.rng);
     await hooks.onBeforeAct?.(slot);
     if (plan.moveTo && (plan.moveTo.x !== unit.x || plan.moveTo.y !== unit.y)) {
@@ -347,6 +348,7 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
       await hooks.onMove?.(slot, path);
       session.applyMove(slot, path);
     }
+    arriveAtAiTarget(unit);
     if (plan.action === 'attack' && plan.targetSlot !== null) {
       await hooks.onBeforeAttack?.(slot, plan.targetSlot);
       const result = resolveAttack(session, slot, plan.targetSlot, session.rng);

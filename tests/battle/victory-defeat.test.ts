@@ -193,6 +193,9 @@ describe('전투 조건(합성 세션)', () => {
 
     expect(await ev(I(0x2e, [[2, 0], [2, 146], [38, 1]]))).toBe(false); // (2,2)-(4,2) 거리 2
     s.applyMove(s.unitOfPerson(0)!.slot, [{ x: 2, y: 2 }, { x: 3, y: 2 }]);
+    // 0x45cfc3 은 두 유닛 모두 HP > 0 이어야 참(`0x4069d0`) — 위에서 146 의 HP 를 0 으로 만들었으니 거짓.
+    expect(await ev(I(0x2e, [[2, 0], [2, 146], [38, 1]]))).toBe(false);
+    s.unitOfPerson(146)!.hp = 10;
     expect(await ev(I(0x2e, [[2, 0], [2, 146], [38, 1]]))).toBe(true);
     expect(s.unitOfPerson(0)!.dir).toBe(1); // 오른쪽으로 걸었다
   });
