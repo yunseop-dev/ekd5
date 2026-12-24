@@ -53,6 +53,8 @@ export const LIST_COLUMNS = {
 } as const satisfies Record<string, readonly ColumnKind[]>;
 
 export const GRAY = 0x808080;
+/** 구입 목록 「장비」 칸의 × 색(영상 12s·1630s: 빨간 ×) [확인: 영상]. */
+export const RED = 0xff0000;
 
 export interface ItemRow {
   itemId: number;
@@ -63,6 +65,8 @@ export interface ItemRow {
   gray: boolean[];
   /** 이 줄로 동작(구입·매각·장비)을 할 수 있는가. */
   enabled: boolean;
+  /** 「장비」 칸이 있는 목록에서 고른 장수가 장비할 수 있는가(×면 false). */
+  equipOk?: boolean;
 }
 
 /** 파티 전체가 장비 중인 이 아이템 수(「총수」 = 창고 + 장비 중, `0x469642`). */
@@ -121,6 +125,7 @@ function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number,
 /**
  * 구입 목록(지금 장의 상점 표). tab 0 = 무기상, 1 = 도구상. personId 는 「장비」 칸(○/×)을 판정할 장수.
  * 금이 모자라면 가격 칸이 회색(`0x469aab` 소지금 < 가격 → 회색 글자) [확인].
+ * 고른 장수가 장비할 수 없는 줄은 줄 전체가 회색(× 만 빨강) [확인: 영상 12s 단창·반궁, 1630s].
  */
 export function buyRows(state: GameState, tab: 0 | 1, personId: number): ItemRow[] {
   const stock = shopStock(state.shops, state.scenarioN);
@@ -132,11 +137,12 @@ export function buyRows(state: GameState, tab: 0 | 1, personId: number): ItemRow
     .map((id) => {
       const item = state.items[id]!;
       const price = buyPrice(item);
-      const equipOk = state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
+      // 도구상 탭은 장수 칸이 꺼져 있어(D-S6) 장수별 판정을 하지 않는다.
+      const equipOk = tab === 0 && state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
       const cells = cellsFor(state, cols, id, 1, { equipOk, price });
       const affordable = price !== null && state.gold >= price;
-      const gray = cols.map((c) => (c === 'price' && !affordable) || (c === 'equip' && !equipOk));
-      return { itemId: id, level: 1, cells, gray, enabled: affordable };
+      const gray = cols.map((c) => (c === 'price' && !affordable) || !equipOk);
+      return { itemId: id, level: 1, cells, gray, enabled: affordable, equipOk };
     });
 }
 

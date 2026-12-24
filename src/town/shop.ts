@@ -26,6 +26,86 @@ export function shopStock(shops: readonly Shop[], scenarioN: number): ShopStock 
   return { weapons: [...shop.weapons], tools: [...shop.tools] };
 }
 
+/**
+ * 장(章)의 담당 장수 두 명(상점 표 머리 4B, 블록2 레코드 +0·+2 의 16비트 값) [확인]:
+ * 로더 `0x40e13c` 가 레코드 +0..1 → 런타임 +0, +2..3 → 런타임 +4 로 펼친다.
+ * - merchant(런타임 +4, `0x463c00`): 구입·매각 첫 클릭 대사의 대답 장수, 구입·매각 확인 말풍선의 얼굴(`0x46a601`).
+ * - storekeeper(런타임 +0, `0x41c700`): 장비 첫 클릭 대사의 대답 장수, 「창고가 꽉 차 있습니다.」 말풍선(`0x46a551`).
+ * 실데이터: R_01 merchant 11(이전)·storekeeper 10(악진), R_02 merchant 10(악진) — 영상 27s(이전 얼굴)·1627s(악진 대답)와 같다.
+ */
+export function shopKeepers(shops: readonly Shop[], scenarioN: number): { merchant: number; storekeeper: number } | null {
+  const shop = shops[shopIndexFor(scenarioN)];
+  if (!shop) return null;
+  const [a, b, c, d] = shop.header;
+  return { merchant: c | (d << 8), storekeeper: a | (b << 8) };
+}
+
+/** 마을 버튼판의 구입·매각·장비 첫 클릭 대사 종류. */
+export type TownOrderKind = 'buy' | 'sell' | 'equip';
+
+/**
+ * 첫 클릭 대사(`0x41bd57`~`0x41bef4`) [확인]: 조조(장수 0) 「%s, 물자를 조달하라!」(0x495674) → 담당 장수 「예!」(0x49568c).
+ * 매각 「%s, 물자를 매각하라!」(0x495658), 장비 「%s, 창고를 열어라!」(0x495690). %s = 담당 장수 이름.
+ */
+export const TOWN_ORDER_TEXT: Record<TownOrderKind, string> = {
+  buy: '%s, 물자를 조달하라!',
+  sell: '%s, 물자를 매각하라!',
+  equip: '%s, 창고를 열어라!',
+};
+
+export interface TownOrderLine {
+  speakerId: number;
+  text: string;
+}
+
+/**
+ * 버튼별 「처음 한 번」 표시(전역 0x4a16cc 매각 / 0x4a16c8 구입 / 0x4a16c4 장비) [확인]:
+ * 버튼판을 띄울 때(`0x41c2b2` TownPanel_Show) 셋 다 1 로 켜고, 대사를 한 번 보이면 그 버튼만 0 으로 끈다.
+ * 원작은 조조 액터가 마을에 있을 때만(`0x4291c3`) 대사를 보인다 — 재구현은 그 검사를 생략한다 [미확인: 조조 없는 마을].
+ */
+export class TownOrderFlags {
+  private pending = new Set<TownOrderKind>();
+
+  /** 버튼판 표시(TownPanel_Show) 때 호출. */
+  reset(): void {
+    this.pending = new Set<TownOrderKind>(['buy', 'sell', 'equip']);
+  }
+
+  /**
+   * 이 버튼의 첫 클릭이면 보일 대사 두 줄(조조 → 담당 장수)을 돌려주고 표시를 끈다. 이미 보였거나 담당 장수가 없으면 [].
+   * nameOf = 장수 이름(표시용).
+   */
+  take(kind: TownOrderKind, shops: readonly Shop[], scenarioN: number, nameOf: (id: number) => string): TownOrderLine[] {
+    if (!this.pending.has(kind)) return [];
+    this.pending.delete(kind);
+    const keepers = shopKeepers(shops, scenarioN);
+    if (!keepers) return [];
+    const who = kind === 'equip' ? keepers.storekeeper : keepers.merchant;
+    return [
+      { speakerId: 0, text: TOWN_ORDER_TEXT[kind].replace('%s', nameOf(who)) },
+      { speakerId: who, text: '예!' },
+    ];
+  }
+}
+
+/** 이름 뒤 보조사(`0x40e9c8(이름, 1)`): 받침 있으면 「은」, 없으면 「는」, 한글이 아니면 「은(는)」 [추정: 모드 2(을/를)와 같은 규칙]. */
+export function topicParticle(name: string): string {
+  const last = name.charCodeAt(name.length - 1);
+  if (last >= 0xac00 && last <= 0xd7a3) return (last - 0xac00) % 28 === 0 ? '는' : '은';
+  return '은(는)';
+}
+
+/**
+ * 구입 확인 말풍선 문구 [확인: EXE 문자열]:
+ * - 도구(수량 입력과 함께, 수량이 바뀔 때마다 다시 씀) "%s%s %d개로 금 %d 입니다.\n구입해도 좋습니까?"(0x48fde0, `0x46febf`)
+ * - 무기·방어구·보조구 "%s%s 금 %d 입니다.\n구입해도 좋습니까?"(0x48fdb8, `0x46a5c6`)
+ */
+export function buyConfirmText(itemName: string, unitPrice: number, qty: number | null): string {
+  const p = topicParticle(itemName);
+  if (qty === null) return `${itemName}${p} 금 ${unitPrice} 입니다.\n구입해도 좋습니까?`;
+  return `${itemName}${p} ${qty}개로 금 ${unitPrice * qty} 입니다.\n구입해도 좋습니까?`;
+}
+
 /** 지금 상점에서 이 아이템을 살 수 있는가. */
 export function inStock(shops: readonly Shop[], scenarioN: number, itemId: number): boolean {
   const s = shopStock(shops, scenarioN);
