@@ -36,6 +36,22 @@ export function drawBlueLabel(g: Graphics, x: number, y: number, w: number, h: n
   g.moveTo(x + w - 1, y).lineTo(x + w - 1, y + h - 1).lineTo(x, y + h - 1).stroke({ color: LIGHT, width: 1, alignment: 0 });
 }
 
+/** 빈 SS_SUNKEN 칸(버튼 면 색 + 왼쪽·위 어두운 선, 오른쪽·아래 밝은 선). */
+export function drawSunkenCell(g: Graphics, x: number, y: number, w: number, h: number): void {
+  g.rect(x, y, w, h).fill(FACE);
+  g.moveTo(x, y + h - 1).lineTo(x, y).lineTo(x + w - 1, y).stroke({ color: SHADOW, width: 1, alignment: 0 });
+  g.moveTo(x + w - 1, y).lineTo(x + w - 1, y + h - 1).lineTo(x, y + h - 1).stroke({ color: LIGHT, width: 1, alignment: 0 });
+}
+
+/** 전투 띠가 비어 있을 때 보이는 칸: 전투 이름·턴 라벨 자리 + 날씨 그림 자리(216×50, 오른쪽 위) [근사: 영상 1686 s]. */
+export function battleEmptyCells(): { x: number; y: number; w: number; h: number }[] {
+  return [
+    { x: 33, y: 35, w: 160, h: 18 },
+    { x: 240, y: 35, w: 128, h: 18 },
+    { x: 640 - 216 - 2, y: 2, w: 216, h: 50 },
+  ];
+}
+
 function spacedText(s: string): string {
   // 원작 라벨은 한 칸씩 띄어 쓴 굴림체(「영천 전투」 → 「영 천  전 투」처럼 보인다).
   return s;
@@ -229,9 +245,14 @@ export class FrameView {
 
   private drawBattleLabels(): void {
     const g = new Graphics();
-    drawBlueLabel(g, 33, 35, 160, 18);
-    drawBlueLabel(g, 240, 35, 128, 18);
-    g.rect(241, 36, 5, 16).fill(0xd01010);
+    if (this.battleReady) {
+      drawBlueLabel(g, 33, 35, 160, 18);
+      drawBlueLabel(g, 240, 35, 128, 18);
+      g.rect(241, 36, 5, 16).fill(0xd01010);
+    } else {
+      // 전투 전 이벤트 동안(라벨·날씨가 비어 있을 때)은 색 없는 회색 움푹한 칸만 남는다(C03·D-B2, 영상 1686 s).
+      for (const c of battleEmptyCells()) drawSunkenCell(g, c.x, c.y, c.w, c.h);
+    }
     for (const c of this.battleStrip.children.filter((c) => (c as Container & { isLabelBg?: boolean }).isLabelBg)) c.destroy();
     (g as Graphics & { isLabelBg?: boolean }).isLabelBg = true;
     this.battleStrip.addChildAt(g, 0);
@@ -241,7 +262,9 @@ export class FrameView {
 
   /** 첫 「아군 차례」 배너 전에는 라벨·날씨를 비워 둔다(D17). */
   setBattleReady(ready: boolean): void {
+    const changed = ready !== this.battleReady;
     this.battleReady = ready;
+    if (changed && this.battle) this.drawBattleLabels();
     if (this.weather) this.weather.visible = ready;
     if (!ready) {
       this.battleName.text = '';

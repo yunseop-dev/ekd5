@@ -3,7 +3,7 @@
 //  틀 624×384(맵 뷰 가운데) — 오른쪽·아래 12px 그림자, 왼쪽·위 8px 테두리. 배경 = LOGO.E5[5](624×384, 전투 팔레트).
 //  왼쪽 위 = 0번 편(적 쪽) 얼굴·이름(파랑), 오른쪽 아래 = 1번 편(아군 쪽) 얼굴·이름(빨강). 가운데 띠에 두 장수(원본 2배).
 //  말풍선 = MARK.E5 흰 모서리 조각(0x197c0/0x19bc0, 꼬리 0x195c0/0x196c0) + 흰 바탕(색 18) + 검은 글자 3줄.
-import { BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
+import { BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture, TilingSprite } from 'pixi.js';
 import type { DuelCommand, DuelFighterInfo, DuelSide } from '../battle/duel.js';
 import type { GameFiles } from '../data/fs.js';
 import { type RGB, spriteSet, unitGfx } from '../data/gfx.js';
@@ -52,6 +52,9 @@ const BGM_DUEL = 8;
 const BGM_ACT14 = 19;
 const BGM_ACT15 = 18;
 
+/** 일기토 시작 화면 바탕 타일의 MARK.E5 오프셋(`0x475302`: 0x18dc0 + 0x1b00). */
+export const DUEL_PATTERN_OFFSET = 0x1a8c0;
+
 const rgbHex = (c: RGB | undefined): number => (c ? (c[0] << 16) | (c[1] << 8) | c[2] : 0);
 
 /** 인덱스 그림 → RGBA. flash = 4비트 색 성분에 더하기(`0x432970`), grey = 회색(`0x432e2a`). 0 은 투명(transparent 일 때). */
@@ -92,6 +95,8 @@ export class DuelView {
   readonly layer = new Container();
   private readonly frameGfx = new Graphics();
   private readonly bg = new Sprite();
+  /** 시작 화면(VS) 바탕 무늬: MARK.E5 0x1a8c0 의 48×48 타일(밝은 회색 새 문양)을 틀 안에 깐다(C09). */
+  private readonly patternBg = new TilingSprite({ texture: Texture.EMPTY, width: DUEL_BOX.x1 - DUEL_BOX.x0, height: DUEL_BOX.y1 - DUEL_BOX.y0 });
   private readonly vsText: Text;
   private readonly bannerText: Text;
   private pal: RGB[] = [];
@@ -121,6 +126,8 @@ export class DuelView {
     this.bannerText.anchor.set(0.5);
     this.bannerText.position.set((DUEL_BOX.x0 + DUEL_BOX.x1) / 2, (DUEL_BOX.y0 + DUEL_BOX.y1) / 2);
     this.bg.position.set(DUEL_BOX.x0, DUEL_BOX.y0);
+    this.patternBg.position.set(DUEL_BOX.x0, DUEL_BOX.y0);
+    this.patternBg.visible = false;
     this.layer.visible = false;
   }
 
@@ -174,6 +181,12 @@ export class DuelView {
     return this.cached(`face:${personId}:${grey ? 1 : 0}`, () => makeTexture(entry.subarray(0, 64 * 80), this.pal, 64, 80, false, 0, grey));
   }
 
+  private patternTexture(): Texture | null {
+    const m = this.mark;
+    if (!m || DUEL_PATTERN_OFFSET + 48 * 48 > m.length) return null;
+    return this.cached('duelPattern', () => makeTexture(m.subarray(DUEL_PATTERN_OFFSET, DUEL_PATTERN_OFFSET + 48 * 48), this.pal, 48, 48, false));
+  }
+
   private markTexture(offset: number, w: number, h: number): Texture | null {
     const m = this.mark;
     if (!m || offset + w * h > m.length) return null;
@@ -198,11 +211,18 @@ export class DuelView {
 
   // ---- 틀 ----
 
-  /** 틀: 오른쪽·아래 12px 그림자(phase 1 은 `0x19 − i/2`, 배경 뒤는 `0x1f − i`), 왼쪽·위 8px 테두리. */
+  /**
+   * 틀: 오른쪽·아래 12px 그림자(phase 1 은 `0x19 − i/2`, 배경 뒤는 `0x1f − i`), 왼쪽·위 8px 테두리.
+   * 시작 화면 바탕(`0x44a8d6` → `0x4752f2(x, y, 624, 384, 1, 0)`): 다섯째 인자가 1 이면 MARK.E5(버퍼 `0x4b92c8`) 오프셋
+   * 0x18dc0 + 0x1b00 = 0x1a8c0 의 48×48 조각을 48 px 간격으로 깐다(`0x4753a0`~`0x4753bf`) [확인: 영상 2371 s 밝은 회색 새 문양].
+   */
   private drawFrame(withBackground: boolean): void {
     const g = this.frameGfx.clear();
     const { x0, y0, x1, y1 } = DUEL_BOX;
-    if (!withBackground) g.rect(x0, y0, x1 - x0, y1 - y0).fill({ color: 0x0b1540 });
+    const tile = withBackground ? null : this.patternTexture();
+    this.patternBg.visible = tile !== null;
+    if (tile) this.patternBg.texture = tile;
+    else if (!withBackground) g.rect(x0, y0, x1 - x0, y1 - y0).fill({ color: 0x0b1540 });
     for (let i = 0; i < 12; i++) {
       const c = rgbHex(this.pal[withBackground ? 0x1f - i : 0x19 - (i >> 1)]);
       g.rect(x0, y1 - 12 + i, x1 - x0, 1).fill({ color: c });
@@ -239,7 +259,8 @@ export class DuelView {
     };
     this.sides = [mk(sides[0]), mk(sides[1])];
     this.bg.visible = false;
-    this.layer.addChild(this.bg, this.frameGfx);
+    this.patternBg.visible = false;
+    this.layer.addChild(this.patternBg, this.bg, this.frameGfx);
     for (const s of this.sides) {
       this.buildBalloon(s);
       this.layer.addChild(s.face, s.name, s.fighter, s.balloon);
@@ -304,7 +325,7 @@ export class DuelView {
 
   private clear(): void {
     for (const c of this.layer.removeChildren()) {
-      if (c !== this.bg && c !== this.frameGfx && c !== this.vsText && c !== this.bannerText) c.destroy({ children: true });
+      if (c !== this.bg && c !== this.patternBg && c !== this.frameGfx && c !== this.vsText && c !== this.bannerText) c.destroy({ children: true });
     }
     this.frameGfx.clear();
     this.sides = null;
