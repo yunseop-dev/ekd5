@@ -65,6 +65,8 @@ export interface BattleViewState {
   bgm: number;
   /** 위 띠 장 제목·장소(다음 저장의 설명 줄에 쓴다). */
   labels: { left: string; right: string };
+  /** 마지막 SHOW_CONDITIONS_WND(0x1a) 문구(정보 > 승리 조건). 이 필드가 없는 옛 저장은 executor 가 스크립트에서 되찾는다. */
+  conditions?: string;
 }
 
 /**

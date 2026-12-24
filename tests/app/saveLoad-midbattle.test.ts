@@ -8,6 +8,7 @@ import { MemoryStorage, loadSlot } from '../../src/app/saveStorage.js';
 import { runAiPhase } from '../../src/battle/battleActions.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import { NodeGameFiles, type GameFiles } from '../../src/data/fs.js';
+import type { BattleViewState, SceneRenderer } from '../../src/scene/renderer.js';
 import type { BattlePhaseControls } from '../../src/vm/executor.js';
 import { captureBattle } from '../../src/vm/battleSnapshot.js';
 import { GameState } from '../../src/vm/state.js';
@@ -111,6 +112,37 @@ describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
     expect(methods.slice(0, firstPhase)).not.toContain('battleTurnBanner');
     expect(methods).not.toContain('chapterScreen');
     expect(methods).toContain('beginBattle');
+  }, 60_000);
+
+  it('불러온 전투는 승리 조건 문구를 되찾는다(저장된 값 우선, 옛 저장은 스크립트에서)', async () => {
+    const storage = new MemoryStorage();
+    const state = new GameState();
+    const tracker = createSaveAvailabilityTracker({});
+    const context = createSaveContext(state, tracker, view, storage);
+    const renderer = new FakeRenderer({
+      battleDriver: async (_session, controls) => {
+        if (state.scenarioN !== 3) return controls.forceOutcome('win');
+        expect(context.save(1)).toBe(true);
+        controls.forceOutcome('win');
+      },
+    });
+    await runGameLoop(new StopAt('R_02.EEX'), renderer, state, tracker.hooks);
+    const slot = loadSlot(1, storage)!;
+
+    const restored = async (conditions: string | undefined): Promise<string | undefined> => {
+      const loaded = new GameState();
+      deserializeGameState(slot.gameState, loaded);
+      loaded.battleResume = { ...slot.battle!, view: { ...slot.battle!.view!, conditions } };
+      let got: string | undefined;
+      const r: SceneRenderer = new FakeRenderer({ battleDriver: async (_s, controls) => controls.forceOutcome('win') });
+      r.restoreBattleView = (v: BattleViewState) => {
+        got = v.conditions;
+      };
+      await runGameLoop(new StopAt('R_02.EEX'), r, loaded, {});
+      return got;
+    };
+    expect(await restored('저장된 문구')).toBe('저장된 문구');
+    expect(await restored(undefined)).toBe('적을 전멸시켜라!');
   }, 60_000);
 
   it('[B15] 승리 뒤 저장 묻기 동안 다음 파일을 열지 않고, 저장하면 다음 시나리오에서 이어진다', async () => {

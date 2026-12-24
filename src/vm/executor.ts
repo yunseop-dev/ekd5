@@ -792,6 +792,24 @@ function persistBattleProgress(ctx: ExecCtx, battle: BattleSession): void {
 }
 
 /**
+ * 승리 조건 문구가 없는 옛 전투 중 저장용: 파일의 SHOW_CONDITIONS_WND(0x1a) 문구가 한 가지뿐이면 그것을 돌려준다.
+ * 여러 가지(분기·전투 중 변경)면 어느 것이 떴는지 알 수 없으므로 비워 둔다.
+ */
+function soleConditionsText(data: Uint8Array): string | undefined {
+  const texts = new Set<string>();
+  const offs = sections(data);
+  for (let i = 0; i < offs.length; i++) {
+    for (const t of section(data, offs[i]!, offs[i + 1] ?? data.length, true)) {
+      for (const [, op, args] of t.body) {
+        const a = args[0];
+        if (op === 0x1a && Array.isArray(a) && typeof a[1] === 'string') texts.add(a[1]);
+      }
+    }
+  }
+  return texts.size === 1 ? [...texts][0] : undefined;
+}
+
+/**
  * EEX 파일 전체를 섹션 순서대로 실행한다.
  * S 파일(전투): 섹션 0(戦前処理)이 배치 op 로 BattleSession 을 만들면(SCENE_SETUP 모드 3, 없으면 섹션 끝), 그다음 섹션
  * (戦中処理)은 runSection 대신 runBattleSection(턴 루프)으로 돌리고, 나머지(戦後処理)는 평소대로 실행한다.
@@ -819,7 +837,7 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
     try {
       if (resume && i === 0) {
         // 전투 중 저장에서 이어하기: 戦前処理(섹션 0)의 결과는 스냅샷·GameState 에 이미 들어 있다.
-        battle = await resumeBattle(resume, ctx.state, ctx.renderer);
+        battle = await resumeBattle(resume, ctx.state, ctx.renderer, soleConditionsText(data));
         ctx.state.battleResume = null;
       } else if (battle && !battleDone) {
         battleDone = true;
