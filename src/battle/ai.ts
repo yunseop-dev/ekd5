@@ -21,13 +21,23 @@ import {
 } from './tactics.js';
 import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from './types.js';
 
-/** 내부 AI 모드(스크립트 0~6 → types.ts scriptAiToInternal 로 이미 변환됨). */
+/**
+ * 내부 AI 모드(스크립트 0~6 → types.ts scriptAiToInternal 로 이미 변환됨). AI 본체 `0x43ce0c` 의 switch 표 `0x43d4fc`
+ * = [0x43d0c4, 0x43d409, 0x43d417, 0x43d39e, 0x43d0c4] 로 확인했다(2026-12 정정 — 예전 표는 0 과 3 의 동작이 서로 뒤바뀌어
+ * 스크립트 모드 0(내부 3) 유닛이 목표 없이 가장 가까운 적을 쫓았다. S_02 호로관 유비·장비·관우·도겸이 1턴부터 돌진한 원인).
+ * - 0(스크립트 3·4) `0x43d0c4`: 목표 유닛(+0x08) 또는 목표 좌표(+0x09/+0x0A) 쪽으로 이동하며 칸 점수로 공격.
+ * - 1(스크립트 1) `0x43d409` → `0x43c8b9`: 적극 공격, 공격할 곳이 없으면 가장 가까운 적 쪽으로.
+ * - 2(스크립트 2) `0x43d417`: 이동하지 않고(이동력 0 탐색) 제자리에서만 공격.
+ * - 3(스크립트 0) `0x43d39e`: 탐색 flags 8(이동력 안에서 공격할 수 있는 적이 있나)이 0xFF 면 목적지 = 자기 칸(제자리),
+ *   있으면 flags 4(칸 점수 평가)로 이동·공격.
+ * - 4(스크립트 5·6): 0 과 같은 길(`0x43d0c4`)로 이동만 하고, 끝의 공격·책략(`0x43d468`: 모드 4 면 건너뜀)을 하지 않는다.
+ */
 export const AiMode = {
-  StayAndAttackIfReachable: 0,
+  ChaseTarget: 0,
   Aggressive: 1,
   StationaryAttackOnly: 2,
-  ChaseUnit: 3,
-  ChasePosOrUnitNoAttack: 4,
+  AttackIfReachable: 3,
+  ChaseTargetNoAttack: 4,
 } as const;
 
 export interface Cell {
@@ -189,14 +199,15 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
   if (enemies.length === 0) return waitPlan;
   const mode = unit.aiMode;
 
-  if (mode === AiMode.ChasePosOrUnitNoAttack) return planChaseNoAttack(session, unit);
+  if (mode === AiMode.ChaseTargetNoAttack) return planChaseNoAttack(session, unit);
 
   const moveRange = mode === AiMode.StationaryAttackOnly ? null : session.moveRangeOf(unitSlot);
   const cells: Cell[] = moveRange ? moveRange.reachable : [{ x: unit.x, y: unit.y }];
   const best = bestActionFromCells(session, mode, unit, cells, enemies);
 
   if (best) return best.plan;
-  if (mode === AiMode.StayAndAttackIfReachable || mode === AiMode.StationaryAttackOnly) return waitPlan;
+  // 3(스크립트 0): 이동력 안에서 칠 적이 없으면 목적지 = 자기 칸(`0x43d3f6`). 2: 원래 제자리.
+  if (mode === AiMode.AttackIfReachable || mode === AiMode.StationaryAttackOnly) return waitPlan;
 
   if (mode === AiMode.Aggressive) {
     if (!moveRange) return waitPlan;
@@ -204,15 +215,46 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
     return cell ? { moveTo: cell, action: 'wait', targetSlot: null } : waitPlan;
   }
 
-  if (mode === AiMode.ChaseUnit) {
+  if (mode === AiMode.ChaseTarget) {
     if (!moveRange) return waitPlan;
-    const target = unit.aiTargetPerson !== NO_PERSON ? session.unitOfPerson(unit.aiTargetPerson) : null;
-    const goals = target && target.status === UnitStatus.OnMap ? [{ x: target.x, y: target.y }] : enemies;
+    // 목표 유닛(+0x08)이 있으면 그 칸, 없으면(0xFF) 목표 좌표(+0x09/+0x0A, `0x43d162`). 목표 유닛이 맵에서 사라지면
+    // 원작은 목표를 지우고 모드를 1로 바꾼다(`0x43cea4` → `0x4447be(1)`) — 여기서는 그 턴만 1처럼 가장 가까운 적을 쫓는다
+    // [단순화: 모드 값 자체는 바꾸지 않는다]. 목적지 가중(`0x43a318`, 목표 칸 보너스 10/20)은 근사(공격 우선 → 목표 쪽 이동).
+    const hasUnitTarget = unit.aiTargetPerson !== NO_PERSON && unit.aiTargetPerson !== 0xffff;
+    const target = hasUnitTarget ? session.unitOfPerson(unit.aiTargetPerson) : null;
+    const goals = hasUnitTarget
+      ? target && target.status === UnitStatus.OnMap
+        ? [{ x: target.x, y: target.y }]
+        : enemies
+      : [{ x: unit.aiTargetX, y: unit.aiTargetY }];
     const cell = moveTowardNearest(moveRange, unit, goals);
     return cell ? { moveTo: cell, action: 'wait', targetSlot: null } : waitPlan;
   }
 
   return waitPlan;
+}
+
+/**
+ * AI 본체 첫머리(`0x43ce72~0x43ceb0`): 목표 유닛(+0x08)이 있는데 맵 위(상태 2)가 아니면 목표를 지우고 내부 모드를 1(적극
+ * 공격)로 바꾼다(`0x4447be(1)`). 모드와 상관없이 매 행동 전에 본다. 상태를 바꾼다(runAiPhase 가 planAiAction 앞에서 부른다).
+ */
+export function dropLostAiTarget(session: BattleSession, unit: BattleUnit): void {
+  if (unit.aiTargetPerson === NO_PERSON || unit.aiTargetPerson === 0xffff) return;
+  const t = session.unitOfPerson(unit.aiTargetPerson);
+  if (t && t.status === UnitStatus.OnMap) return;
+  unit.aiTargetPerson = NO_PERSON;
+  unit.aiMode = AiMode.Aggressive;
+}
+
+/**
+ * 이동 뒤 도착 처리(`0x4423b3`, `0x43ca46` 이동 직후·공격 전): 목표 유닛이 없고 내부 모드가 0 또는 4 인데 지금 칸이 목표
+ * 좌표(+0x09/+0x0A)와 같으면(`0x43d510`) 목표 좌표 = 지금 칸, 내부 모드 = 3(이동력 안에 칠 적이 있을 때만 움직임).
+ */
+export function arriveAtAiTarget(unit: BattleUnit): void {
+  if (unit.aiTargetPerson !== NO_PERSON && unit.aiTargetPerson !== 0xffff) return;
+  if (unit.aiMode !== AiMode.ChaseTarget && unit.aiMode !== AiMode.ChaseTargetNoAttack) return;
+  if (unit.x !== unit.aiTargetX || unit.y !== unit.aiTargetY) return;
+  unit.aiMode = AiMode.AttackIfReachable;
 }
 
 /** 공격·책략 중 칸 점수가 가장 높은 계획(0x43c619 비교). 아무것도 못 하면 null. */

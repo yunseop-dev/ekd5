@@ -175,10 +175,13 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
         .some((u) => u.x >= Math.min(x1, x2) && u.x <= Math.max(x1, x2) && u.y >= Math.min(y1, y2) && u.y <= Math.max(y1, y2));
     }
     case 0x2e: {
-      // COND_ADJACENT(유닛A, 유닛B, 태그38): 상하좌우 인접(0x45cfc3).
-      // 추정: 셋째 인자(1: 158회, 0: 70회)의 뜻은 미확인(0x45cfc3 미분석) — 지금은 무시하고 인접만 본다.
+      // COND_ADJACENT(유닛A, 유닛B, 태그38): 주변 8칸 인접(`0x45cfc3`). 셋째 인자(1: 158회, 0: 70회 — 전부 장수끼리)는
+      // 0 이면 「서로의 공격 범위 안」을 더 본다(일기토 트리거). 생략(0xFFFF)은 호출부 `0x413ee2` 가 0 으로 바꾼다.
+      // 자세한 규칙은 BattleSession.isAdjacent.
       const b = state.battle;
-      return b !== null && b.isAdjacent(tagVal(args[0]!), tagVal(args[1]!));
+      if (b === null) return false;
+      const plainArg = args[2] === undefined ? 0 : tagVal(args[2]);
+      return b.isAdjacent(tagVal(args[0]!), tagVal(args[1]!), plainArg === 0xffff ? 0 : plainArg);
     }
     default:
       state.logUnimplemented(op, at);
