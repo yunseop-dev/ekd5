@@ -10,16 +10,15 @@
 //     아래 deserializeGameState가 데이터에 없는 키는 아예 건드리지 않는다).
 //   - 새 세이브(이 코드가 모르는 필드가 있음, 예: 다운그레이드)를 옛 코드로 불러오면 `key in state`가
 //     거짓인 키는 조용히 무시한다.
+import type { BattleSnapshot } from '../vm/battleSnapshot.js';
 import type { GameState } from '../vm/state.js';
 
-/** 세이브에 포함하지 않는 필드: 전투 중에만 의미 있거나(배틀 세션·배치 빌더), 매 세이브마다 데이터 파일에서
- * 다시 읽어오는 마스터 데이터(DATA.E5 유래), 혹은 현재 트리거/섹션에 종속된 일시 상태. 세이브는 시나리오
- * 파일 경계·마을 자유 행동에서는 물론, 전투 중(saveAvailability.ts, 과제 g5-26)에도 허용한다 — 다만
- * `battle`(턴·유닛 등 BattleSession)은 여기서 항상 뺀다. scenarioN은 이미 그 S 파일로 넘어와 있으므로,
- * 전투 중 세이브를 불러오면 그 전투를 처음부터(戦前処理부터) 다시 시작한다 — 턴 진행은 잃지만 그 앞
- * R 파일(장 타이틀 등)로 되돌아가지는 않는다. */
+/** GameState 직렬화에서 빼는 필드: 전투 중에만 의미 있거나(배틀 세션·배치 빌더), 데이터 파일에서 다시 읽어오는 마스터
+ * 데이터(DATA.E5 유래), 혹은 현재 트리거/섹션에 종속된 일시 상태. 전투 중 세이브의 턴·유닛 상태는 GameState 가 아니라
+ * SaveSlot.battle(vm/battleSnapshot.ts)에 따로 담는다. */
 const TRANSIENT_FIELDS = new Set<string>([
   'battle',
+  'battleResume',
   'battleDeploy',
   'battleOutcome',
   'battleOverPending',
@@ -88,6 +87,12 @@ export interface SaveSlot {
   gold: number;
   kanyuudo: number;
   gameState: SerializedGameState;
+  /** 「데이터 보존」 창의 설명 줄(app/saveTitle.ts). 옛 세이브·원작 가져오기에는 없다(파일명으로 대신). */
+  title?: string;
+  /** 조조 레벨(창의 「Lv.」 칸). */
+  level?: number;
+  /** 전투 중 저장이면 그 전투 상태. */
+  battle?: BattleSnapshot;
 }
 
 function pad2(n: number): string {
@@ -143,15 +148,16 @@ export function deserializeGameState(data: Record<string, unknown>, state: GameS
 }
 
 /** 지금 state로부터 세이브 슬롯 레코드를 만든다. */
-export function createSaveSlot(state: GameState): SaveSlot {
+export function createSaveSlot(state: GameState, extra: Pick<SaveSlot, 'title' | 'level' | 'battle'> = {}): SaveSlot {
   return {
     version: SAVE_FORMAT_VERSION,
     savedAt: new Date().toISOString(),
     scenarioN: state.scenarioN,
-    fileLabel: scenarioFileLabel(state.scenarioN),
+    fileLabel: scenarioFileLabel(extra.battle?.fileScenarioN ?? state.scenarioN),
     chapterLabel: chapterLabel(state.ageStage),
     gold: state.gold,
     kanyuudo: state.kanyuudo,
     gameState: serializeGameState(state),
+    ...extra,
   };
 }

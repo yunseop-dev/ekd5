@@ -1,6 +1,7 @@
 // 시작 화면: 데이터 폴더 선택(드래그&드롭 또는 <input webkitdirectory>) + 시나리오 번호 + 이어하기.
 import { setUserBgmFiles } from '../scene/bgmFolder.js';
 import type { GameFiles } from '../data/fs.js';
+import type { BattleSnapshot } from '../vm/battleSnapshot.js';
 import type { SerializedGameState } from './saveData.js';
 import { SAVE_SLOT_COUNT, loadSlots } from './saveStorage.js';
 import { BrowserGameFiles } from './browserFiles.js';
@@ -11,6 +12,8 @@ export interface StartResult {
   scenarioN: number;
   /** "이어하기"로 골랐으면 그 슬롯의 GameState 스냅샷(직렬화된 것, main.ts가 deserializeGameState로 되먹인다). */
   resumeState?: SerializedGameState;
+  /** 전투 중에 저장한 슬롯이면 그 전투 상태. */
+  resumeBattle?: BattleSnapshot;
 }
 
 /** webkitdirectory 사용 시 TS DOM 타입에 없는 속성이 있어 보강한다. */
@@ -156,7 +159,7 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
             status.textContent = '먼저 원본 데이터 폴더를 선택하세요(이어하기도 데이터 파일이 필요합니다).';
             return;
           }
-          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState });
+          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle });
         });
         continueList.appendChild(row);
       }

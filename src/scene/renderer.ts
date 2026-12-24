@@ -57,6 +57,16 @@ export type TacticFxStep =
   | { kind: 'clearNumbers' }
   | { kind: 'reveal'; x: number; y: number };
 
+/** 전투 중 저장에 함께 담는 화면 상태. */
+export interface BattleViewState {
+  scroll: { x: number; y: number };
+  /** SET_PERSON_GFX(0x35) 덮어쓰기. */
+  personGfx: [number, number][];
+  bgm: number;
+  /** 위 띠 장 제목·장소(다음 저장의 설명 줄에 쓴다). */
+  labels: { left: string; right: string };
+}
+
 /**
  * 유닛 등장·퇴장·아이템 획득·필살 준비의 renderer 고유 그림 단계(map 노트 11절). 효과음·화면 맞춤·사이 대기는 VM
  * (src/vm/unitPresence.ts, src/vm/itemGetFx.ts, src/vm/attackFx.ts)이 따로 부르고, 이 단계는 그림과 그 안의 틱 대기만 맡는다.
@@ -214,6 +224,8 @@ export interface SceneRenderer {
   battleVictory?(gold: number, loot: string[], final: boolean): Promise<void>;
   /** 이긴 전투 파일이 끝난 뒤 「여기서 저장하겠습니까?」(`0x450da1`). 예면 저장 창을 연다. 선택 구현. */
   battleSavePrompt?(): Promise<void>;
+  /** 전투 중 저장을 불러왔을 때 화면 쪽 상태(스크롤·띠·BGM 등)를 되돌린다(beginBattle·sceneSetup(3) 뒤). 선택 구현. */
+  restoreBattleView?(view: BattleViewState): void;
   /**
    * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
    * 모델(경험치)은 VM 이 이미 바꿨다 — 'end' 의 exp 는 표시용.

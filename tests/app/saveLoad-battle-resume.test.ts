@@ -1,6 +1,5 @@
-// 세이브/로드 라운드트립 — 전투 시작 지점(과제 g5-26). 이 재구현은 전투 "한복판"(턴·유닛 상태)은 저장하지
-// 않는다(saveData.ts TRANSIENT_FIELDS의 `battle`, 주석 참고) — 세이브는 항상 전투 밖 안전 지점에서만
-// 허용한다(saveAvailability.ts). 사수관 전투(S_01)로 예를 들면, 안전 지점은:
+// 세이브/로드 라운드트립 — 전투 시작 지점(과제 g5-26). 전투 한복판의 저장·복원은 saveLoad-midbattle.test.ts.
+// 사수관 전투(S_01)로 예를 들면, 전투 앞의 안전 지점은:
 //   1) R_01(패왕 탄생)의 마을 자유 행동 대기 중 — 아직 출진 확정 전.
 //   2) S_01 시나리오 경계(戦前処理 BATTLE_INIT 이전) — "전투 시작 지점에서 저장".
 // 버그 g5-26은 이 둘 "사이"(출진 확정 트리거가 도는 몇 틱, saveAvailability.ts 수정 참고)가 잘못 안전하다고
@@ -76,47 +75,5 @@ describe.skipIf(!hasDataDir)('세이브/로드 라운드트립 — 전투(S_01) 
     expect(resumedRenderer.calls.some((c) => c.method === 'playMovie')).toBe(false);
     expect(resumedRenderer.calls.some((c) => c.method === 'beginBattle')).toBe(true);
     void fileNames;
-  }, 20000);
-
-  it('전투 한복판(턴 진행 중)에 저장해도 허용되고(과제 g5-26 보강 — 원작처럼), 불러오면 그 전투를 처음부터 다시 시작한다(턴 상태 자체는 복원 안 함, 미구현으로 보고)', async () => {
-    const state = new GameState();
-    let capturedSlot: ReturnType<typeof createSaveSlot> | null = null;
-    const tracker = createSaveAvailabilityTracker({});
-    // 2턴째 아군 페이즈에서 "지금 저장할 수 있다"는 것과 실제로 떠지는 슬롯을 함께 확인한 뒤 강제 승리로 끝낸다.
-    const renderer = new FakeRenderer({
-      battleDriver: async (session, controls) => {
-        // S_00(scenarioN=1)도 똑같이 battleDriver를 거친다 — S_01(scenarioN=3)의 턴에서만 뜬다.
-        if (state.scenarioN === 3 && session.turn === 1 && !capturedSlot) {
-          expect(tracker.safe).toBe(true); // 전투 중이지만 저장 가능(이 테스트의 핵심 변경점).
-          capturedSlot = createSaveSlot(state);
-        }
-        if (session.turn >= 2) controls.forceOutcome('win');
-      },
-    });
-    const files = new StopAt('R_02.EEX');
-    try {
-      await runGameLoop(files, renderer, state, tracker.hooks);
-    } catch {
-      // 의도된 중단.
-    }
-
-    expect(capturedSlot).not.toBeNull();
-    const slot = capturedSlot!;
-    expect(slot.scenarioN).toBe(3); // S_01.EEX — 턴이 진행 중이어도 scenarioN은 이미 S_01.
-    expect(slot.gameState['battle']).toBeUndefined(); // TRANSIENT_FIELDS — 턴/유닛 상태는 세이브에 없다(미구현).
-
-    const resumedState = new GameState();
-    deserializeGameState(slot.gameState, resumedState);
-    expect(resumedState.battle).toBeNull(); // 복원 직후에는 전투 세션이 없다 — S_01을 다시 돌려야 戦前処理가 새로 만든다.
-
-    const resumedRenderer = new FakeRenderer({ battleDriver: async (_s, controls) => controls.forceOutcome('win') });
-    const filesAfterLoad = new StopAt('R_02.EEX');
-    try {
-      await runGameLoop(filesAfterLoad, resumedRenderer, resumedState, {});
-    } catch {
-      // 의도된 중단.
-    }
-    expect(resumedRenderer.calls.some((c) => c.method === 'chapterScreen')).toBe(false);
-    expect(resumedRenderer.calls.some((c) => c.method === 'beginBattle')).toBe(true);
   }, 20000);
 });

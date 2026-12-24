@@ -9,6 +9,7 @@ import { parseMaster } from '../data/master.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { DebugHooks } from '../vm/executor.js';
 import { BattleDefeatSignal, GameEndSignal, runFile } from '../vm/executor.js';
+import { battleTitleFor } from '../scene/battleTitle.js';
 import { hasImsg, setImsg } from '../vm/imsgStore.js';
 import type { GameState } from '../vm/state.js';
 
@@ -36,6 +37,8 @@ export interface GameLoopHooks extends DebugHooks {
   onScenario?(n: number, fileName: string): void;
   onHalt?(reason: string): void;
   onError?(err: unknown): void;
+  /** 이긴 전투 뒤 「여기서 저장하겠습니까?」의 시작/끝(null) — 저장해도 되는 경계(state 는 다음 시나리오를 가리킨다). */
+  onSavePoint?(info: { battleTitle: string } | null): void;
 }
 
 /**
@@ -72,7 +75,8 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
 /** 시나리오 번호 state.scenarioN부터 실행한다. 되돌아갈 다음 번호가 없으면(halt) 멈춘다. */
 export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks = {}): Promise<void> {
   for (;;) {
-    const n = state.scenarioN;
+    // 전투 중 저장을 불러온 경우는 전투를 돌리던 파일을 다시 연다(state.scenarioN 은 저장 때 값 그대로).
+    const n = state.battleResume?.fileScenarioN ?? state.scenarioN;
     if (n % 2 === 0) {
       const idx = Math.floor(n / 2);
       const name = `R_${pad2(idx)}.EEX`;
@@ -158,7 +162,11 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
       advanceScenario(state);
       // 이긴 전투가 끝나면 원작은 「여기서 저장하겠습니까?」를 묻는다(`0x450c43` → `0x450da1`, 영상 1053~1063 s:
       // 결과 화면 → 저장 묻기 → 「데이터 보존」 슬롯 창 → 다음 장면 동영상). 다음 파일 시작 전 = 저장해도 되는 경계.
-      if (won) await renderer.battleSavePrompt?.();
+      if (won && renderer.battleSavePrompt) {
+        hooks.onSavePoint?.({ battleTitle: battleTitleFor(idx, state.battleNames) });
+        await renderer.battleSavePrompt();
+        hooks.onSavePoint?.(null);
+      }
     }
   }
 }

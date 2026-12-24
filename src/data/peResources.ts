@@ -125,6 +125,81 @@ function decodeDib(d: Uint8Array, off: number): DecodedBitmap {
   return { width, height, rgba };
 }
 
+const RT_ICON = 3;
+const RT_GROUP_ICON = 14;
+
+/** 리소스 (종류, id)의 데이터 위치. langId 우선, 없으면 첫 언어. 없으면 null. */
+function findResource(exe: Uint8Array, type: number, id: number, langId: number): { off: number; size: number } | null {
+  const rsrc = parseSections(exe).find((s) => s.name === '.rsrc');
+  if (!rsrc) return null;
+  const base = rsrc.pointerToRawData;
+  const typeEntry = readDir(exe, base, 0).find((e) => e.id === type && e.isDir);
+  if (!typeEntry) return null;
+  const nameEntry = readDir(exe, base, typeEntry.local).find((e) => e.id === id && e.isDir);
+  if (!nameEntry) return null;
+  const langDir = readDir(exe, base, nameEntry.local);
+  const langEntry = langDir.find((e) => e.id === langId) ?? langDir[0];
+  if (!langEntry) return null;
+  const dataEntryOff = base + langEntry.local;
+  const size = u32(exe, dataEntryOff + 4);
+  const off = base + u32(exe, dataEntryOff) - rsrc.virtualAddress;
+  if (size <= 0 || off < 0 || off + size > exe.length) return null;
+  return { off, size };
+}
+
+/** 아이콘 DIB(높이 = 그림 2배: XOR 그림 + 1bpp AND 마스크, 4/8bpp)를 RGBA 로. 마스크가 켜진 점은 투명. */
+function decodeIconDib(d: Uint8Array, off: number): DecodedBitmap | null {
+  const biSize = u32(d, off);
+  const width = i32(d, off + 4);
+  const height = i32(d, off + 8) / 2;
+  const bitCount = u16(d, off + 14);
+  if (biSize < 40 || (bitCount !== 4 && bitCount !== 8)) return null;
+  const colors = u32(d, off + 32) || 1 << bitCount;
+  const palOff = off + biSize;
+  const xorOff = palOff + colors * 4;
+  const xorRow = Math.ceil((width * bitCount) / 32) * 4;
+  const andOff = xorOff + xorRow * height;
+  const andRow = Math.ceil(width / 32) * 4;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const src = height - 1 - y;
+    for (let x = 0; x < width; x++) {
+      let idx: number;
+      if (bitCount === 8) idx = d[xorOff + src * xorRow + x]!;
+      else {
+        const byte = d[xorOff + src * xorRow + (x >> 1)]!;
+        idx = x % 2 === 0 ? byte >> 4 : byte & 0x0f;
+      }
+      const p = palOff + idx * 4;
+      const transparent = (d[andOff + src * andRow + (x >> 3)]! >> (7 - (x & 7))) & 1;
+      const o = (y * width + x) * 4;
+      rgba[o] = d[p + 2]!;
+      rgba[o + 1] = d[p + 1]!;
+      rgba[o + 2] = d[p]!;
+      rgba[o + 3] = transparent ? 0 : 255;
+    }
+  }
+  return { width, height, rgba };
+}
+
+/** 그룹 아이콘 groupId 에서 폭 size 인 그림을 꺼낸다. 없으면 null. */
+export function extractIconResource(exe: Uint8Array, groupId: number, size: number, langId = 1042): DecodedBitmap | null {
+  try {
+    const group = findResource(exe, RT_GROUP_ICON, groupId, langId);
+    if (!group) return null;
+    const count = u16(exe, group.off + 4);
+    for (let i = 0; i < count; i++) {
+      const e = group.off + 6 + i * 14;
+      if (exe[e] !== size) continue;
+      const icon = findResource(exe, RT_ICON, u16(exe, e + 12), langId);
+      return icon ? decodeIconDib(exe, icon.off) : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** EKD5.EXE(PE) 바이트에서 BITMAP 리소스 id를 꺼낸다. langId 우선, 없으면 첫 언어로 대체.
  * 리소스가 없거나 PE 파싱이 실패하면 null(호출 쪽은 텍스트 버튼으로 대체해야 한다). */
 export function extractBitmapResource(exe: Uint8Array, id: number, langId = 1042): DecodedBitmap | null {

@@ -1,0 +1,86 @@
+// 전투 중 저장·복원. 원작은 전투 중에도 그 자리를 그대로 저장한다(영상 366 s 「No. 3: … 사수관 전투 - (제 2턴)」, 저장 문자열
+// 0x9311c 「%s - %s - (제%2d턴)」). 여기서는 BattleSession 과 세션에 딸린 상태를 JSON 으로 담고, 불러오면 戦前処理를 건너뛰고
+// 아군 페이즈의 조작 대기부터 잇는다(executor.ts runFile/runBattleSection). 저장은 아군 조작 대기에서만 한다(saveContext.ts).
+// 원본 SV*.E5S 포맷과는 무관한 재구현 전용 형식이다.
+import { BattleSession, type BattlePhase } from '../battle/session.js';
+import type { BattleSetup, BattleUnit, MapObject } from '../battle/types.js';
+import type { BattleViewState, SceneRenderer } from '../scene/renderer.js';
+import { showTargetArea, targetAreaOf, type TargetArea } from './battleMiscOps.js';
+import type { GameState } from './state.js';
+import { restoreUnitRefs, snapshotUnitRefs, type UnitRefsSnapshot } from './unitRefs.js';
+
+export interface BattleSnapshot {
+  /** 전투를 돌리던 파일의 시나리오 번호. state.scenarioN 은 SET_NEXT_SCENARIO 가 바꿀 수 있어 따로 둔다. */
+  fileScenarioN: number;
+  mapIndex: number;
+  setup: BattleSetup;
+  turn: number;
+  phase: BattlePhase;
+  baseLevel: number;
+  rngSeed: number;
+  units: BattleUnit[];
+  /** MAP_OBJECT 가 바꾼 지형까지 담은 격자. 지형 데이터 없이 돈 전투면 null. */
+  terrain: number[] | null;
+  mapObjects: MapObject[];
+  targetArea: TargetArea | null;
+  unitRefs: UnitRefsSnapshot;
+  view: BattleViewState | null;
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+export function captureBattle(session: BattleSession, fileScenarioN: number, view: BattleViewState | null): BattleSnapshot {
+  return clone({
+    fileScenarioN,
+    mapIndex: session.mapIndex,
+    setup: session.setup,
+    turn: session.turn,
+    phase: session.phase,
+    baseLevel: session.baseLevel,
+    rngSeed: session.rng.getSeed(),
+    units: session.units,
+    terrain: session.grid ? Array.from(session.grid.terrain) : null,
+    mapObjects: session.mapObjects,
+    targetArea: targetAreaOf(session),
+    unitRefs: snapshotUnitRefs(session),
+    view,
+  });
+}
+
+/** 스냅샷에서 세션을 다시 만든다. 마스터 데이터(state.persons 등)는 미리 읽혀 있어야 한다(gameLoop ensureBattleData). */
+export function restoreBattleSession(snapshot: BattleSnapshot, state: GameState): BattleSession {
+  const data = clone(snapshot);
+  const session = BattleSession.create({
+    records: [],
+    setup: data.setup,
+    mapIndex: data.mapIndex,
+    grid: state.battleGrids?.[data.mapIndex] ?? null,
+    persons: state.persons,
+    classes: state.classes,
+    moveTable: state.moveTable,
+    items: state.items,
+    tactics: state.tactics,
+    partyBag: state.itemBag,
+  });
+  session.units.splice(0, session.units.length, ...data.units);
+  session.turn = data.turn;
+  session.phase = data.phase;
+  (session as { baseLevel: number }).baseLevel = data.baseLevel;
+  session.rng.setSeed(data.rngSeed);
+  if (data.terrain && session.grid) session.grid.terrain.set(data.terrain);
+  session.mapObjects.push(...data.mapObjects);
+  const t = data.targetArea;
+  if (t) showTargetArea(session, t.x1, t.y1, t.x2, t.y2, t.persistent ? 0 : 1);
+  restoreUnitRefs(session, data.unitRefs);
+  return session;
+}
+
+/** 불러온 전투를 화면에 올린다(戦前処理의 SCENE_SETUP 모드 3 이 하던 일). */
+export async function resumeBattle(snapshot: BattleSnapshot, state: GameState, renderer: SceneRenderer): Promise<BattleSession> {
+  const session = restoreBattleSession(snapshot, state);
+  state.battle = session;
+  await renderer.beginBattle(session);
+  await renderer.sceneSetup(3, [0, 0, 0, 0]);
+  if (snapshot.view) renderer.restoreBattleView?.(snapshot.view);
+  return session;
+}

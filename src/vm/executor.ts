@@ -10,6 +10,7 @@ import { addLevelGrowth, partyGrowth, rebaseGrowth } from '../battle/stats.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
 import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
+import { resumeBattle } from './battleSnapshot.js';
 import { presentBattleItemGet } from './itemGetFx.js';
 import { itemGetCaption, levelUpCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
@@ -692,8 +693,10 @@ async function resolveForcedOutcome(triggers: Trigger[], ctx: ExecCtx, session: 
  * 트리거 본문이 END_BATTLE(B.result=2)/RETURN_TO_GAME 을 실행하면 끝난다. GAME_OVER 는 BattleDefeatSignal 로 빠져나간다.
  * state.battleOutcome 이 이미 있으면(테스트가 미리 채움) 또는 도중에 controls.forceOutcome 이 불리면 resolveForcedOutcome.
  * 끝나면 결과를 state.battleOutcome 에 적고 돌려준다.
+ * resumed = 전투 중 저장을 불러왔다: 첫 턴은 저장한 자리(아군 조작 대기)부터다 — 날씨 변화·행동 비트 해제·배너·트리거·
+ * 턴 시작 처리는 저장 전에 이미 끝났다.
  */
-export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, session: BattleSession): Promise<'win' | 'lose'> {
+export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, session: BattleSession, resumed = false): Promise<'win' | 'lose'> {
   const { state, renderer } = ctx;
   const flow = flowOf(ctx);
   flow.returnToGame = false;
@@ -726,28 +729,32 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
   };
   ctx.debug?.onBattle?.(session, controls);
   try {
+    let skipTurnStart = resumed;
     while (!ended()) {
-      if (session.turn >= session.setup.turnLimit) {
-        // 제한 턴 초과(0x450f45): 메시지 → 아군 슬롯 0~34 퇴각 → 결과 3.
-        // 추정: 원작은 트리거 검사 없이 결과만 정하지만, 패배 본문(내레이션 + GAME_OVER)을 보여 주려고 한 번 검사한다.
-        await renderer.showMessage('전투를 오래 끌었으므로 퇴각하겠습니다.');
-        session.forceRetreatAllies();
+      if (!skipTurnStart) {
+        if (session.turn >= session.setup.turnLimit) {
+          // 제한 턴 초과(0x450f45): 메시지 → 아군 슬롯 0~34 퇴각 → 결과 3.
+          // 추정: 원작은 트리거 검사 없이 결과만 정하지만, 패배 본문(내레이션 + GAME_OVER)을 보여 주려고 한 번 검사한다.
+          await renderer.showMessage('전투를 오래 끌었으므로 퇴각하겠습니다.');
+          session.forceRetreatAllies();
+          await check();
+          session.result = BattleResult.Lose;
+          state.battleOutcome = 'lose';
+          throw new BattleDefeatSignal();
+        }
+        // 턴 시작 날씨 변화(0x45100b: 결과 0·턴 > 0 → Weather_Change(0xFF), Rand_Below(8) 1회). battle/weather.ts.
+        const wx = turnStartWeather(session);
+        if (wx?.kindChanged) await renderer.battleWeatherChanged?.(wx);
+        session.startPhase(0);
+        // Battle_OneTurn(`0x450dd9`): 턴 표시(`0x47850d`) → 배너 「아군 차례 / 제 N턴」(`0x44cc86`) → B.phase = 0 → 트리거 검사.
+        // 배너가 그 턴 트리거(2턴 불·주작·튜토리얼 등)보다 먼저다(D13, 영상 339 s 배너 → 341 s 유비 대사).
+        await renderer.battleTurnBanner?.('player', session.turn, session.setup.turnLimit);
         await check();
-        session.result = BattleResult.Lose;
-        state.battleOutcome = 'lose';
-        throw new BattleDefeatSignal();
+        if (ended()) break;
+        // 아군 페이즈 시작: 슬롯 0~34 턴 시작 처리(상태 회복·증감 감쇠·독·지형 회복, map 노트 0.6 / formula 0.7).
+        runTurnStart(session, 'ally');
       }
-      // 턴 시작 날씨 변화(0x45100b: 결과 0·턴 > 0 → Weather_Change(0xFF), Rand_Below(8) 1회). battle/weather.ts.
-      const wx = turnStartWeather(session);
-      if (wx?.kindChanged) await renderer.battleWeatherChanged?.(wx);
-      session.startPhase(0);
-      // Battle_OneTurn(`0x450dd9`): 턴 표시(`0x47850d`) → 배너 「아군 차례 / 제 N턴」(`0x44cc86`) → B.phase = 0 → 트리거 검사.
-      // 배너가 그 턴 트리거(2턴 불·주작·튜토리얼 등)보다 먼저다(D13, 영상 339 s 배너 → 341 s 유비 대사).
-      await renderer.battleTurnBanner?.('player', session.turn, session.setup.turnLimit);
-      await check();
-      if (ended()) break;
-      // 아군 페이즈 시작: 슬롯 0~34 턴 시작 처리(상태 회복·증감 감쇠·독·지형 회복, map 노트 0.6 / formula 0.7).
-      runTurnStart(session, 'ally');
+      skipTurnStart = false;
       await renderer.runBattlePlayerPhase(session, controls);
       if (ended()) break;
       session.startPhase(1);
@@ -803,16 +810,21 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
   ctx.state.battleOverPending = false;
   let battle: BattleSession | null = null;
   let battleDone = false;
+  const resume = ctx.state.battleResume;
   const offs = sections(data);
   for (let i = 0; i < offs.length; i++) {
     ctx.debug?.onSection?.(i, offs.length);
     const end = i + 1 < offs.length ? offs[i + 1]! : data.length;
     const trigs = section(data, offs[i]!, end, true);
     try {
-      if (battle && !battleDone) {
+      if (resume && i === 0) {
+        // 전투 중 저장에서 이어하기: 戦前処理(섹션 0)의 결과는 스냅샷·GameState 에 이미 들어 있다.
+        battle = await resumeBattle(resume, ctx.state, ctx.renderer);
+        ctx.state.battleResume = null;
+      } else if (battle && !battleDone) {
         battleDone = true;
         try {
-          await runBattleSection(trigs, ctx, battle);
+          await runBattleSection(trigs, ctx, battle, resume !== null);
         } finally {
           // phase 2b: 결과(승리/패배/제한턴 초과)와 무관하게 장수(≤25) 레벨/경험치를 GameState 에 영속화
           // — 다음 전투가 이 값으로 시작한다. BattleDefeatSignal 등 예외가 나도 거쳐야 하므로 finally.

@@ -15,7 +15,8 @@ import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
-import { extractBitmapResource } from '../data/peResources.js';
+import { extractBitmapResource, extractIconResource } from '../data/peResources.js';
+import { messageBox, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
 import { buildSortieRoster } from '../town/sortieModel.js';
 import type { TownScreenHost } from './town/host.js';
 import { openSortieScreen } from './town/sortieScreen.js';
@@ -75,14 +76,14 @@ import { levelUpCaption } from '../vm/josa.js';
 import { NAME_TIP_H, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
-import type { SceneRenderer, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
+import type { BattleViewState, SceneRenderer, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic } from '../vm/tacticFx.js';
 import { knockbackPx, presentStrikeWindup, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
-import { HudAssets } from './hud/assets.js';
+import { HudAssets, rgbaTexture } from './hud/assets.js';
 import { Cmd, type CmdId, commandEnabled, type UiModeInput } from './hud/commands.js';
 import { FrameView } from './hud/frameView.js';
 import { battleTitleFor } from './battleTitle.js';
@@ -199,6 +200,9 @@ interface PlayerPhaseUi {
   actionCells: { x: number; y: number }[] | null;
 }
 
+/** 메시지 상자 아이콘(대화상자 339·340 의 「#137」). */
+const MESSAGE_ICON_ID = 137;
+
 /** 전투 걷기 한 걸음(칸의 1/4, 12px) 시간. 추정: 원작 이동 속도 미확인 — 칸당 약 120ms. */
 const BATTLE_WALK_STEP_MS = 30;
 
@@ -280,7 +284,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 메뉴·툴바에서 연 창이 떠 있다. */
   private hudWindowOpen = false;
   /** 마지막 아이템 획득 유닛(아이템 획득 양피지 띠 자리, D30). */
-  /** main.ts 가 이어 주는 저장 패널 열기(파일 > 저장/불러오기). */
+  /** main.ts 가 이어 주는 저장 패널 열기(파일 > 불러오기). */
   onOpenSavePanel: ((mode: 'save' | 'load') => void) | null = null;
 
   constructor(app: Application, files: GameFiles, state: GameState) {
@@ -1443,7 +1447,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /**
    * 메뉴·툴바 명령 실행. 기능이 분명한 것만 연결하고 나머지는 안내만 한다:
-   * - 불러오기·저장: 기존 저장 패널(saveUI.ts)을 연다(원작 대화상자 337/338 대신).
+   * - 저장: 「데이터 보존」 창(saveDialog.ts). 불러오기: 저장 패널(saveUI.ts)을 연다(원작 대화상자 337 대신).
    * - 게임 종료: 확인 뒤 타이틀(새로고침).
    * - 지형 정보 일람(대화상자 335): 표 내용(병과 × 지형 효과)을 아직 그리지 않는다 — 안내만 [미구현].
    */
@@ -1452,7 +1456,7 @@ export class PixiRenderer implements SceneRenderer {
     const host = this.windowHost();
     switch (cmd) {
       case Cmd.Save:
-        this.onOpenSavePanel?.('save');
+        void this.runHudWindow(() => this.openSaveWindow());
         return;
       case Cmd.Load:
         this.onOpenSavePanel?.('load');
@@ -3885,60 +3889,86 @@ export class PixiRenderer implements SceneRenderer {
     await this.mapOverlay.play(victoryPlan(gold, loot, final, BATTLE_VIEW_W));
   }
 
-  /** 저장 묻기(`0x450da1`)에서 「예」를 고르면 부른다(main.ts 가 저장 창을 연다). */
-  onSaveRequested: (() => void) | null = null;
+  /** 「데이터 보존」 창이 쓰는 저장소(main.ts 가 이어 준다). */
+  saveStore: SaveDialogStore | null = null;
+  private messageIconTex: Promise<Texture | null> | null = null;
+
+  /** 메시지 상자의 금색 새 = EKD5.EXE 그룹 아이콘 137(대화상자 339·340 의 「#137」) [확인: 리소스]. */
+  private messageIcon(): Promise<Texture | null> {
+    this.messageIconTex ??= this.readExe().then((exe) => {
+      const bmp = exe ? extractIconResource(exe, MESSAGE_ICON_ID, 32) : null;
+      return bmp ? rgbaTexture(bmp.rgba, bmp.width, bmp.height) : null;
+    });
+    return this.messageIconTex;
+  }
+
+  private async openSaveWindow(): Promise<void> {
+    if (!this.saveStore) return;
+    await openSaveDialog(this.app.stage, this.saveStore, await this.messageIcon());
+  }
+
+  // ---- 전투 중 저장/복원의 화면 쪽 ----
+
+  sceneLabels(): { left: string; right: string } {
+    return { left: this.townLabelLeft, right: this.townLabelRight };
+  }
+
+  captureBattleView(): BattleViewState {
+    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels() };
+  }
+
+  restoreBattleView(view: BattleViewState): void {
+    this.battleScroll = { ...view.scroll };
+    for (const [personId, gfx] of view.personGfx) this.setPersonGfx(personId, gfx);
+    this.townLabelLeft = view.labels.left;
+    this.townLabelRight = view.labels.right;
+    // 전투 한복판이므로 띠·날씨·전장 지도는 처음부터 보인다.
+    this.battleStripReady = true;
+    this.updateBattleHud();
+    if (getSettings().autoMinimap) this.minimap.show();
+    if (view.bgm >= 0) this.playBgm(view.bgm);
+  }
 
   /**
-   * 「여기서 저장하겠습니까?」(`0x431c4c(1, …)` = 메시지 상자, 영상 1053 s). 원작은 Win32 대화상자다 — 캔버스 위에 회색 상자 +
-   * 예/아니오로 그린다. 예면 onSaveRequested(저장 패널), 아니오면 그냥 넘어간다.
+   * 「여기서 저장하겠습니까?」(대화상자 340, `0x450da1`, 영상 1243 s). 그때 원작 화면은 이미 전투를 벗어나 있다 — 검은 바탕,
+   * 마을 툴바 8개, 빈 띠 칸, 날씨 없음. 「예」면 「데이터 보존」 창에서 저장하거나 취소할 때까지 게임을 멈춘다.
    */
   async battleSavePrompt(): Promise<void> {
     this.openModal();
-    const box = new Container();
-    const w = 300;
-    const h = 120;
-    box.position.set((CANVAS_W - w) / 2, (CANVAS_H - h) / 2);
-    box.addChild(new Graphics().rect(0, 0, w, h).fill({ color: 0xc0c0c0 }).stroke({ color: 0x404040, width: 1 }));
-    box.addChild(new Graphics().rect(2, 2, w - 4, 20).fill({ color: 0x000080 }));
-    const title = new Text({ text: '三國志曹操傳', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 12, fontWeight: 'bold' }) });
-    title.position.set(8, 5);
-    const msg = new Text({ text: SAVE_PROMPT_TEXT, style: new TextStyle({ fill: 0x000000, fontFamily, fontSize: 13 }) });
-    msg.position.set(24, 42);
-    box.addChild(title, msg);
-    let resolve!: (yes: boolean) => void;
-    const answer = new Promise<boolean>((r) => (resolve = r));
-    (['예', '아니오'] as const).forEach((label, i) => {
-      const b = new Container();
-      b.addChild(new Graphics().rect(0, 0, 76, 24).fill({ color: 0xd4d0c8 }).stroke({ color: 0x404040, width: 1 }));
-      const t = new Text({ text: label, style: new TextStyle({ fill: 0x000000, fontFamily, fontSize: 13 }) });
-      t.anchor.set(0.5);
-      t.position.set(38, 12);
-      b.addChild(t);
-      b.position.set(w / 2 - 84 + i * 92, h - 36);
-      b.eventMode = 'static';
-      b.cursor = 'pointer';
-      b.on('pointerdown', () => resolve(i === 0));
-      box.addChild(b);
-    });
-    this.app.stage.addChild(box);
-    this.savePromptOpen = true;
+    this.hideBattleView();
+    this.minimap.reset();
+    this.worldLayer.visible = false;
+    this.frame.setTownBlank(true);
     try {
-      if (await answer) this.onSaveRequested?.();
+      const box = messageBox(this.app.stage, {
+        title: '三國志曹操傳',
+        text: SAVE_PROMPT_TEXT,
+        buttons: ['예', '아니오'],
+        icon: await this.messageIcon(),
+      });
+      this.savePromptButtons = box.buttons;
+      const yes = (await box.answer) === 0;
+      this.savePromptButtons = null;
+      if (yes) await this.openSaveWindow();
     } finally {
-      this.savePromptOpen = false;
-      box.destroy({ children: true });
+      this.savePromptButtons = null;
+      // 다음 장면이 새로 그릴 때까지 지난 마을 배경·장소 라벨이 비치지 않게 한다.
+      this.bgSprite.texture = Texture.EMPTY;
+      this.townLabelLeft = '';
+      this.townLabelRight = '';
+      this.worldLayer.visible = true;
+      this.frame.setTownBlank(false);
       this.closeModal();
     }
   }
 
-  private savePromptOpen = false;
+  private savePromptButtons: Container[] | null = null;
 
   /** 개발 전용: 저장 묻기 상자의 버튼을 누른다(헤드리스 확인용). */
   debugAnswerSavePrompt(yes: boolean): boolean {
-    const box = this.app.stage.children.find((c) => c instanceof Container && c.children.some((t) => t instanceof Text && t.text === SAVE_PROMPT_TEXT));
-    const btn = box?.children.filter((c) => c instanceof Container && (c as Container).eventMode === 'static')[yes ? 0 : 1];
+    const btn = this.savePromptButtons?.[yes ? 0 : 1];
     if (!btn) return false;
-    btn.emit('pointerdown', undefined as never);
+    btn.emit('pointerup', { stopPropagation: () => undefined } as never);
     return true;
   }
 
@@ -3987,7 +4017,7 @@ export class PixiRenderer implements SceneRenderer {
       titleCard: this.titleCardBox !== null,
       mapOverlay: this.mapOverlay.visible,
       chapter: this.chapterScreenBox.visible ? (t instanceof Text ? t.text : '') : null,
-      savePrompt: this.savePromptOpen,
+      savePrompt: this.savePromptButtons !== null,
     };
   }
 

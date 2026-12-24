@@ -49,6 +49,7 @@ export class FrameView {
   private readonly battleStrip = new Container();
   private readonly labelGfx = new Graphics();
   private readonly gaugeGfx = new Graphics();
+  private readonly blankGfx = new Graphics();
   private readonly townLeft = this.makeLabelText();
   private readonly townRight = this.makeLabelText();
   private readonly battleName = this.makeLabelText();
@@ -179,6 +180,20 @@ export class FrameView {
   }
 
   // ---- 마을 띠 ----
+
+  /** 라벨·게이지가 빈 회색 칸인 띠(승리 뒤 저장 묻기, 영상 1243~1248 s: 칸 테두리만 남는다). */
+  setTownBlank(blank: boolean): void {
+    if (blank && this.blankGfx.parent !== this.townStrip) {
+      const g = this.blankGfx;
+      for (const [x, y, w, h] of [[267, 5, 162, 20], [444, 5, 177, 20], [339, 27, GAUGE_W, 8]] as const) {
+        g.moveTo(x, y + h - 1).lineTo(x, y).lineTo(x + w - 1, y).stroke({ color: SHADOW, width: 1, alignment: 0 });
+        g.moveTo(x + w - 1, y).lineTo(x + w - 1, y + h - 1).lineTo(x, y + h - 1).stroke({ color: LIGHT, width: 1, alignment: 0 });
+      }
+      this.townStrip.addChild(g);
+    }
+    this.blankGfx.visible = blank;
+    for (const c of [this.labelGfx, this.gaugeGfx, this.townLeft, this.townRight, this.birdRed, this.birdBlue]) c.visible = !blank;
+  }
 
   private drawTownLabels(): void {
     const g = this.labelGfx.clear();

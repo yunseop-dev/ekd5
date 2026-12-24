@@ -3,8 +3,8 @@
 import { Application } from 'pixi.js';
 import './app/style.css';
 import { createSaveAvailabilityTracker } from './app/saveAvailability.js';
-import { createSaveSlot, deserializeGameState } from './app/saveData.js';
-import { saveSlot } from './app/saveStorage.js';
+import { createSaveContext } from './app/saveContext.js';
+import { deserializeGameState } from './app/saveData.js';
 import { mountSaveUI } from './app/saveUI.js';
 import { mountDebugPanel } from './app/debugPanel.js';
 import { mountEditor } from './app/editor.js';
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { files, scenarioN, resumeState } = await mountStartScreen(app);
+  const { files, scenarioN, resumeState, resumeBattle: resumedBattle } = await mountStartScreen(app);
 
   app.innerHTML = '';
   const gameWrap = document.createElement('div');
@@ -55,9 +55,9 @@ async function main(): Promise<void> {
   await renderer.preload();
   if (resumeState) {
     // "이어하기": 저장된 스냅샷을 그대로 되먹인다(scenarioN 포함) — 정적 재스캔(restoreStateForScenarioJump)보다
-    // 정확하다(실제로 겪은 분기 그대로다). 저장은 항상 안전 지점(시나리오 경계/자유 행동)에서만 했으므로
-    // 전투 중 상태가 섞여 있을 걱정이 없다(saveAvailability.ts).
+    // 정확하다(실제로 겪은 분기 그대로다). 전투 중 세이브면 전투 상태를 따로 들고 가 그 자리에서 잇는다.
     deserializeGameState(resumeState, state);
+    state.battleResume = resumedBattle ?? null;
   } else {
     // 0이 아닌 번호로 바로 시작하는 것도 "점프"다 — 얼굴 플래그·나이 단계를 앞 R 파일들에서 복원한다.
     if (scenarioN > 0) await restoreStateForScenarioJump(files, state, scenarioN);
@@ -66,14 +66,13 @@ async function main(): Promise<void> {
 
   const panel = mountDebugPanel(debugHost, state, () => renderer.currentBgmTrack);
   const saveAvailability = createSaveAvailabilityTracker(panel.hooks);
-  const saveUIHandle = mountSaveUI(saveHost, state, saveAvailability, (cb) => saveAvailability.onChange(cb));
-  // 원작 창 메뉴바(파일/기능/정보, D16) — 캔버스 바로 위. 저장·불러오기는 기존 저장 패널을 연다.
+  const saveContext = createSaveContext(state, saveAvailability, renderer);
+  const saveUIHandle = mountSaveUI(saveHost, saveContext, saveAvailability, (cb) => saveAvailability.onChange(cb));
+  // 원작 창 메뉴바(파일/기능/정보, D16) — 캔버스 바로 위. 저장은 「데이터 보존」 창, 불러오기는 옆의 저장 패널.
   mountMenuBar(canvasHost, { modeInput: () => renderer.modeInput(), run: (cmd) => renderer.runCommand(cmd) });
   renderer.onOpenSavePanel = () => saveUIHandle.open();
-  // 승리 뒤 「여기서 저장하겠습니까?」에서 예 → 저장 패널을 연다(원작 「데이터 보존」 슬롯 창 대신).
-  renderer.onSaveRequested = () => {
-    saveUIHandle.open();
-  };
+  // 툴바·메뉴 「저장」과 승리 뒤 「여기서 저장하겠습니까?」의 「예」가 여는 「데이터 보존」 창.
+  renderer.saveStore = saveContext;
   renderer.onUnimplemented = (op, name, at) => {
     const ul = debugHost.querySelector('#dbg-unimpl');
     if (ul) {
@@ -144,8 +143,8 @@ async function main(): Promise<void> {
       /** state.battle 과 렌더러가 실제로 쓰는 세션이 같은 객체인지(진단용). */
       battleSessionsMatch: () => renderer.debugBattleSessionsMatch(),
       /** Playwright 등에서 저장/안전 여부를 UI 클릭 없이 바로 확인할 때. */
-      saveAvailable: () => saveAvailability.safe,
-      saveToSlot: (i: number) => saveSlot(i, createSaveSlot(state)),
+      saveAvailable: () => saveContext.canSave(),
+      saveToSlot: (i: number) => saveContext.save(i),
       /** AI 페이즈 빨리 감기 켜기/끄기(phase 2b, 테스트 전용). */
       battleAiFastForward: (on: boolean) => renderer.setBattleAiFastForward(on),
       /** 일기토 화면이 떠 있는지(Playwright 스크린샷 시점 확인용). */
