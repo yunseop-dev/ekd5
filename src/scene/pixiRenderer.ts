@@ -58,7 +58,7 @@ import { DuelView } from './duelView.js';
 import { marchSe } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
 import { DialogSkin } from './dialogWindows.js';
-import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, choiceWindowPos, dialogInnerLayout, talkIconPlacement } from './dialogLayout.js';
+import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, choiceWindowPos, dialogInnerLayout, SpeakerSide, stripBannerLayout, talkIconPlacement, townDialogWindowY } from './dialogLayout.js';
 import { displayName } from './displayName.js';
 import { MapOverlay, shadowText } from './mapOverlay.js';
 import { conditionsPlan, startBannerPlan, turnBannerPlan } from './turnBanner.js';
@@ -71,6 +71,7 @@ import { paginateDialogBody } from '../vm/dialog.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
+import { levelUpCaption } from '../vm/josa.js';
 import { NAME_TIP_H, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
@@ -279,7 +280,6 @@ export class PixiRenderer implements SceneRenderer {
   /** 메뉴·툴바에서 연 창이 떠 있다. */
   private hudWindowOpen = false;
   /** 마지막 아이템 획득 유닛(아이템 획득 양피지 띠 자리, D30). */
-  private lastItemGet: { slot: number; at: number } | null = null;
   /** main.ts 가 이어 주는 저장 패널 열기(파일 > 저장/불러오기). */
   onOpenSavePanel: ((mode: 'save' | 'load') => void) | null = null;
 
@@ -394,6 +394,7 @@ export class PixiRenderer implements SceneRenderer {
       personName: (personId) => displayName(this.state.personName(personId)),
       clickSeq: () => this.clickSeq,
       messageSpeed: () => 1,
+      fonts: () => this.fontData,
       log: (msg) => this.logUnimplemented(0x68, msg, -1),
     });
   }
@@ -761,30 +762,9 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  /** 좌우 전역 토글(0x496b68): 화자가 바뀔 때마다 뒤집힌다. 조조(0)는 항상 1(왼쪽). 1=왼쪽, 0=오른쪽. */
-  private dialogSide: 0 | 1 = 1;
-  private lastDialogSpeaker: number | undefined;
-  /** 전투 말풍선은 따로 토글을 쓴다(0x496b64 / 마지막 화자 0x4bc298, `0x42f478`~`0x42f4a9`). 규칙은 같다. */
-  private balloonSide: 0 | 1 = 1;
-  private lastBalloonSpeaker: number | undefined;
-
-  private resolveDialogSide(speakerId: number): 0 | 1 {
-    if (speakerId === 0) {
-      this.dialogSide = 1;
-    } else if (this.lastDialogSpeaker !== undefined && speakerId !== this.lastDialogSpeaker) {
-      this.dialogSide = this.dialogSide === 1 ? 0 : 1;
-    }
-    this.lastDialogSpeaker = speakerId;
-    return this.dialogSide;
-  }
-
-  private resolveBalloonSide(speakerId: number): 0 | 1 {
-    // 마지막 화자(0x4bc298)는 처음에 0(빈 포인터)이라 첫 말풍선도 「화자가 바뀐」 것으로 보고 뒤집는다(초기값 0x496b64 = 1).
-    if (speakerId !== this.lastBalloonSpeaker) this.balloonSide = this.balloonSide === 1 ? 0 : 1;
-    if (speakerId === 0) this.balloonSide = 1;
-    this.lastBalloonSpeaker = speakerId;
-    return this.balloonSide;
-  }
+  /** 마을 대사창·전투 말풍선 좌우 전역(dialogLayout.ts SpeakerSide). 1=왼쪽, 0=오른쪽. */
+  private readonly townSide = new SpeakerSide();
+  private readonly balloonSide = new SpeakerSide();
 
   /**
    * 전투 말풍선 자리(캔버스 좌표, dialogLayout.ts battleBalloonLayout). 화자 유닛이 맵 위면 그 칸 기준(꼬리 포함), 아니면
@@ -848,18 +828,17 @@ export class PixiRenderer implements SceneRenderer {
     if (this.battleViewVisible && this.battleViewSession) {
       // 전투 중(`0x40bd02`)이면 Dialog_Show(`0x42fa65`)가 말풍선(`0x42efde`)으로 보낸다: 화자 유닛 바로 위·아래(끝 칸이면 옆)에
       // 창을 두고 바깥 꼬리가 유닛을 가리킨다(D02, 영상 165·175·239·281 s).
-      side = this.resolveBalloonSide(speakerId);
+      side = this.balloonSide.next(speakerId);
       const b = this.battleBalloonFor(speakerId);
       winX = b.x;
       winY = b.y;
       if (b.tail) tail = { kind: b.tail.kind, x: b.tail.x - winX, y: b.tail.y - winY };
     } else {
       // 좌우: ekd5-scene-notes.md 3.1. 왼쪽(1) = 창 x16, 오른쪽(0) = 창 x176.
-      side = this.resolveDialogSide(speakerId);
+      side = this.townSide.next(speakerId);
       winX = side === 1 ? 16 : 176;
-      // 위아래: 화자 액터의 화면 y > 200 → 창 y 56(위), 아니면 278/328(명령 버튼판이 떠 있으면 278, 아니면 328 — `0x41c632`).
-      const actorY = this.actors.get(speakerId)?.sprite.y ?? 0;
-      winY = actorY > 200 ? 56 : this.townPanelVisible ? 278 : 328;
+      // 위아래: 화자 액터의 화면 y > 200 → 창 y 56(위), 아니면 278/328(`0x41c632`). 액터 y 는 worldLayer 좌표(+40 = 화면).
+      winY = townDialogWindowY(this.actors.get(speakerId)?.sprite.y ?? 0, this.townPanelVisible);
       this.showTalkIcon(speakerId);
     }
     this.buildDialogFrame(side, tail);
@@ -908,6 +887,7 @@ export class PixiRenderer implements SceneRenderer {
     this.openModal();
     this.initDialogBox();
     await this.dialogSkin.load();
+    this.townSide.next(null); // 화자 없는 창도 좌우 전역을 건드린다(`0x42fb01`, 화자 0xFFFF → 0).
     // 화자 없는 가운데 창(`0x42fca9`): 양피지 352×144(흰 글상자 없음), 본문 남색(0xac, `0x430182`). 영상 1137 s(D40 계열).
     this.resetFrame(this.dialogFrame);
     this.dialogFrame.addChild(this.dialogSkin.frame(this.windowPalette(), 0, 352, 144));
@@ -1032,26 +1012,25 @@ export class PixiRenderer implements SceneRenderer {
   // 「조조 거병」, 1905s 「진류 조조군 본진」). 왼쪽 라벨 = 장 제목, 오른쪽 라벨 = 장소.
   async placeCaption(text: string): Promise<void> {
     this.townLabelRight = text;
-    await this.showParchment(text, null);
+    await this.showParchment(text);
   }
   async chapterTitle(text: string): Promise<void> {
     this.townLabelLeft = text;
-    await this.showParchment(text, null);
+    await this.showParchment(text);
   }
 
   private parchmentBox = new Container();
 
   /**
-   * 양피지 라벨/띠(MARK.E5 양피지 무늬 + 짙은 남색 글자, 테두리 밝은 선·그림자). at = null 이면 화면 가운데(장소 라벨, 영상 1227s:
-   * 약 130×50 px), 아니면 그 화면 좌표 근처(아이템 획득 띠, 영상 831s: 글자 폭 + 여백 × 약 48 px). 1초 보인다.
+   * 장소 라벨(MARK.E5 양피지 무늬 + 짙은 남색 글자, 테두리 밝은 선·그림자). 화면 가운데(영상 1227s: 약 130×50 px), 1초.
    */
-  private async showParchment(text: string, at: { x: number; y: number } | null): Promise<void> {
+  private async showParchment(text: string): Promise<void> {
     const box = this.parchmentBox;
     for (const c of box.removeChildren()) c.destroy({ children: true });
     const t = new Text({ text, style: new TextStyle({ fill: 0x1a2a6a, fontFamily: ['GulimChe', 'Gulim', 'Malgun Gothic', 'sans-serif'], fontSize: 14, fontWeight: 'bold', letterSpacing: 2 }) });
     t.resolution = 2;
-    const w = Math.max(at ? 160 : 130, Math.ceil(t.width) + 48);
-    const h = at ? 46 : 50;
+    const w = Math.max(130, Math.ceil(t.width) + 48);
+    const h = 50;
     const tex = this.hudAssets.parchment();
     const g = new Graphics();
     g.rect(3, 3, w, h).fill({ color: 0x000000, alpha: 0.35 });
@@ -1065,15 +1044,8 @@ export class PixiRenderer implements SceneRenderer {
     t.anchor.set(0.5);
     t.position.set(w / 2, h / 2);
     box.addChild(t);
-    let x: number;
-    let y: number;
-    if (at) {
-      x = Math.max(4, Math.min(CANVAS_W - w - 4, at.x - w / 2));
-      y = Math.max(BATTLE_VIEW_Y + 4, Math.min(BATTLE_VIEW_Y + BATTLE_VIEW_H - h - 4, at.y));
-    } else {
-      x = Math.round(CANVAS_W / 2 - w / 2);
-      y = Math.round(40 + 200 - h / 2 - 50);
-    }
+    const x = CANVAS_W / 2 - w / 2;
+    const y = 40 + 200 - h / 2 - 50;
     box.position.set(Math.round(x), Math.round(y));
     if (!box.parent) this.uiLayer.addChild(box);
     box.visible = true;
@@ -1239,17 +1211,39 @@ export class PixiRenderer implements SceneRenderer {
     return true;
   }
 
-  async showMessage(text: string): Promise<void> {
-    // 전투 중 아이템 획득(「…을 손에 넣었습니다!」, `0x431c4c` 모드 2)은 받는 유닛 근처의 가는 양피지 띠다(D30, 영상 831s·1007s).
-    const lig = this.lastItemGet;
-    if (this.battleViewVisible && lig && performance.now() - lig.at < 4000 && text.endsWith('손에 넣었습니다!')) {
-      this.lastItemGet = null;
-      const u = this.battleViewSession?.units[lig.slot];
-      const p = u ? cellToStage(u.x, u.y, this.battleScroll) : { x: CANVAS_W / 2, y: BATTLE_VIEW_Y + 120 };
-      await this.showParchment(text, { x: p.x + CELL_PX / 2, y: p.y - 70 });
-      return;
+  async showMessage(text: string, opts?: { strip?: boolean }): Promise<void> {
+    if (opts?.strip) await this.showStripBanner(text);
+    else await this.showCaptionText(text);
+  }
+
+  private stripBox = new Container();
+
+  /**
+   * 화면 위 가운데 양피지 띠(`0x431c4c` 모드 2 → `0x431a4d`/`0x431bb3`: 아이템 획득·레벨업). 창 그림은 대사창과 같은 종류 0,
+   * 글자는 비트맵 글꼴 남색(0xac). (속도+1)×10틱 보이고 클릭하면 바로 닫는다(`0x431c1b`~`0x431c31`).
+   */
+  private async showStripBanner(text: string): Promise<void> {
+    this.openModal();
+    await this.dialogSkin.load();
+    const box = this.stripBox;
+    for (const c of box.removeChildren()) c.destroy({ children: true });
+    const L = stripBannerLayout(text, this.battleViewVisible);
+    const color = rgbOf(this.windowPalette(), DIALOG_COLORS.centerBody, 0x001f7b);
+    const label = new HybridText(this.fontData, new TextStyle({ fill: color, fontFamily, fontSize: 16 }), { fill: color, lineHeight: 20 });
+    label.text = text;
+    label.position.set(L.textX, L.textY);
+    box.addChild(this.dialogSkin.frame(this.windowPalette(), 0, L.w, L.h), label);
+    box.position.set(L.x, L.y);
+    if (!box.parent) this.uiLayer.addChild(box);
+    box.visible = true;
+    try {
+      const seq = this.clickSeq;
+      // 메시지 속도 설정은 일기토와 같이 1 로 고정(1초).
+      for (let t = 0; t < 1000 && this.clickSeq === seq; t += 50) await sleep(50);
+    } finally {
+      box.visible = false;
+      this.closeModal();
     }
-    await this.showCaptionText(text);
   }
 
   /**
@@ -3199,7 +3193,7 @@ export class PixiRenderer implements SceneRenderer {
     if (res.healedHp > 0) this.spawnBattleFloatText(target.x, target.y, `+${res.healedHp}`, 0x4ade80);
     if (res.healedMp > 0) this.spawnBattleFloatText(target.x, target.y, `MP+${res.healedMp}`, 0x60a5fa);
     if (res.clearedAilments) this.spawnBattleFloatText(target.x, target.y, '회복!', 0xffffff);
-    if (res.levelUps > 0) await this.showMessage(`${this.state.personName(target.personId)}의 레벨이 올랐습니다!`);
+    if (res.levelUps > 0) await this.showLevelUp(target.personId, target.level);
     if (res.classUpTo !== null) {
       this.spawnBattleFloatText(target.x, target.y, '클래스 업!', 0xffe08a);
       await this.showMessage(`${this.state.personName(target.personId)}의 병과가 올랐습니다!`);
@@ -3265,13 +3259,18 @@ export class PixiRenderer implements SceneRenderer {
     if (result.weatherChangedTo !== null) this.setBattleNotice(`날씨가 ${weatherName(currentWeatherKind(s.setup))}(으)로 바뀌었습니다.`);
   }
 
-  /** result(반격 포함, 재귀) 에서 레벨업한 공격자가 있으면 "OO의 레벨이 올랐습니다!" 안내(Person_LevelUp 근사). */
+  /** 레벨업 띠(Person_LevelUp `0x407758` → `0x4078e3`). */
+  private async showLevelUp(personId: number, level: number): Promise<void> {
+    await this.showMessage(levelUpCaption(this.state.personName(personId), level), { strip: true });
+  }
+
+  /** result(반격 포함, 재귀) 에서 레벨업한 공격자가 있으면 레벨업 띠를 띄운다. */
   private async reportAttackLevelUps(result: AttackResult): Promise<void> {
     const s = this.battleSession;
     if (!s) return;
     if (result.attackerLevelUps > 0) {
-      const name = this.state.personName(s.units[result.attackerSlot]?.personId ?? NO_PERSON);
-      await this.showMessage(`${name}의 레벨이 올랐습니다!`);
+      const u = s.units[result.attackerSlot];
+      if (u) await this.showLevelUp(u.personId, u.level);
     }
     if (result.counter) await this.reportAttackLevelUps(result.counter);
   }
@@ -3279,8 +3278,8 @@ export class PixiRenderer implements SceneRenderer {
   private async reportTacticLevelUps(result: TacticCastResult): Promise<void> {
     const s = this.battleSession;
     if (!s || result.casterLevelUps <= 0) return;
-    const name = this.state.personName(s.units[result.casterSlot]?.personId ?? NO_PERSON);
-    await this.showMessage(`${name}의 레벨이 올랐습니다!`);
+    const u = s.units[result.casterSlot];
+    if (u) await this.showLevelUp(u.personId, u.level);
   }
 
   private backToBattleMenu(): void {
@@ -3629,7 +3628,6 @@ export class PixiRenderer implements SceneRenderer {
 
   async battleUnitFx(step: UnitFxStep): Promise<void> {
     if (!this.battleViewVisible) return;
-    if (step.kind === 'itemIcon') this.lastItemGet = { slot: step.slot, at: performance.now() };
     await this.unitPresence.play(step);
   }
 
@@ -4009,7 +4007,7 @@ export class PixiRenderer implements SceneRenderer {
       // `0x452964` 경험치 표시 → `0x408d42` 경험치 쓰기(모델은 VM 이 이미 바꿈).
       const u = this.battleViewSession?.units[cmd.exp.slot];
       if (u) this.spawnBattleFloatText(u.x, u.y, `EXP+${cmd.exp.exp}`, 0x9effa0);
-      if (cmd.exp.levelUps > 0) await this.showMessage(`${this.state.personName(cmd.exp.personId)}의 레벨이 올랐습니다!`);
+      if (cmd.exp.levelUps > 0 && u) await this.showLevelUp(cmd.exp.personId, u.level);
     }
   }
 

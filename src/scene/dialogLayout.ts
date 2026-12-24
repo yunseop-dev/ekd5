@@ -40,6 +40,46 @@ export function windowEdgeColors(kind: 0 | 1): { shadow: [number, number, number
 export const DIALOG_COLORS = { name: 0x3a, body: 0x1f, centerBody: 0xac, panel: 0x12, highlight: 0x3a } as const;
 
 /**
+ * 대사창 좌우 전역(마을 `0x496b68`·마지막 화자 `0x4bc29c`, 말풍선 `0x496b64`·`0x4bc298`). side 초기 1, 마지막 화자 초기 0,
+ * 다시 초기화하는 곳은 없다(쓰는 곳은 Dialog_Show `0x42fb01`·`0x42f478` 뿐) — 장면·전투를 넘어 이어진다.
+ * 화자가 바뀌면 뒤집고(첫 화자도 뒤집힘), 조조(0)는 항상 1. null = 화자 없는 창(원작에선 마지막 화자 0).
+ */
+export class SpeakerSide {
+  private side: 0 | 1 = 1;
+  private last: number | null = null;
+
+  next(speakerId: number | null): 0 | 1 {
+    if (speakerId !== this.last) this.side = this.side === 1 ? 0 : 1;
+    if (speakerId === 0) this.side = 1;
+    this.last = speakerId;
+    return this.side;
+  }
+}
+
+/**
+ * 마을 대사창 y. actorY = 인물 그림 왼쪽 위의 배경 좌표(worldLayer). 원작은 화면 좌표(위 띠 40px 포함)가 200 보다 크면
+ * 위(56), 아니면 아래(버튼판이 있으면 278, 없으면 328).
+ */
+export function townDialogWindowY(actorY: number, townPanelVisible: boolean): number {
+  if (actorY + 40 > 200) return 56;
+  return townPanelVisible ? 278 : 328;
+}
+
+/**
+ * 화면 위 양피지 띠(`0x431a4d`): 높이 48, 폭 = 32px 칸 수. 글자 바이트 수(CP949: 한글 2, ASCII 1)의 절반 올림이 n 일 때
+ * n 짝수면 max(n/2+1, 2)칸·글자 x+16, 홀수면 max(n/2+2, 2)칸·글자 x+24. 글자 y+16. 가로는 화면 가운데(320),
+ * y 는 마을 160 · 전투 144(뷰 높이/2 − 48).
+ */
+export function stripBannerLayout(text: string, battle: boolean): { x: number; y: number; w: number; h: number; textX: number; textY: number } {
+  let bytes = 0;
+  for (const ch of text) bytes += ch.charCodeAt(0) < 128 ? 1 : 2;
+  const n = Math.ceil(bytes / 2);
+  const odd = n % 2 === 1;
+  const cells = Math.max(Math.floor(n / 2) + (odd ? 2 : 1), 2);
+  return { x: 320 - cells * 16, y: battle ? 144 : 160, w: cells * 32, h: 48, textX: odd ? 24 : 16, textY: 16 };
+}
+
+/**
  * 화자 있는 대사창(448×96) 안 배치(`0x42fdb4`~`0x42ff70`). side 1 = 얼굴 왼쪽(창 x 16), 0 = 얼굴 오른쪽(창 x 176).
  * 좌표는 창 왼쪽 위 기준.
  */

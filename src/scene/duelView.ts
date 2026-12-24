@@ -6,6 +6,7 @@
 import { BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import type { DuelCommand, DuelFighterInfo, DuelSide } from '../battle/duel.js';
 import type { GameFiles } from '../data/fs.js';
+import { HybridText, type FontData } from './bitmapFont.js';
 import { type RGB, spriteSet, unitGfx } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import {
@@ -43,6 +44,8 @@ export interface DuelViewHooks {
   clickSeq(): number;
   /** 메시지 속도 0/1/2(없으면 1). */
   messageSpeed(): number;
+  /** 원본 비트맵 글꼴(없으면 null). */
+  fonts(): FontData | null;
   log(msg: string): void;
 }
 
@@ -85,7 +88,7 @@ interface SideVisual {
   name: Text;
   fighter: Sprite;
   balloon: Container;
-  balloonText: Text;
+  balloonText: HybridText;
 }
 
 export class DuelView {
@@ -233,7 +236,9 @@ export class DuelView {
       const fighter = new Sprite();
       fighter.visible = false;
       const balloon = new Container();
-      const balloonText = new Text({ text: '', style: new TextStyle({ fill: rgbHex(this.pal[0x1f]), fontFamily, fontSize: 16, lineHeight: 20 }) });
+      // 원작은 맵 대사와 같은 비트맵 글꼴(영상 2588 s). 글꼴 파일이 없으면 Pixi Text.
+      const ink = rgbHex(this.pal[0x1f]);
+      const balloonText = new HybridText(this.hooks.fonts(), new TextStyle({ fill: ink, fontFamily, fontSize: 16, lineHeight: 20 }), { fill: ink, lineHeight: 20 });
       balloon.visible = false;
       return { info, setIdx: spriteSet(unitGfx(info.personId, info.classId), info.faction), face, name, fighter, balloon, balloonText };
     };

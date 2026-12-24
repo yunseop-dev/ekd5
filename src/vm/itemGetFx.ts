@@ -11,6 +11,7 @@ import type { Arg } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { grantItem } from '../town/inventory.js';
 import { execBattleFxOp } from './battleFx.js';
+import { itemGetCaption } from './josa.js';
 import type { GameState } from './state.js';
 import { resolveUnitRef } from './unitRefs.js';
 
@@ -21,18 +22,6 @@ function val(a: Arg | undefined): number {
   if (Array.isArray(a) && a.length === 2 && typeof a[0] === 'number' && typeof a[1] === 'number') return a[1];
   if (typeof a === 'number') return a;
   return NONE;
-}
-
-/** 이름 뒤 목적격 조사(`0x40e9c8(이름, 2)`): 마지막 글자에 받침이 있으면 "을", 없으면 "를". 한글이 아니면 "을(를)". */
-export function objectParticle(name: string): string {
-  const last = name.charCodeAt(name.length - 1);
-  if (last >= 0xac00 && last <= 0xd7a3) return (last - 0xac00) % 28 === 0 ? '를' : '을';
-  return '을(를)';
-}
-
-/** "OO을(를) 손에 넣었습니다!" 자막 본문. */
-export function itemGetCaption(name: string): string {
-  return `${name}${objectParticle(name)} 손에 넣었습니다!`;
 }
 
 /** 전투 중 ITEM_GET. args = (아이템 tag23, 레벨 tag73, 되돌림 tag38, 받는 사람 tag2). */
@@ -51,7 +40,7 @@ export async function presentBattleItemGet(state: GameState, r: SceneRenderer, a
     else await r.wait(13 * TICK);
   }
   const name = state.items[itemId]?.name;
-  await r.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!');
+  await r.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!', { strip: true });
   grantItem(state, itemId, 1);
   // 되돌림은 `0x441e2a` 다시 그리기뿐(화면 맞춤 없음) — UNIT_ANIM 0 그림만.
   if (restore && u && u.status === UnitStatus.OnMap) await r.battleUnitAnim(u.slot, 0);

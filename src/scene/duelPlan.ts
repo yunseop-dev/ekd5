@@ -476,7 +476,7 @@ export function planResult(st: DuelStage, winner: DuelSide): DuelFrame[] {
 
 /** 말풍선 글을 3줄씩 페이지로 나눈다(`0x44532f`). 빈 줄도 한 줄로 센다. */
 export function balloonPages(text: string): string[][] {
-  const lines = text.split('\n');
+  const lines = text.replace(/\n+$/, '').split('\n');
   const pages: string[][] = [];
   for (let i = 0; i < lines.length; i += DUEL_BALLOON_LINES) pages.push(lines.slice(i, i + DUEL_BALLOON_LINES));
   return pages;

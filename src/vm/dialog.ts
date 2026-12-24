@@ -23,7 +23,8 @@ export function splitTalkBlocks(raw: string): TalkBlock[] {
  * linesPerPage 만 다르게 부른다. 빈 본문("")이면 빈 줄 1장([''])을 돌려준다(기존 동작 그대로 유지).
  */
 export function paginateDialogBody(body: string, linesPerPage: number): string[] {
-  const lines = body.split('\n');
+  // 끝의 줄바꿈은 줄로 세지 않는다 — 원작은 3줄 뒤 \n 이 있어도 빈 쪽을 띄우지 않는다(영상 1257 s R_02).
+  const lines = body.replace(/\n+$/, '').split('\n');
   const pages: string[] = [];
   for (let i = 0; i < lines.length; i += linesPerPage) {
     pages.push(lines.slice(i, i + linesPerPage).join('\n'));
