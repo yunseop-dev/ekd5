@@ -171,7 +171,16 @@ async function main(): Promise<void> {
       /** 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지. */
       overlay: () => renderer.debugOverlay(),
       /** 전투 결과 화면을 바로 띄운다(헤드리스 확인용 — 실제로는 BATTLE_REWARD 가 부른다). */
-      debugVictory: (gold: number) => void renderer.battleVictory(gold, [], false),
+      debugVictory: (gold: number, loot: string[] = []) => void renderer.battleVictory(gold, loot, false),
+      /** 개발 전용: 일기토 시작 화면(VS)만 띄운다(C09 확인용). sides = [적 쪽 personId·classId, 아군 쪽]. */
+      debugDuelStart: (a: [number, number], b: [number, number]) =>
+        void renderer.duel({
+          kind: 'start',
+          sides: [
+            { side: 0, personId: a[0], slot: 40, classId: a[1], faction: 2, level: 10 },
+            { side: 1, personId: b[0], slot: 0, classId: b[1], faction: 0, level: 10 },
+          ],
+        }),
       /** 클릭 대기 커서가 걸려 있는지. */
       waitCursor: () => renderer.debugWaitCursor(),
       /** 원작 창 틀 상태(툴바 켜짐·띠 라벨·전장 지도·유닛 팝업, vid-hud). */
