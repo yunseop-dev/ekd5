@@ -123,8 +123,23 @@ export class MinimapView {
     return { x: x - this.container.x, y: y - this.container.y };
   }
 
+  /**
+   * 잠깐 가리기(D-B5·D-B12·C09·C11): 일기토 화면·전투 결과(작전 종료·보상금) 동안은 그리지도 클릭을 받지도 않는다.
+   * 열림 상태(visible)는 그대로 두어 끝나면 다시 보인다. 원작의 이 창은 맵 뷰의 자식 창이라 그 화면들 위에 남지 않는다
+   * [근사: 원작은 영상 구간에서 창을 닫아 두어 직접 비교 장면 없음].
+   */
+  setSuppressed(on: boolean): void {
+    if (this.container.renderable === !on) return;
+    this.container.renderable = !on;
+    if (on) this.pointerUp();
+  }
+
+  get suppressed(): boolean {
+    return !this.container.renderable;
+  }
+
   contains(x: number, y: number): boolean {
-    if (!this.container.visible) return false;
+    if (!this.container.visible || !this.container.renderable) return false;
     const p = this.local(x, y);
     return p.x >= 0 && p.y >= 0 && p.x < this.size.w + B * 2 && p.y < this.size.h + MINIMAP_TITLE_H + B * 2;
   }
@@ -172,7 +187,7 @@ export class MinimapView {
     this.scrubbing = false;
   }
 
-  debugState(): { visible: boolean; x: number; y: number; w: number; h: number } {
-    return { visible: this.visible, x: this.container.x, y: this.container.y, w: this.size.w, h: this.size.h };
+  debugState(): { visible: boolean; suppressed: boolean; x: number; y: number; w: number; h: number } {
+    return { visible: this.visible, suppressed: this.suppressed, x: this.container.x, y: this.container.y, w: this.size.w, h: this.size.h };
   }
 }

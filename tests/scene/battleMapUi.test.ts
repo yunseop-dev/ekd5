@@ -1,0 +1,113 @@
+// 전투 맵 UI(S_01 영상 대조 D-B3·D-B6·D-B8·D-B9) 순수 로직.
+import { describe, expect, it } from 'vitest';
+import { RANGE_COLOR, checkerRgba, rangeColorIndex } from '../../src/scene/battleUi/rangeTint.js';
+import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, greyIconRgba, sidePopupPosition, terrainPopupContent } from '../../src/scene/battleUi/terrainPopup.js';
+import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor } from '../../src/scene/battleUi/moveClick.js';
+import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../src/scene/battleUi/itemList.js';
+import { POPUP_H, POPUP_W, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
+import type { Item } from '../../src/data/master.js';
+
+const view = { x: 0, y: 56, w: 640, h: 400 };
+
+describe('rangeTint (0x453d9d 체크 무늬)', () => {
+  it('(x%2 == y%2) 점만 색, 나머지 투명', () => {
+    const px = checkerRgba([0, 0, 195], 4);
+    const alpha = (x: number, y: number): number => px[(y * 4 + x) * 4 + 3]!;
+    expect([alpha(0, 0), alpha(1, 0), alpha(0, 1), alpha(1, 1)]).toEqual([255, 0, 0, 255]);
+    expect(Array.from(px.subarray(0, 3))).toEqual([0, 0, 195]);
+  });
+  it('색 번호: 조작 부대 이동 0x3c, AI·다른 부대 0x5a, 공격·책략 0x28', () => {
+    expect(rangeColorIndex('move')).toBe(0x3c);
+    expect(rangeColorIndex('aiMove')).toBe(0x5a);
+    expect(rangeColorIndex('attack')).toBe(RANGE_COLOR.attack);
+    expect(rangeColorIndex('tactic')).toBe(0x28);
+  });
+});
+
+describe('terrainPopup (지형 창 0x45774d)', () => {
+  it('평지: 불·바람만 쓸 수 있고 물·땅은 회색(영상 S_01 154s)', () => {
+    const c = terrainPopupContent(0);
+    expect(c.name).toBe('평지');
+    expect(c.icons.map((i) => [i.element, i.allowed])).toEqual([
+      ['fire', true],
+      ['water', false],
+      ['earth', false],
+      ['wind', true],
+    ]);
+    expect(c.icons.map((i) => i.markOff)).toEqual([0x1a2c0, 0x1a3c0, 0x1a4c0, 0x1a5c0]);
+    expect(c.icons.map((i) => [i.x, i.y])).toEqual([
+      [0x10, 0x44],
+      [0x30, 0x44],
+      [0x50, 0x44],
+      [0x70, 0x44],
+    ]);
+  });
+  it('산지(4): 땅·바람 가능, 여울(9): 물·바람 가능', () => {
+    expect(terrainPopupContent(4).icons.filter((i) => i.allowed).map((i) => i.element)).toEqual(['earth', 'wind']);
+    expect(terrainPopupContent(9).icons.filter((i) => i.allowed).map((i) => i.element)).toEqual(['water', 'wind']);
+  });
+  it('자리: 칸이 왼쪽 절반이면 오른쪽, 아래 끝 맞춤(154s 칸 x≈239 → 오른쪽)', () => {
+    const p = sidePopupPosition({ x: 239, y: 340 }, TERRAIN_POPUP_W, TERRAIN_POPUP_H, view);
+    expect(p).toEqual({ x: 239 + 48 + 2, y: 340 + 48 - TERRAIN_POPUP_H });
+    const q = sidePopupPosition({ x: 500, y: 60 }, TERRAIN_POPUP_W, TERRAIN_POPUP_H, view);
+    expect(q.x).toBe(500 - TERRAIN_POPUP_W - 2);
+    expect(q.y).toBe(56);
+  });
+  it('회색 아이콘: 투명 점은 그대로, 색은 회색', () => {
+    const out = greyIconRgba(new Uint8Array([255, 0, 0, 255, 10, 20, 30, 0]));
+    expect(out[0]).toBe(out[1]);
+    expect(out[1]).toBe(out[2]);
+    expect(Array.from(out.subarray(4))).toEqual([10, 20, 30, 0]);
+  });
+});
+
+describe('unit popup 자리(절반 규칙)', () => {
+  it('왼쪽 절반 칸은 왼쪽에 자리가 있어도 오른쪽(영상 S_01 154s·156s)', () => {
+    expect(popupPosition({ x: 239, y: 300 }, POPUP_H, view).x).toBe(239 + 48 + 2);
+  });
+  it('오른쪽 절반 칸은 왼쪽(영상 S_01 172s 하후돈)', () => {
+    expect(popupPosition({ x: 526, y: 216 }, POPUP_H, view).x).toBe(526 - POPUP_W - 2);
+  });
+});
+
+describe('moveClick (0x43f886)', () => {
+  // 3×1 격자: 출발 (0,0), (1,0) 도달·같은 편 유닛, (2,0) 도달 못 함.
+  const range = {
+    dist: Uint16Array.from([0, 1, 0xffff]),
+    canStop: (x: number, y: number) => y === 0 && x === 0,
+  };
+  it('제자리 = stay', () => {
+    expect(moveClickOutcome(range, 3, { x: 0, y: 0 }, { x: 0, y: 0 }, true)).toEqual({ kind: 'stay' });
+  });
+  it('도달했지만 유닛이 있으면 「다른 부대가 있으므로…」', () => {
+    expect(moveClickOutcome(range, 3, { x: 0, y: 0 }, { x: 1, y: 0 }, true)).toEqual({ kind: 'reject', message: MSG_OCCUPIED });
+  });
+  it('범위 밖은 유닛이 있어도 「이동 범위가 아닙니다.」 — 선택을 풀지 않는다', () => {
+    expect(moveClickOutcome(range, 3, { x: 0, y: 0 }, { x: 2, y: 0 }, false)).toEqual({ kind: 'reject', message: MSG_OUT_OF_RANGE });
+    expect(moveClickOutcome(range, 3, { x: 0, y: 0 }, { x: 2, y: 0 }, true)).toEqual({ kind: 'reject', message: MSG_OUT_OF_RANGE });
+    expect(MSG_OUT_OF_RANGE).toBe('이동 범위가 아닙니다.');
+  });
+  it('멈출 수 있는 칸 = move', () => {
+    const r2 = { dist: Uint16Array.from([0, 1]), canStop: () => true };
+    expect(moveClickOutcome(r2, 2, { x: 0, y: 0 }, { x: 1, y: 0 }, false)).toEqual({ kind: 'move' });
+  });
+  it('칠할 칸 = 도달한 칸 전부, 띠 자리 = 칸 가운데·칸 위 + 40', () => {
+    expect(reachedCells(range, 3)).toEqual([
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+    ]);
+    expect(rejectStripAnchor({ x: 192, y: 104 })).toEqual({ x: 216, y: 144 });
+  });
+});
+
+describe('도구 목록(영상 S_01 377s)', () => {
+  it('「이름/효능/재고」 3칸, 창 폭 270', () => {
+    expect(BATTLE_ITEM_COLUMNS.map((c) => c.title)).toEqual(['이름', '효능', '재고']);
+    expect(BATTLE_ITEM_WIN_W).toBe(270);
+    const bean = { name: '회복의 콩', type: 63, specialEffectCode: 255, price: 0, icon: 87, power: 0, specialEffectValue: 0, powerGrowth: 0, uniqueFlag: 0 } as unknown as Item;
+    const items: Item[] = [];
+    items[87] = bean;
+    const rows = battleItemRows([{ itemId: 87, count: 7 }], items, [null], () => () => {});
+    expect(rows[0]!.cells).toEqual(['회복의 콩', 'HP회복', '7']);
+  });
+});

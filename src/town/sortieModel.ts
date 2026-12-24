@@ -1,9 +1,14 @@
 // 출진 「장수 선택」 대화상자(236)의 후보 목록·선택 규칙. 순수 함수(화면은 scene/town/sortieScreen.ts).
 // 근거: `0x41aac4` Sortie_SelectUnitsDialog, `0x45ee6d`(칸 그리기), `0x45f3a2`/`0x45f3cc`(칸 위치) — ekd5-scene-notes.md 9.10.
 import type { GameState } from '../vm/state.js';
+import { personClassId } from './inventory.js';
+import { personSheet } from './personSheet.js';
 
 export interface SortieRoster {
-  /** 격자에 놓이는 순서: 강제 출진(조조 포함) 먼저, 그다음 동료(장수 번호 순). 제외 명단은 아예 없다. */
+  /**
+   * 대화상자에 넘기는 후보 순서: 강제 출진(조조 포함) 먼저, 그다음 동료(장수 번호 순). 제외 명단은 아예 없다.
+   * 격자에 실제로 놓이는 순서는 이것을 정렬한 initialSortieOrder 다(B11).
+   */
   candidates: number[];
   /** candidates 앞쪽 몇 명이 강제인가(`+0x110`). 강제는 선택 해제할 수 없고 글자색이 다르다. */
   forcedCount: number;
@@ -66,6 +71,137 @@ export function sortieSlotPos(index: number): { x: number; y: number } {
 /** "출진장수  - %2d/%2d"(0x498ce8) [확인]. */
 export function sortieCountText(selected: number, max: number): string {
   return `출진장수  - ${String(selected).padStart(2, ' ')}/${String(max).padStart(2, ' ')}`;
+}
+
+/**
+ * 실제로 쓰는 최대 출진 수(대화상자 객체 +0x10c): 최대와 후보 수 중 작은 값. `0x45e3f6`~`0x45e410` 에서 후보 수(+0x4)보다
+ * 크면 후보 수로 줄인다 [확인]. 「출진장수 - n/m」의 m(`0x45fab1`)·아래 칸 수(`0x460eaa`)·최소 인원 계산이 모두 이 값을 쓴다.
+ */
+export function sortieSlotCount(roster: SortieRoster): number {
+  return Math.min(roster.max, roster.candidates.length);
+}
+
+/**
+ * 최소 출진 수 = ⌊2 × 최대(+0x10c) / 3⌋ [확인: `0x45e0ee` — `shl eax,1; div 3; cmp [+0x108],eax; sbb; inc`].
+ * 최대 7 → 4(원작 영상 1671~1674 s: 2/7·3/7 에서 결정 회색, 4/7 에서 켜짐).
+ */
+export function sortieMinCount(roster: SortieRoster): number {
+  return Math.floor((sortieSlotCount(roster) * 2) / 3);
+}
+
+/**
+ * 「결정」(IDOK) 활성 조건: 고른 수 > 0 이고 고른 수 ≥ 최소 수 [확인]. `EnableWindow(GetDlgItem(hDlg,1), …)` 를
+ * 초기화(`0x45e528`)·칸 클릭 뒤(`0x45fa52`~`0x45fa99`)·`0x45e085` 에서 같은 식으로 부른다.
+ */
+export function sortieCanDecide(roster: SortieRoster, selectedCount: number): boolean {
+  return selectedCount > 0 && selectedCount >= sortieMinCount(roster);
+}
+
+/**
+ * 아래 패널 i 번째 칸의 바탕 그림(`0x460e83`~`0x460f65`) [확인]: i < 강제 수 → 강제 칸(0xbd100), i < 최소 수 → ▽ 칸
+ * (0xbc480, 「반드시 채울 칸」), 그 밖 → 빈 칸(0xbb800). ▽ 는 칸 위치로 정해지고, 장수 그림이 그 위에 덮인다.
+ */
+export function sortieSlotKind(roster: SortieRoster, index: number): 'forced' | 'required' | 'plain' {
+  if (index < roster.forcedCount) return 'forced';
+  if (index < sortieMinCount(roster)) return 'required';
+  return 'plain';
+}
+
+/**
+ * 격자 정렬 모드(전역 0x498c30 = 지금 모드, 0x498c3c = 오른쪽 단추의 모드) [확인]. 실행 파일 초기값은 0x498c30 = 1(부대속성),
+ * 0x498c3c = 2(레벨). 값은 게임을 켜 둔 동안 대화상자를 닫아도 남는다(세이브에는 없다).
+ * 1 부대속성(`0x45fd32`), 2 레벨(`0x45fd81`, +0x2c), 3 공격력(`0x45fdd0`), 4 정신력(`0x45fe14`), 5 방어력(`0x45fe58`).
+ * 모드 0(`0x45fcee`, 레코드 +0 낱말 오름차순)은 단추로 고를 수 없어 뺐다.
+ */
+export interface SortieSortState {
+  current: number;
+  levelMode: number;
+}
+
+export function initialSortieSortState(): SortieSortState {
+  return { current: 1, levelMode: 2 };
+}
+
+/** 오른쪽 단추 글자(`0x460466`~`0x460561`: "<%s%s%s>%s" + 0x48f808[모드] + "순"). 모드 2~5 = 레벨·공격력·정신력·방어력. */
+export const SORTIE_SORT_LABELS: Record<number, string> = { 1: '부대속성순', 2: '〈 레벨 〉순', 3: '〈공격력〉순', 4: '〈정신력〉순', 5: '〈방어력〉순' };
+
+/**
+ * 정렬 단추를 눌렀을 때(`0x460063`~`0x460116`) [확인]: 오른쪽 단추(1)를 이미 레벨 계열(2~5)일 때 누르면 다음 모드로
+ * 돌고(5 다음 2), 그 값을 오른쪽 단추 모드로 기억한다. 그다음 지금 모드 = [1, 오른쪽 단추 모드][단추].
+ */
+export function pressSortieSortButton(st: SortieSortState, button: 0 | 1): SortieSortState {
+  let { current, levelMode } = st;
+  if (button === 1 && current >= 2 && current < 6) {
+    current += 1;
+    if (current >= 6) current = 2;
+    levelMode = current;
+  }
+  current = button === 0 ? 1 : levelMode;
+  return { current, levelMode };
+}
+
+/** 병과 계열 순서 표(0x48f430, 27바이트) [확인]. 앞에 있을수록 먼저 온다. */
+const CLASS_FAMILY_ORDER = [25, 0, 18, 13, 3, 4, 1, 2, 7, 15, 14, 6, 12, 16, 17, 5, 11, 8, 10, 9, 19, 20, 23, 24, 21, 22, 26];
+
+/**
+ * 부대속성 정렬 키(`0x407c62`) [확인]: 계열(`0x407bc0`: 병과 ≤ 0x26 → 병과/3, < 0x35 → 병과−0x1a, 그 밖 0x1b)이
+ * 표에서 j 번째면 (27 − j) × 3, 병과 ≤ 0x26 이면 여기에 단계(병과 % 3)를 더한다. 큰 값이 먼저.
+ */
+export function sortieClassKey(classId: number): number {
+  const family = classId <= 0x26 ? Math.floor(classId / 3) : classId < 0x35 ? classId - 0x1a : 0x1b;
+  let j = CLASS_FAMILY_ORDER.indexOf(family);
+  if (j < 0) j = 27;
+  let key = (27 - j) * 3;
+  if (classId <= 0x26) key += classId % 3;
+  return key & 0xff;
+}
+
+/** 모드별 정렬 키(모두 큰 값이 먼저). 3~5 는 장수 정보 칸의 공격력·정신력·방어력 [추정: 장비 보정 포함 여부 `0x4074c6` 등 미확인]. */
+export function sortieSortKey(state: GameState, mode: number, personId: number): number {
+  switch (mode) {
+    case 1:
+      return sortieClassKey(personClassId(state, personId));
+    case 2:
+      return state.personLevel(personId);
+    case 3:
+      return personSheet(state, personId).atk;
+    case 4:
+      return personSheet(state, personId).spi;
+    case 5:
+      return personSheet(state, personId).def;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * 격자 순서 정렬: 삽입 정렬(`0x45ddc3`, 비교 > 0 일 때만 바꿈 → 안정)로 키 내림차순. 강제 인원도 함께 정렬된다
+ * (`0x45fe9c` 가 +0xa 순번 배열 전체 = 후보 수만큼 넘긴다) [확인].
+ */
+export function sortSortieOrder(order: readonly number[], keyOf: (personId: number) => number): number[] {
+  const a = [...order];
+  for (let i = 1; i < a.length; i++) {
+    for (let j = i; j > 0; j--) {
+      const x = a[j - 1] as number;
+      const y = a[j] as number;
+      if (keyOf(y) - keyOf(x) > 0) {
+        a[j - 1] = y;
+        a[j] = x;
+      } else break;
+    }
+  }
+  return a;
+}
+
+/**
+ * 대화상자를 열 때의 격자 순서(`0x45e3a2`~`0x45e3c7`) [확인]: 후보 순서(강제 → 장수 번호 순)를 오른쪽 단추 모드로 정렬하고,
+ * 지금 모드가 그와 다르면 다시 지금 모드로 정렬한다. 기본값이면 레벨 내림차순 → 부대속성 순(같은 병과 안에서는 레벨 높은 장수가 앞).
+ * 원작 R_02(영상 1671 s) 조조·하후돈·조인·하후연·조홍(Lv4)·악진·이전 이 이 규칙으로 나온다 — 합류 순서가 아니다.
+ */
+export function initialSortieOrder(state: GameState, roster: SortieRoster, st: SortieSortState): number[] {
+  let order = sortSortieOrder(roster.candidates, (id) => sortieSortKey(state, st.levelMode, id));
+  if (st.current !== st.levelMode) order = sortSortieOrder(order, (id) => sortieSortKey(state, st.current, id));
+  return order;
 }
 
 /** 칸 글자색(`0x45f040`~`0x45f0ab`): 선택+강제 0x28, 선택 0x1f, 미선택 0x3a(팔레트 번호) [확인: 번호, 실제 색은 추정]. */

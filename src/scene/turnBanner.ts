@@ -34,7 +34,11 @@ export type OverlayStep =
   | { kind: 'wait'; ms: number }
   /** 최소 대기 없이 ms 동안 기다리되 클릭하면 바로 끝(`0x42ec06`). */
   | { kind: 'waitClick'; ms: number }
-  | { kind: 'restore'; sweep: SweepDir };
+  | { kind: 'restore'; sweep: SweepDir }
+  /** 글자만 지운다(색조는 남김) — 전리품 화면이 「작전 종료 / 보상금」 글자를 걷을 때(`0x44d09c`). */
+  | { kind: 'clearText' }
+  /** 전리품 띠 한 줄(victoryScreen.ts lootStripPos, x·y 는 맵 뷰 기준). 그리기는 MapOverlayHooks.lootStrip. */
+  | { kind: 'lootStrip'; name: string; x: number; y: number };
 
 /** 뷰 폭에 따른 큰 글자 높이(`0x44cd6c`: 열 수 × 48 ≥ 0x2d0 이면 64, 아니면 48). */
 export function bannerFontSize(viewW: number): number {

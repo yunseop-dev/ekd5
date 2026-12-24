@@ -4,7 +4,7 @@
 //  497s 장보(적군, UNIT_BLINK): 「장보 도사 Lv 5」 / 92/92 / 48/48 / 「적군  요새 120%」
 //  277s 황건적(공격 대상): HP 막대 끝이 빨강(예상 피해) / 「손해 27  명중 90%」
 //  761s 공격 뒤 조조: 「Lv 3 군웅」 / HP / MP / 두루마리 + 분홍 Exp 막대 「6 / 100」 / 칼 「2」 갑옷 「0」(무기·방어구 경험치)
-// 배치: 기본은 유닛 왼쪽·아래 끝 맞춤, 왼쪽에 자리가 없으면 오른쪽. 공격 미리보기는 공격자 반대쪽·위 끝 맞춤 [근사: 영상 4장면].
+// 배치: 유닛이 맵 뷰 오른쪽 절반이면 왼쪽, 왼쪽 절반이면 오른쪽·아래 끝 맞춤(S_01 156s·172s 로 고침 — 예전 「기본 왼쪽」은 S_00 547s 하나뿐). 공격 미리보기는 공격자 반대쪽·위 끝 맞춤 [근사: 영상 4장면].
 import { terrainEffect } from '../../battle/combatStats.js';
 import type { BattleSession } from '../../battle/session.js';
 import { Faction, type BattleUnit } from '../../battle/types.js';
@@ -101,7 +101,8 @@ export function popupPosition(
   const rightX = cell.x + cellPx + 2;
   let x: number;
   if (opts.awayFromX !== undefined) x = opts.awayFromX <= cell.x ? rightX : leftX;
-  else x = leftX >= view.x ? leftX : rightX;
+  // 칸이 맵 뷰 왼쪽 절반이면 오른쪽, 아니면 왼쪽(영상 S_01 156s·172s·154s 지형 팝업, S_00 547s) [근사: 4장면].
+  else x = cell.x + cellPx / 2 < view.x + view.w / 2 ? rightX : leftX;
   if (x + POPUP_W > view.x + view.w) x = leftX;
   if (x < view.x) x = rightX;
   x = Math.max(view.x, Math.min(view.x + view.w - POPUP_W, x));

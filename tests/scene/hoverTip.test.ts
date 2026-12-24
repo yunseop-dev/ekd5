@@ -45,3 +45,14 @@ describe('nameTipPosition(NameTip 0x4628f6) — #23 이름 위치', () => {
     expect(nameTipPosition({ spriteLeft: 100, spriteTop: 30, width: 40, screenW: 640 }).y).toBe(40);
   });
 });
+
+describe('NAME_TIP_STYLE (B04)', () => {
+  it('흰 바탕 + 파란 테두리 + 검은 글자(원작 영상 1508 s)', async () => {
+    const { NAME_TIP_STYLE } = await import('../../src/scene/hoverTip.js');
+    expect(NAME_TIP_STYLE.bg).toBe(0xffffff);
+    expect(NAME_TIP_STYLE.text).toBe(0x000000);
+    const b = NAME_TIP_STYLE.border;
+    expect(b & 0xff).toBeGreaterThan((b >> 16) & 0xff); // 파랑이 빨강보다 진하다
+    expect(NAME_TIP_STYLE.borderWidth).toBeGreaterThan(0);
+  });
+});

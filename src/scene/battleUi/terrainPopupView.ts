@@ -1,0 +1,63 @@
+// 빈 칸 커서 지형 팝업(D-B3, Pixi). 내용·자리는 terrainPopup.ts.
+import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+import { TERRAIN_PIC, TERRAIN_POPUP_H, TERRAIN_POPUP_W, type TerrainPopupContent } from './terrainPopup.js';
+import { drawPopupBg } from './unitPopupView.js';
+
+const FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
+
+export interface TerrainPopupArt {
+  /** MARK.E5 16×16 아이콘(grey = 못 쓰는 속성). */
+  icon(markOff: number, grey: boolean): Texture | null;
+}
+
+export class TerrainPopupView {
+  readonly container = new Container();
+  private readonly bg = new Graphics();
+  private readonly pic = new Sprite();
+  private readonly picFrame = new Graphics();
+  private readonly name = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily: FONT, fontSize: 15, stroke: { color: 0x000000, width: 2 } }) });
+  private readonly icons = new Container();
+  private content: TerrainPopupContent | null = null;
+  private readonly art: TerrainPopupArt;
+
+  constructor(art: TerrainPopupArt) {
+    this.art = art;
+    this.name.resolution = 2;
+    this.container.addChild(this.bg, this.pic, this.picFrame, this.name, this.icons);
+    this.container.visible = false;
+    this.container.eventMode = 'none';
+  }
+
+  get current(): TerrainPopupContent | null {
+    return this.container.visible ? this.content : null;
+  }
+
+  /** picture = 커서 칸 맵 그림(48×48). */
+  show(c: TerrainPopupContent, picture: Texture | null, x: number, y: number): void {
+    this.content = c;
+    drawPopupBg(this.bg.clear(), TERRAIN_POPUP_W, TERRAIN_POPUP_H);
+    this.pic.texture = picture ?? this.pic.texture;
+    this.pic.visible = !!picture;
+    this.pic.position.set(TERRAIN_PIC.x, TERRAIN_PIC.y);
+    this.pic.width = TERRAIN_PIC.size;
+    this.pic.height = TERRAIN_PIC.size;
+    this.picFrame.clear().rect(TERRAIN_PIC.x - 0.5, TERRAIN_PIC.y - 0.5, TERRAIN_PIC.size + 1, TERRAIN_PIC.size + 1).stroke({ color: 0x000000, width: 1, alpha: 0.5 });
+    this.name.text = c.name;
+    this.name.position.set(66, 9);
+    for (const o of this.icons.removeChildren()) o.destroy();
+    for (const ic of c.icons) {
+      const t = this.art.icon(ic.markOff, !ic.allowed);
+      if (!t) continue;
+      const s = new Sprite(t);
+      s.position.set(ic.x, ic.y);
+      this.icons.addChild(s);
+    }
+    this.container.position.set(Math.round(x), Math.round(y));
+    this.container.visible = true;
+  }
+
+  hide(): void {
+    this.container.visible = false;
+    this.content = null;
+  }
+}

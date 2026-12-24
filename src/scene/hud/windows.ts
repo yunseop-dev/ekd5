@@ -76,11 +76,19 @@ function radioGroup(parent: Container, items: { x: number; y: number; text: stri
 
 // ---- 환경설정 ----
 
+/**
+ * 환경설정 창 왼쪽 위(클라이언트 px, B05). KANKYOU 대화상자 템플릿은 x,y = 0,0 + DS_CENTER(style 0x80c808c0) — 게임 창이 아니라
+ * 모니터 작업 영역 가운데에 뜬다. 원작 영상(1280×720, 게임 창은 왼쪽 940 px)에서 창 틀이 (435,159)~(865,686)이고
+ * 클라이언트 x = (영상 x − 10) / 1.487, y = (영상 y − 60) / 1.487 → (286, 67) [근사: 영상 1615 s 실측].
+ * 모달 대화상자라 바탕(툴바 포함)을 어둡게 하지 않는다 — 원작은 창이 떠 있어도 툴바 색이 그대로다.
+ */
+export const SETTINGS_WINDOW_POS = { x: 286, y: 67 } as const;
+
 /** 환경설정(KANKYOU). OK 면 저장한 값, 취소면 null. */
 export function openSettingsWindow(host: WindowHost): Promise<GameSettings | null> {
   return new Promise((resolve) => {
     const s: GameSettings = { ...DEFAULT_SETTINGS, ...getSettings() };
-    const win = makeWindow(host.stage, '환경설정', 189, 219);
+    const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, veilAlpha: 0 });
     const b = win.body;
     b.addChild(label('항목을 누르고 설정해 주십시오.', dx(9), dy(3)));
     b.addChild(label('설정을 종료한 후「OK」를 선택해 주십시오.', dx(9), dy(16)));

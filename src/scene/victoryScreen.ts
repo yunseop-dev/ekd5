@@ -1,6 +1,6 @@
 // 전투 결과 화면(BATTLE_REWARD 0x59 → `0x418f1d` → `0x44d5ff`)과 저장 묻기(`0x450da1`)의 순수 계획.
 // 원작(영상 1051 s O14): 맵을 검정 체크로 어둡게 한 뒤 큰 흰 글자 「작전 종료」(회색 그림자) → 20틱 → 그 아래(사각형 위쪽 + 4h)
-// 금색 「보상금 %5u」(그림자 0xad/0x25, 본 글자 0x43) → 20틱 → 30틱 또는 클릭 → 전리품 목록(`0x44d09c`) → 체크 걷기.
+// 금색 「보상금 %5u」(그림자 0xad/0x25, 본 글자 0x43) → 20틱 → 30틱 또는 클릭 → 전리품 화면(`0x44d09c`, lootPlan) → 체크 걷기.
 // 상자는 없다. 마지막 표시 플래그(tag38)가 켜진 전투는 「전작전 종료」 + 「Congratulations!」(`0x44d76a` 분기).
 // 그 뒤 戦後処理가 끝나고 전투 끝 처리(`0x450c43` → `0x450da1`)가 「여기서 저장하겠습니까?」(`0x431c4c(1, …)`, 문자열
 // `0x498a54`)를 묻고 예면 세이브 슬롯 창(`0x41c9e6`, 영상 1055 s 「데이터 보존」)을 연다.
@@ -17,11 +17,48 @@ export function rewardText(gold: number): string {
   return `보상금 ${String(gold).padStart(5, ' ')}`;
 }
 
+/** 전리품 화면 제목(`0x4989c4`). */
+export const LOOT_TITLE = '전리품';
+/** 전리품 띠 크기: MARK.E5 0x18dc0 의 32×48 양피지 조각 8장(`0x44d2fe`~`0x44d339`). */
+export const LOOT_STRIP_W = 0x100;
+export const LOOT_STRIP_H = 0x30;
+
 /**
- * 결과 화면 순서. loot = 전리품 이름(있으면 마지막에 「전리품」 글자로 보인다 — `0x44d09c` 의 정확한 그림은 미확인이라
- * 같은 글자 틀로 근사). final = BATTLE_REWARD tag38 이 0·0xFFFF 가 아님.
+ * 전리품 띠 왼쪽 위(맵 뷰 기준). 가로 = 뷰 가운데 − 128(`0x44d23b`~`0x44d252`). 세로: 띠마다 0x60 씩 내려가고(`0x44d5ae`),
+ * 3개 미만이면 0x60 아래에서 시작한다(`0x44d27b`). 기준 높이는 영상 2788 s 실측(1개일 때 띠 위 = 「작전 종료」 글자 가운데 + 51)
+ * [근사: 원작 사각형 계산 `0x44d15b`~`0x44d269` 을 다 풀지 못함].
  */
-export function victoryPlan(gold: number, loot: readonly string[], final: boolean, viewW: number): OverlayStep[] {
+export function lootStripPos(index: number, count: number, viewW: number, viewH: number): { x: number; y: number } {
+  const x = Math.trunc(viewW / 2) - LOOT_STRIP_W / 2;
+  const first = Math.trunc(viewH / 2) + 51 - (count >= 3 ? 0x60 : 0);
+  return { x, y: first + index * 0x60 };
+}
+
+/**
+ * 전리품 화면(`0x44d09c`, BATTLE_REWARD 결과 화면 끝): 색조는 남긴 채 글자를 걷고 큰 「전리품」(그림자 0x3a/0x37, 본 글자 0x12,
+ * 「작전 종료」보다 사각형 위쪽 4h 위) → 띠마다 20틱 뒤 양피지 띠(아이템 그림 32×32 + 이름) → 20틱 → 30틱 또는 클릭.
+ * [확인: 영상 2786~2789 s 「작전 종료 / 보상금 1100」 → 「전리품」 → 가죽투구 띠]
+ */
+export function lootPlan(loot: readonly string[], viewW: number, viewH: number): OverlayStep[] {
+  if (loot.length === 0) return [];
+  const h = bannerFontSize(viewW);
+  const steps: OverlayStep[] = [{ kind: 'clearText' }];
+  steps.push({ kind: 'text', item: { text: LOOT_TITLE, size: h, align: 'center', top: -4 * h, colors: [0x3a, 0x37, 0x12] } });
+  const items = loot.slice(0, 3);
+  items.forEach((name, i) => {
+    steps.push({ kind: 'wait', ms: 20 * TICK_MS });
+    steps.push({ kind: 'lootStrip', name, ...lootStripPos(i, items.length, viewW, viewH) });
+  });
+  steps.push({ kind: 'wait', ms: 20 * TICK_MS });
+  steps.push({ kind: 'waitClick', ms: 30 * TICK_MS });
+  return steps;
+}
+
+/**
+ * 결과 화면 순서. loot = 전리품 이름(있으면 「작전 종료 / 보상금」 뒤 별도 「전리품」 화면 — lootPlan).
+ * final = BATTLE_REWARD tag38 이 0·0xFFFF 가 아님.
+ */
+export function victoryPlan(gold: number, loot: readonly string[], final: boolean, viewW: number, viewH = 400): OverlayStep[] {
   const h = bannerFontSize(viewW);
   const grey: [number, number, number] = [0x18, 0x15, 0x12];
   const gold3: [number, number, number] = [0xad, 0x25, 0x43];
@@ -38,10 +75,7 @@ export function victoryPlan(gold: number, loot: readonly string[], final: boolea
     steps.push({ kind: 'text', item: { text: rewardText(gold), size: h, align: 'center', top: 4 * h, colors: gold3 } });
     steps.push({ kind: 'wait', ms: 20 * TICK_MS });
     steps.push({ kind: 'waitClick', ms: 30 * TICK_MS });
-    if (loot.length > 0) {
-      steps.push({ kind: 'text', item: { text: `전리품 ${loot.join(', ')}`, size: Math.trunc(h / 2), align: 'center', top: 6 * h, colors: grey } });
-      steps.push({ kind: 'waitClick', ms: 30 * TICK_MS });
-    }
+    steps.push(...lootPlan(loot, viewW, viewH));
   }
   steps.push({ kind: 'restore', sweep: 'edges' });
   return steps;

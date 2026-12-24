@@ -2,23 +2,33 @@
 // 왼쪽: 후보 격자(400×296, 7열 × 56×72 칸: 유닛 그림 48×48 + "Lv. %2d" + 이름) → "출진장수 - n/m" → 선택 패널(400×128,
 //       8열 × 50×64 칸). 오른쪽: 「장수 정보」(얼굴·이름·병과·Lv·자질 5종·능력치 막대). 아래: 결정/취소.
 // 칸에 마우스를 올리면 오른쪽 장수 정보가 그 장수로 바뀌고, 누르면 선택/해제(강제는 고정, 최대 수 상한).
-// 영상 2431s(D37) [확인]: 격자·선택 패널 바탕은 파란 돌 무늬, 고른 장수는 「Lv.」가 빨강이고 그림이 어둡다, 이름은 흰 글씨,
-// 격자 오른쪽 아래에 「부대속성순」「〈레벨〉순」 정렬 단추, 출진장수 칸은 하늘색 돌 타일(빈 칸에 ▽).
+// 영상 2431s(D37)·40s·1671s [확인]: 격자·선택 패널 바탕은 파란 돌 무늬, 고른 장수는 그림이 어둡다, 「Lv.」는 강제 출진
+// 장수만 빨강(나머지는 고른 장수도 흰색), 이름은 흰 글씨, 격자 오른쪽 아래에 「부대속성순」「〈레벨〉순」 정렬 단추,
+// 출진장수 칸은 하늘색 돌 타일이고 ▽ 는 최소 인원까지의 칸에만 있다. 「결정」은 최소 인원 전에는 회색(B10·D-T2).
 import { Container, Graphics, Rectangle, Sprite, TilingSprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
-import { personClassId } from '../../town/inventory.js';
 import { personSheet } from '../../town/personSheet.js';
 import {
+  SORTIE_SORT_LABELS,
   type SortieRoster,
+  type SortieSortState,
+  initialSortieOrder,
   initialSortieSelection,
+  initialSortieSortState,
+  pressSortieSortButton,
+  sortSortieOrder,
+  sortieCanDecide,
   sortieCellPos,
   sortieCountText,
+  sortieSlotCount,
+  sortieSlotKind,
   sortieSlotPos,
+  sortieSortKey,
   sortieTextColor,
   toggleSortie,
 } from '../../town/sortieModel.js';
 import type { TownScreenHost } from './host.js';
 import { sortieInfoPanel } from './personPanel.js';
-import { button, dx, dy, label, makeWindow, sunken } from './winKit.js';
+import { type Button, button, dx, dy, label, makeWindow, sunken } from './winKit.js';
 
 const GRID_W = 400; // 0x48f8b0
 const GRID_H = 296; // 0x48f8b4
@@ -26,21 +36,18 @@ const LOWER_W = 400; // 0x48f8c0
 const LOWER_H = 128; // 0x48f8c4
 const COUNT_H = 14; // 1388 정적 컨트롤 높이(9 DLU)
 
+/** 정렬 모드는 원작처럼 전역(0x498c30/0x498c3c)이라 대화상자를 닫아도 남는다(세이브에는 없다). */
+let sortState: SortieSortState = initialSortieSortState();
+
 /** 결정이면 고른 명단(강제 포함), 취소면 null. */
 export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Promise<number[] | null> {
   return new Promise((resolve) => {
     const win = makeWindow(host.stage, '장수 선택', 410, 303);
     let selected = initialSortieSelection(roster);
     let hovered: number | null = roster.candidates[0] ?? null;
-    // 정렬(격자 오른쪽 아래 단추): 강제 인원은 늘 앞에 두고 나머지만 다시 늘어놓는다 [추정: 강제 칸 처리 미확인].
-    let sortKey: 'class' | 'level' | null = null;
-    const order = (): number[] => {
-      const head = roster.candidates.slice(0, roster.forcedCount);
-      const tail = roster.candidates.slice(roster.forcedCount);
-      if (sortKey === 'class') tail.sort((a, b) => personClassId(host.state, a) - personClassId(host.state, b));
-      else if (sortKey === 'level') tail.sort((a, b) => host.state.personLevel(b) - host.state.personLevel(a));
-      return [...head, ...tail];
-    };
+    // 격자 순서: 열 때 레벨→부대속성 순으로 정렬(B11), 단추를 누르면 지금 순서를 그 모드로 다시 정렬(강제 인원 포함) [확인].
+    let gridOrder = initialSortieOrder(host.state, roster, sortState);
+    const order = (): number[] => gridOrder;
     const blueBg = (w: number, h: number): Container => {
       const tex: Texture | null = host.pattern?.('blue') ?? null;
       if (!tex) return new Graphics().rect(0, 0, w, h).fill(0x102a8a);
@@ -111,7 +118,8 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         });
         const kind = sortieTextColor(roster, selected, id);
         void colorOf;
-        const lvColor = kind === 'normal' ? 0xffffff : 0xff2020;
+        // 원작 40s·1671s: 강제(조조·하후돈)만 빨강, 고른 일반 장수·안 고른 장수는 흰색(D-T2) [확인: 영상].
+        const lvColor = kind === 'forced' ? 0xff2020 : 0xffffff;
         cell.addChild(label(`Lv. ${String(host.state.personLevel(id)).padStart(2, ' ')}`, 0, 32, { color: lvColor, align: 'center', w: 56, size: 13 }));
         cell.addChild(label(host.state.personName(id), 0, 48, { color: 0xffffff, align: 'center', w: 56 }));
         cell.eventMode = 'static';
@@ -136,7 +144,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     const drawLower = (): void => {
       for (const c of lower.removeChildren()) c.destroy({ children: true });
       lower.addChild(blueBg(LOWER_W, LOWER_H));
-      for (let i = 0; i < Math.min(16, Math.max(roster.max, selected.length)); i++) {
+      for (let i = 0; i < Math.min(16, Math.max(sortieSlotCount(roster), selected.length)); i++) {
         const pos = sortieSlotPos(i);
         const slot = new Container();
         slot.position.set(pos.x, pos.y);
@@ -151,7 +159,8 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         if (!tileTex) g.rect(0, 26, 48, 30).fill(0x9ad0e8);
         g.rect(0.5, 26.5, 47, 29).stroke({ color: 0x305068, width: 1 });
         const id = selected[i];
-        if (id === undefined) g.poly([16, 34, 32, 34, 24, 46]).stroke({ color: 0x406080, width: 1 });
+        // ▽ 는 「반드시 채울 칸」(i < 최소 인원) 바탕 그림에만 있고 장수 그림이 덮는다(`0x460efb`) [확인].
+        if (id === undefined && sortieSlotKind(roster, i) === 'required') g.poly([16, 34, 32, 34, 24, 46]).stroke({ color: 0x406080, width: 1 });
         slot.addChild(g);
         if (id !== undefined) {
           const sp = new Sprite();
@@ -177,14 +186,14 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     win.body.addChild(sortBtns);
     const drawSortButtons = (): void => {
       for (const c of sortBtns.removeChildren()) c.destroy({ children: true });
-      const defs: ['class' | 'level', string, number][] = [
-        ['class', '부대속성순', 0],
-        ['level', '〈 레벨 〉순', 22],
+      const defs: [0 | 1, string, number][] = [
+        [0, SORTIE_SORT_LABELS[1] ?? '', 0],
+        [1, SORTIE_SORT_LABELS[sortState.levelMode] ?? '', 22],
       ];
       for (const [key, text, oy] of defs) {
         const b = new Container();
         b.position.set(gx + 1 + 303, gy + 1 + 247 + oy);
-        const on = sortKey === key;
+        const on = sortState.current === (key === 0 ? 1 : sortState.levelMode);
         const bg = new Graphics().rect(0, 0, 88, 19).fill({ color: on ? 0x5070b0 : 0x203c8c, alpha: 0.95 });
         bg.moveTo(0, 18).lineTo(0, 0).lineTo(87, 0).stroke({ color: 0x8aa8e8, width: 1, alignment: 0 });
         bg.moveTo(87, 0).lineTo(87, 18).lineTo(0, 18).stroke({ color: 0x0a1440, width: 1, alignment: 0 });
@@ -194,7 +203,9 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         b.hitArea = new Rectangle(0, 0, 88, 19);
         b.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
-          sortKey = key;
+          sortState = pressSortieSortButton(sortState, key);
+          const mode = sortState.current;
+          gridOrder = sortSortieOrder(gridOrder, (pid) => sortieSortKey(host.state, mode, pid));
           drawAll();
         });
         sortBtns.addChild(b);
@@ -202,12 +213,14 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     };
 
     const drawAll = (): void => {
-      countText.text = sortieCountText(selected.length, roster.max);
+      countText.text = sortieCountText(selected.length, sortieSlotCount(roster));
+      decideBtn?.setEnabled(sortieCanDecide(roster, selected.length));
       drawSortButtons();
       drawGrid();
       drawLower();
       drawInfo();
     };
+    let decideBtn: Button | null = null;
     drawAll();
 
     const done = (r: number[] | null): void => {
@@ -215,7 +228,10 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
       resolve(r);
     };
     // 결정(1)·취소(2): (284,287,57,14)·(345,287,57,14) DLU [확인].
-    button(win.body, dx(284), dy(287), dx(57), dy(14), '결정', () => done([...selected]));
+    decideBtn = button(win.body, dx(284), dy(287), dx(57), dy(14), '결정', () => {
+      if (sortieCanDecide(roster, selected.length)) done([...selected]);
+    });
+    decideBtn.setEnabled(sortieCanDecide(roster, selected.length));
     button(win.body, dx(345), dy(287), dx(57), dy(14), '취소', () => done(null));
   });
 }

@@ -15,6 +15,8 @@ export interface MapOverlayHooks {
   view(): { x: number; y: number; w: number; h: number };
   /** 개발용 시간 배율(빨리 감기). 1 = 원작 시간. sleep 은 이미 배율을 반영한다고 보고, 시계로 재는 대기에만 쓴다. */
   timeScale?(): number;
+  /** 전리품 띠(256×48, 왼쪽 위 = (0,0)) 그림. 없거나 null 이면 그 띠는 건너뛴다(victoryScreen.ts). */
+  lootStrip?(name: string): Promise<Container | null>;
 }
 
 /** 열 하나를 다시 그리는 데 드는 시간 [추정: `0x455b28` 한 열 + `0x480ea6` 메시지 처리]. */
@@ -163,6 +165,18 @@ export class MapOverlay {
           case 'restore':
             await this.untint(st.sweep);
             break;
+          case 'clearText':
+            this.textLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+            break;
+          case 'lootStrip': {
+            const strip = await this.hooks.lootStrip?.(st.name);
+            if (strip) {
+              const v = this.hooks.view();
+              strip.position.set(v.x + st.x, v.y + st.y);
+              this.textLayer.addChild(strip);
+            }
+            break;
+          }
         }
       }
     } finally {

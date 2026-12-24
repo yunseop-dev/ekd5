@@ -45,3 +45,9 @@ export function nameTipPosition(q: NameTipPlacementInput): { x: number; y: numbe
   if (y < 40) y = 40;
   return { x, y };
 }
+
+/**
+ * 이름 말풍선 색(B04) [근사: 영상 1508 s 픽셀 — 흰 바탕(같은 영상의 흰 대사 말풍선과 같은 값 d8ded8), 파란 테두리
+ * (영상 ≈ 402f99 → 같은 비율로 보정 ≈ 4838c0), 검은 글자]. 원작 팔레트 번호는 미확인.
+ */
+export const NAME_TIP_STYLE = { bg: 0xffffff, border: 0x4838c0, borderWidth: 1, text: 0x000000 } as const;
