@@ -1561,7 +1561,7 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
       case Cmd.Victory: {
-        // 승리 조건: 0x19 가 보관한 마지막 문구를 승리 조건 창으로 다시 보인다.
+        // 승리 조건: SHOW_CONDITIONS_WND(0x1a)가 보관한(또는 저장에서 되찾은) 마지막 문구를 승리 조건 창으로 다시 보인다.
         const text = this.lastConditionsText;
         if (text) void this.showConditionsWindow(text);
         return;
@@ -2327,6 +2327,7 @@ export class PixiRenderer implements SceneRenderer {
     this.resetBattleVisuals();
     // 전투 전 이벤트 동안은 띠 라벨·날씨가 비어 있고(D17), 전장 지도는 첫 아군 배너 뒤에 뜬다(D18).
     this.battleStripReady = false;
+    this.lastConditionsText = ''; // 앞 전투의 승리 조건이 남지 않게(이 전투의 0x1a 나 복원이 채운다)
     this.minimap.reset();
     await this.loadBattleAssets(session);
     // 추정: 시작 화면 위치는 미확인 — 아군 출진 슬롯 첫 유닛(보통 조조)을 가운데 둔다.
@@ -2623,8 +2624,14 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
+  /** 조작 입력이 끝났다(명령 확정·이동 중): 남은 안내 문구를 지운다. 뒤이은 대사·아이템 획득·작전 종료에 남지 않게. */
+  private clearBattleNotice(): void {
+    this.battleNoticeText.text = '';
+    this.battleNoticeUntil = 0; // 앞선 setBattleNotice 타이머가 되살리지 않게
+  }
+
   private defaultBattleNotice(): string {
-    if (!this.bp) return '';
+    if (!this.bp || this.bp.mode === 'busy' || this.bp.mode === 'moving') return '';
     return '좌클릭: 선택·이동  우클릭/Esc: 취소  방향키·가장자리: 스크롤';
   }
 
@@ -3051,6 +3058,7 @@ export class PixiRenderer implements SceneRenderer {
     const u = s.units[ui.slot]!;
     ui.origin = { x: u.x, y: u.y, dir: u.dir, moveDone: u.moveDone };
     ui.mode = 'moving';
+    this.clearBattleNotice();
     this.battleRangeGfx.clear();
     this.updateBattleHud();
     await this.animateBattleWalk(u.slot, path);
@@ -3097,6 +3105,7 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.battleRangeGfx.clear();
     ui.mode = 'busy';
+    this.clearBattleNotice();
     ui.pendingWait = ui.slot;
     this.updateBattleHud();
   }
@@ -3239,6 +3248,7 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.battleRangeGfx.clear();
     ui.mode = 'busy';
+    this.clearBattleNotice();
     this.updateBattleHud();
     const result = resolveAttack(s, attackerSlot, targetSlot, s.rng);
     await this.playAttackResult(result);
@@ -3255,6 +3265,7 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.battleRangeGfx.clear();
     ui.mode = 'busy';
+    this.clearBattleNotice();
     this.updateBattleHud();
     const tactic = s.getTactics()[tacticId];
     const g = s.grid;
@@ -3302,6 +3313,7 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.battleRangeGfx.clear();
     ui.mode = 'busy';
+    this.clearBattleNotice();
     this.updateBattleHud();
     const target = s.units[targetSlot]!;
     const res = resolveItemUse(s, itemId, targetSlot);
@@ -4046,7 +4058,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   captureBattleView(): BattleViewState {
-    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels() };
+    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels(), conditions: this.lastConditionsText };
   }
 
   restoreBattleView(view: BattleViewState): void {
@@ -4054,6 +4066,7 @@ export class PixiRenderer implements SceneRenderer {
     for (const [personId, gfx] of view.personGfx) this.setPersonGfx(personId, gfx);
     this.townLabelLeft = view.labels.left;
     this.townLabelRight = view.labels.right;
+    this.lastConditionsText = view.conditions ?? '';
     // 전투 한복판이므로 띠·날씨·전장 지도는 처음부터 보인다.
     this.battleStripReady = true;
     this.updateBattleHud();

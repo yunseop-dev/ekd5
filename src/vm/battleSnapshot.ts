@@ -76,11 +76,17 @@ export function restoreBattleSession(snapshot: BattleSnapshot, state: GameState)
 }
 
 /** 불러온 전투를 화면에 올린다(戦前処理의 SCENE_SETUP 모드 3 이 하던 일). */
-export async function resumeBattle(snapshot: BattleSnapshot, state: GameState, renderer: SceneRenderer): Promise<BattleSession> {
+export async function resumeBattle(
+  snapshot: BattleSnapshot,
+  state: GameState,
+  renderer: SceneRenderer,
+  fallbackConditions?: string,
+): Promise<BattleSession> {
   const session = restoreBattleSession(snapshot, state);
   state.battle = session;
   await renderer.beginBattle(session);
   await renderer.sceneSetup(3, [0, 0, 0, 0]);
-  if (snapshot.view) renderer.restoreBattleView?.(snapshot.view);
+  const view = snapshot.view;
+  if (view) renderer.restoreBattleView?.({ ...view, conditions: view.conditions || fallbackConditions });
   return session;
 }
