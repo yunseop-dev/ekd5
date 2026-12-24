@@ -241,6 +241,9 @@ export class PixiRenderer implements SceneRenderer {
   private personGfxOverride = new Map<number, number>();
   private clickSeq = 0;
   private audioCache = new Map<string, HTMLAudioElement>();
+  /** 데이터 폴더에 없던 소리 파일 이름(BGM track_NN.ogg/mp3 등). 데이터 폴더는 세션 동안 바뀌지 않으니 다시 묻지 않는다 —
+   * 예전에는 PLAY_BGM 이 트랙을 바꿀 때마다 같은 404 를 되풀이했다(영천~사수관 한 판에 28건). */
+  private readonly missingAudio = new Set<string>();
   private bgmTrack: HTMLAudioElement | null = null;
   private bgmTrackNo = -1;
   /** playBgm 요청 세대 번호(소리 섹션 경쟁 상태 방지 — 아래 playBgm 주석). */
@@ -1314,6 +1317,7 @@ export class PixiRenderer implements SceneRenderer {
     if (cached) return cached;
     const sources: GameFiles[] = altFiles ? [this.files, altFiles] : [this.files];
     for (const src of sources) {
+      if (src === this.files && this.missingAudio.has(name)) continue;
       try {
         const bytes = await src.read(name);
         const blob = new Blob([new Uint8Array(bytes)]);
@@ -1323,6 +1327,7 @@ export class PixiRenderer implements SceneRenderer {
         this.audioCache.set(cacheKey, audio);
         return audio;
       } catch {
+        if (src === this.files) this.missingAudio.add(name);
         continue;
       }
     }
@@ -1450,8 +1455,10 @@ export class PixiRenderer implements SceneRenderer {
       const s = this.battleViewSession;
       this.frame.setBattleReady(this.battleStripReady && !!s);
       if (s) this.frame.setBattleInfo(battleTitleFor(s.mapIndex, this.state.battleNames), s.turn + 1, s.setup.turnLimit);
-      // 일기토 화면·전투가 끝난 뒤(작전 종료·보상금·전리품 화면)에는 전장 지도를 가린다(D-B12·C09·C11).
-      this.minimap.setSuppressed(this.duelView.visible || !this.battleSession || this.battleResultShown);
+      // 일기토 화면·전투 루프가 끝난 뒤에는 전장 지도를 가린다(D-B12·C09). 작전 종료·보상금 화면(BATTLE_REWARD 는 전투 루프
+      // 안에서 돈다)에서는 가리지 않는다 — 영천 영상 1051 s(O14)에 전장 지도가 그대로 떠 있다. 예전 C11 의 「가림」은 사수관
+      // 영상 2786 s 기준이었는데, 그 방송은 결과 화면 전부터 전장 지도를 닫아 둔 상태였다(compare-s01 part-c 49행).
+      this.minimap.setSuppressed(this.duelView.visible || !this.battleSession);
       this.minimap.update();
     }
   }
@@ -2194,6 +2201,9 @@ export class PixiRenderer implements SceneRenderer {
       this.battleView,
       this.battleHudBg,
       this.battleNoticeText,
+      // 맵 위 색조 + 큰 글자(턴 배너·승리 조건·작전 종료)는 맵만 덮는다. 전장 지도는 원작에서 별도 자식 창이라 그 위에 밝게 남는다
+      // (영천 영상 339 s 턴 배너·493 s 승리 조건·1051 s 작전 종료 모두 전장 지도가 물들지 않았다).
+      this.mapOverlay.layer,
       // 전장 지도(자식 창)는 커서 팝업보다 아래(D-B5).
       this.minimap.container,
       this.unitPopup.container,
@@ -2202,7 +2212,6 @@ export class PixiRenderer implements SceneRenderer {
       this.battleConfirm,
       this.battleBanner,
       this.battleConditionsWin,
-      this.mapOverlay.layer,
     );
     this.battleLayer.visible = false;
   }
@@ -2319,7 +2328,6 @@ export class PixiRenderer implements SceneRenderer {
     // 전투 전 이벤트 동안은 띠 라벨·날씨가 비어 있고(D17), 전장 지도는 첫 아군 배너 뒤에 뜬다(D18).
     this.battleStripReady = false;
     this.minimap.reset();
-    this.battleResultShown = false;
     await this.loadBattleAssets(session);
     // 추정: 시작 화면 위치는 미확인 — 아군 출진 슬롯 첫 유닛(보통 조조)을 가운데 둔다.
     const first = session.units.find((u) => u.slot < 15 && u.status === UnitStatus.OnMap) ?? session.units.find((u) => u.status === UnitStatus.OnMap);
@@ -2597,8 +2605,6 @@ export class PixiRenderer implements SceneRenderer {
     this.terrainPopup.show(c, pic, pos.x, pos.y);
   }
   private terrainPic: Texture | null = null;
-  /** 전투 결과(작전 종료·보상금·전리품) 화면을 띄운 뒤 — 다음 전투 시작까지 전장 지도를 가린다. */
-  private battleResultShown = false;
   private terrainPicKey = '';
 
   private hideUnitPopup(): void {
@@ -3987,11 +3993,13 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 전투 결과 화면(`0x44d5ff`, victoryScreen.ts): 「작전 종료」 + 금색 「보상금」, 상자 없음(D15, 영상 1051 s). */
   async battleVictory(gold: number, loot: string[], final: boolean): Promise<void> {
+    this.victoryScreens.push({ gold, loot: [...loot], final, mapView: this.battleViewVisible });
     if (!this.battleViewVisible) {
       await this.showCaptionText(`보상금 ${gold}`);
       return;
     }
-    this.battleResultShown = true; // 전장 지도 가림(C11)
+    // 결과 화면 동안은 고를 행동이 없다 — 아래 안내 띠에 남은 「행동을 고르십시오」를 지운다(원작에는 이 띠가 없다).
+    this.battleNoticeText.text = '';
     await this.mapOverlay.play(victoryPlan(gold, loot, final, BATTLE_VIEW_W, BATTLE_VIEW_H));
   }
 
@@ -4134,8 +4142,11 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  /** 개발 전용: 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지. */
-  debugOverlay(): { titleCard: boolean; mapOverlay: boolean; chapter: string | null; savePrompt: boolean } {
+  /** 개발 전용: 이번 세션에 띄운 결과 화면 기록. 결과 화면은 배속(?fast=)에 따라 0.2초 남짓이라 폴링으로는 놓치기 쉽다. */
+  private readonly victoryScreens: { gold: number; loot: string[]; final: boolean; mapView: boolean }[] = [];
+
+  /** 개발 전용: 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지 + 지금까지 띄운 결과 화면(작전 종료·보상금) 기록. */
+  debugOverlay(): { titleCard: boolean; mapOverlay: boolean; chapter: string | null; savePrompt: boolean; victories: { gold: number; loot: string[]; final: boolean; mapView: boolean }[] } {
     const first = this.chapterScreenText.children[0] as Container | undefined;
     const t = first?.children[first.children.length - 1];
     return {
@@ -4143,6 +4154,7 @@ export class PixiRenderer implements SceneRenderer {
       mapOverlay: this.mapOverlay.visible,
       chapter: this.chapterScreenBox.visible ? (t instanceof Text ? t.text : '') : null,
       savePrompt: this.savePromptButtons !== null,
+      victories: this.victoryScreens.map((v) => ({ ...v, loot: [...v.loot] })),
     };
   }
 

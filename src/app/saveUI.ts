@@ -37,6 +37,7 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
     <button id="save-toggle" class="ekd5-save-toggle">저장</button>
     <div id="save-body" class="ekd5-save-body" style="display:none">
       <div id="save-status" class="ekd5-save-status"></div>
+      <div id="save-notice" class="ekd5-save-status"></div>
       <div id="save-slots"></div>
       <div class="ekd5-row">
         <label>가져오기: <input id="save-import" type="file" accept="application/json" /></label>
@@ -51,6 +52,9 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
   const toggleBtn = el.querySelector<HTMLButtonElement>('#save-toggle')!;
   const body = el.querySelector<HTMLDivElement>('#save-body')!;
   const statusEl = el.querySelector<HTMLDivElement>('#save-status')!;
+  // 마지막 동작 결과(저장·가져오기·가져오기 대상). 저장 가능 여부 줄(statusEl)은 render 가 매번 다시 쓰므로 따로 둔다 —
+  // 예전에는 같은 줄에 썼다가 바로 뒤 render() 가 「지금은 저장할 수 없음 — …」으로 덮어 가져오기 성공 문구가 사라졌다.
+  const noticeEl = el.querySelector<HTMLDivElement>('#save-notice')!;
   const slotsEl = el.querySelector<HTMLDivElement>('#save-slots')!;
   const importInput = el.querySelector<HTMLInputElement>('#save-import')!;
   const reloadBtn = el.querySelector<HTMLButtonElement>('#save-reload')!;
@@ -85,7 +89,7 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
         if (slot && !confirm(`슬롯 ${i}을 덮어쓸까요?\n기존: ${slotSummary(slot)}`)) return;
         const newSlot = context.makeSlot();
         const ok = saveSlot(i, newSlot);
-        statusEl.textContent = ok ? `슬롯 ${i}에 저장했습니다.` : '저장 실패 — 브라우저 저장소를 쓸 수 없습니다(프라이빗 모드/용량 초과 등).';
+        noticeEl.textContent = ok ? `슬롯 ${i}에 저장했습니다.` : '저장 실패 — 브라우저 저장소를 쓸 수 없습니다(프라이빗 모드/용량 초과 등).';
         render();
       });
       row.querySelector<HTMLButtonElement>('[data-act="export"]')!.addEventListener('click', () => {
@@ -100,7 +104,7 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
       });
       row.querySelector<HTMLButtonElement>('[data-act="import"]')!.addEventListener('click', () => {
         importTargetIndex = i;
-        statusEl.textContent = `가져오기 대상 = 슬롯 ${i}. 아래 "가져오기"에서 파일을 고르세요.`;
+        noticeEl.textContent = `가져오기 대상 = 슬롯 ${i}. 아래 "가져오기"에서 파일을 고르세요.`;
       });
       row.querySelector<HTMLButtonElement>('[data-act="delete"]')!.addEventListener('click', () => {
         if (!slot) return;
@@ -119,9 +123,9 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
       try {
         const slot = await importSlotFromFile(file);
         const ok = saveSlot(importTargetIndex, slot);
-        statusEl.textContent = ok ? `슬롯 ${importTargetIndex}로 가져왔습니다. "새로고침해서 불러오기"로 이어하세요.` : '가져오기 실패(저장소 오류)';
+        noticeEl.textContent = ok ? `슬롯 ${importTargetIndex}로 가져왔습니다. "새로고침해서 불러오기"로 이어하세요.` : '가져오기 실패(저장소 오류)';
       } catch (err) {
-        statusEl.textContent = `가져오기 실패: ${String(err instanceof Error ? err.message : err)}`;
+        noticeEl.textContent = `가져오기 실패: ${String(err instanceof Error ? err.message : err)}`;
       } finally {
         importInput.value = '';
         render();
