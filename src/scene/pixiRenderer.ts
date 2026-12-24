@@ -241,6 +241,9 @@ export class PixiRenderer implements SceneRenderer {
   private personGfxOverride = new Map<number, number>();
   private clickSeq = 0;
   private audioCache = new Map<string, HTMLAudioElement>();
+  /** 데이터 폴더에 없던 소리 파일 이름(BGM track_NN.ogg/mp3 등). 데이터 폴더는 세션 동안 바뀌지 않으니 다시 묻지 않는다 —
+   * 예전에는 PLAY_BGM 이 트랙을 바꿀 때마다 같은 404 를 되풀이했다(영천~사수관 한 판에 28건). */
+  private readonly missingAudio = new Set<string>();
   private bgmTrack: HTMLAudioElement | null = null;
   private bgmTrackNo = -1;
   /** playBgm 요청 세대 번호(소리 섹션 경쟁 상태 방지 — 아래 playBgm 주석). */
@@ -1314,6 +1317,7 @@ export class PixiRenderer implements SceneRenderer {
     if (cached) return cached;
     const sources: GameFiles[] = altFiles ? [this.files, altFiles] : [this.files];
     for (const src of sources) {
+      if (src === this.files && this.missingAudio.has(name)) continue;
       try {
         const bytes = await src.read(name);
         const blob = new Blob([new Uint8Array(bytes)]);
@@ -1323,6 +1327,7 @@ export class PixiRenderer implements SceneRenderer {
         this.audioCache.set(cacheKey, audio);
         return audio;
       } catch {
+        if (src === this.files) this.missingAudio.add(name);
         continue;
       }
     }
