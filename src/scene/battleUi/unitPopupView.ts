@@ -1,4 +1,4 @@
-// 짙은 녹색 반투명 유닛 팝업(Pixi). 내용은 unitPopup.ts popupContent. 아이콘은 MARK.E5(하트·깃털·두루마리·칼·갑옷).
+// 반투명(맵이 비치는 어두운 덮개) 유닛 팝업(Pixi). 내용은 unitPopup.ts popupContent. 아이콘은 MARK.E5(하트·깃털·두루마리·칼·갑옷).
 import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
 import { POPUP_EXP_H, POPUP_H, POPUP_W, barSegments, type PopupContent } from './unitPopup.js';
 
@@ -8,6 +8,18 @@ const BAR_W = 136;
 
 export interface PopupIcons {
   icon(name: 'heart' | 'feather' | 'scroll' | 'sword' | 'armor'): Texture | null;
+}
+
+/**
+ * 팝업 바탕(유닛·지형 팝업 공용, D-B4). 원작 바탕은 정해진 녹색이 아니라 **맵이 비치는 어두운 덮개**다 — S_00(영천)이 녹색으로
+ * 보인 것은 밑이 풀밭이어서이고, S_01(사수관) 흙 위에서는 갈색, 같은 S_01 에서도 풀밭 위(408s)는 어두운 녹갈색이다.
+ * 영상 표본(S_01 156s 흙 123,114,71 → 81,63,19 / 408s 풀 41,71,31 → 32,36,20)에 맞춘 근사: 0x140000 을 40% 덮는다
+ * [근사: 원작 합성 방식(`0x455bf7`·`0x47f3cd(0, 0x12, 0x1f)`)은 미해독]. 적이 아군을 칠 때는 붉은 덮개(영상 S_00 949s).
+ */
+export function drawPopupBg(g: Graphics, w: number, h: number, hostile = false): void {
+  g.rect(0, 0, w, h).fill({ color: hostile ? 0x401008 : 0x140000, alpha: hostile ? 0.72 : 0.4 });
+  g.rect(0.5, 0.5, w - 1, h - 1).stroke({ color: hostile ? 0xa06050 : 0x8a7a5a, width: 1 });
+  g.rect(1.5, 1.5, w - 3, h - 3).stroke({ color: 0x000000, width: 1, alpha: 0.6 });
 }
 
 function txt(size = 14, color = 0xffffff): Text {
@@ -47,10 +59,7 @@ export class UnitPopupView {
   show(c: PopupContent, x: number, y: number): void {
     this.content = c;
     const h = this.height(c);
-    const g = this.bg.clear();
-    g.rect(0, 0, POPUP_W, h).fill({ color: c.hostileTint ? 0x401008 : 0x0c2a0c, alpha: 0.72 });
-    g.rect(0.5, 0.5, POPUP_W - 1, h - 1).stroke({ color: c.hostileTint ? 0xa06050 : 0x7a9a6a, width: 1 });
-    g.rect(1.5, 1.5, POPUP_W - 3, h - 3).stroke({ color: 0x000000, width: 1, alpha: 0.6 });
+    drawPopupBg(this.bg.clear(), POPUP_W, h, c.hostileTint);
     for (const o of this.icons.removeChildren()) o.destroy();
     for (const o of this.texts.removeChildren()) o.destroy();
     const b = this.bars.clear();
