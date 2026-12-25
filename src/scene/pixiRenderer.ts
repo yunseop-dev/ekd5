@@ -2351,6 +2351,12 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.closeBattleConfirm();
     this.battleBanner.visible = false;
+    // 유닛 팝업·지형 팝업·정보 창도 걷는다 — 전투 뒤 대사·보상 화면 위에 남지 않게(호로관 승리 장면 결함).
+    // 선택 커서(흰 테두리)는 원작 승리 장면에서 남는지 확인하지 않아 그대로 둔다.
+    this.popupLock = false;
+    this.hideUnitPopup();
+    this.battleInfoPanelSlot = null;
+    this.battleInfoPanel.visible = false;
     // 원작 승리 화면은 戦後処理의 BATTLE_REWARD(`0x44d5ff`, battleVictory)가 그린다 — 예전 「승리!」 보강 배너는 그것과
     // 겹쳐 지웠다(D15). 패배는 GAME_OVER 화면이 이어진다.
   }
@@ -3592,6 +3598,8 @@ export class PixiRenderer implements SceneRenderer {
           if (!this.battleAiFastForward && this.battleViewVisible) await sleep(150 / devTimeScale);
           await controls.unitActionDone(slot);
         },
+        // 트리거가 전투를 끝냈으면(승리 내레이션 등) 남은 AI 유닛은 미리보기도 행동도 하지 않는다(`0x450a18`).
+        ended: () => controls.ended,
       };
       await runAiPhase(session, kind, hooks);
     } finally {
