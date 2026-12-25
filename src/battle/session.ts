@@ -196,11 +196,13 @@ export class BattleSession {
     return this.tactics;
   }
 
-  /** 주머니에서 아이템 하나를 쓴다(수량 1 감소). 없으면 false. */
+  /** 주머니에서 아이템 하나를 쓴다(수량 1 감소). 없으면 false. 마지막 하나를 쓰면 항목을 지운다 —
+   * 마을 창고 takeItem(town/inventory.ts)과 같게, 개수 0 인 항목([id, 0])이 창고·세이브에 남지 않게 한다. */
   useBagItem(itemId: number): boolean {
     const n = this.itemBag.get(itemId) ?? 0;
     if (n <= 0) return false;
-    this.itemBag.set(itemId, n - 1);
+    if (n === 1) this.itemBag.delete(itemId);
+    else this.itemBag.set(itemId, n - 1);
     return true;
   }
 

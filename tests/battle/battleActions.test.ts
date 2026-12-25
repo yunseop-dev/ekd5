@@ -129,6 +129,17 @@ describe('resolveItemUse(도구 조립)', () => {
     expect(s.itemBag.get(0)).toBe(2);
   });
 
+  it('마지막 하나를 쓰면 주머니에서 항목째 지운다(개수 0 항목 [id, 0] 을 남기지 않는다)', () => {
+    const item = bean();
+    const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], targetFaction: Faction.Player, items: [item] });
+    const target = s.unitOfPerson(1)!;
+    target.hp = 10;
+    s.itemBag.set(0, 1);
+    expect(resolveItemUse(s, 0, target.slot)).not.toBeNull();
+    expect(s.itemBag.has(0)).toBe(false);
+    expect([...s.itemBag]).toEqual([]);
+  });
+
   it('재고가 없으면 null을 돌려주고 아무것도 바꾸지 않는다', () => {
     const item = bean();
     const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], targetFaction: Faction.Player, items: [item] });
