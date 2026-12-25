@@ -1720,6 +1720,11 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private onTownButtonClick(key: string): void {
+    // 장수와 대화 중(talkBusy)이거나 대사창·대화상자가 떠 있으면(modalDepth) 버튼을 무시한다. 예전에는 대화 도중 「구입」을
+    // 누르면 대화 대사와 첫 클릭 대사(「악진, 물자를 조달하라!」)가 같은 대사창을 번갈아 덮어 첫 대사가 사라지고, 그 버튼의
+    // 「처음 한 번」 표시(TownOrderFlags)만 소비돼 다음 클릭에도 대사가 안 나왔다(R_02 플레이, 재현: 대화 중 구입 클릭).
+    // 원작은 대사창이 클릭을 기다리는 동안 버튼판을 누를 수 없다 [추정: 대사 대기 루프가 입력을 가져간다, 미확인].
+    if (this.talkBusy || this.modalDepth > 0) return;
     if (key === 'sortie') {
       void this.openSortieDialog();
       return;
