@@ -113,4 +113,22 @@ describe.skipIf(!hasDataDir)('격자 첫 순서(실제 DATA.E5)', () => {
     const r = buildSortieRoster(s);
     expect(names(s, initialSortieOrder(s, r, initialSortieSortState()))).toEqual(['조조', '하후돈', '조인', '하후연', '조홍', '악진', '이전']);
   });
+
+  it('R_03 원작(동탁 추격전 영상 505·514 s: 조조4·하후돈4·조인3·하후연5·이전4·조홍4·악진3): 악진이 Lv3 이라 경보병 맨 뒤', () => {
+    const s = state();
+    for (const id of [0, 1, 11, 12]) s.personProgress.set(id, { level: 4, exp: 0 });
+    for (const id of [5, 10]) s.personProgress.set(id, { level: 3, exp: 0 });
+    s.personProgress.set(6, { level: 5, exp: 0 });
+    const r = buildSortieRoster(s);
+    expect(names(s, initialSortieOrder(s, r, initialSortieSortState()))).toEqual(['조조', '하후돈', '조인', '하후연', '이전', '조홍', '악진']);
+  });
+
+  it('R_03 재구현 플레이(악진도 Lv4): 경보병 셋이 같은 레벨이면 장수 번호 순(악진 10·이전 11·조홍 12) — R_01 과 같은 규칙', () => {
+    const s = state();
+    // playthrough-s02/r03/11_sortie.png: 조조3·하후돈4·조인3·하후연4·악진4·이전4·조홍4
+    for (const id of [1, 6, 10, 11, 12]) s.personProgress.set(id, { level: 4, exp: 0 });
+    for (const id of [0, 5]) s.personProgress.set(id, { level: 3, exp: 0 });
+    const r = buildSortieRoster(s);
+    expect(names(s, initialSortieOrder(s, r, initialSortieSortState()))).toEqual(['조조', '하후돈', '조인', '하후연', '악진', '이전', '조홍']);
+  });
 });
