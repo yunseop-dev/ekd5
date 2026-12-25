@@ -1,6 +1,6 @@
 // 원작 창 틀 명령 표·켜짐 규칙(vid-hud D16/D17/D19). 근거: RT_MENU APPMENU·TBBUTTON 표(파일 0x96c88)·영상.
 import { describe, expect, it } from 'vitest';
-import { APP_MENU, Cmd, commandEnabled, gaugeSplit, menuTitleEnabled, toolbarLayout, toolbarSlots, turnLabelText, type UiModeInput } from '../../src/scene/hud/commands.js';
+import { APP_MENU, Cmd, commandEnabled, gaugeSplit, menuTitleEnabled, toolbarLayout, toolbarSlots, turnBarWidth, turnLabelText, type UiModeInput } from '../../src/scene/hud/commands.js';
 
 const EVENT: UiModeInput = { battle: false, playerInput: false, freeRoam: false, modal: false };
 const FREE: UiModeInput = { battle: false, playerInput: false, freeRoam: true, modal: false };
@@ -66,6 +66,14 @@ describe('띠 글자·게이지', () => {
   it('「턴 수%3d/%2d」', () => {
     expect(turnLabelText(1, 20)).toBe('턴 수  1/20');
     expect(turnLabelText(12, 30)).toBe('턴 수 12/30');
+  });
+  it('턴 라벨 빨간 칸 = MulDiv(turn, 128, limit)(0x47850d) — 동탁 추격전 영상 545 s 1/20, 1855 s 13/20', () => {
+    expect(turnBarWidth(1, 20)).toBe(6);
+    expect(turnBarWidth(13, 20)).toBe(83);
+    expect(turnBarWidth(10, 20)).toBe(64);
+    expect(turnBarWidth(1, 30)).toBe(4);
+    expect(turnBarWidth(20, 20)).toBe(126); // 라벨 안쪽 폭에서 자른다
+    expect(turnBarWidth(5, 0)).toBe(0); // 제한 턴 없음
   });
   it('간웅도 게이지: 빨강 = 간웅도 × 2px(영상 73s 50 → 1227s 60)', () => {
     expect(gaugeSplit(50)).toEqual({ red: 100, blue: 100 });
