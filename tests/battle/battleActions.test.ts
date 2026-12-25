@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Class, Item, MoveRow, Person, Tactic } from '../../src/data/master.js';
 import { resolveItemUse, resolveTacticCast, runAiPhase } from '../../src/battle/battleActions.js';
 import { Rng } from '../../src/battle/rng.js';
-import { BattleSession } from '../../src/battle/session.js';
+import { BattleResult, BattleSession } from '../../src/battle/session.js';
 import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
 
@@ -129,6 +129,17 @@ describe('resolveItemUse(도구 조립)', () => {
     expect(s.itemBag.get(0)).toBe(2);
   });
 
+  it('마지막 하나를 쓰면 주머니에서 항목째 지운다(개수 0 항목 [id, 0] 을 남기지 않는다)', () => {
+    const item = bean();
+    const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], targetFaction: Faction.Player, items: [item] });
+    const target = s.unitOfPerson(1)!;
+    target.hp = 10;
+    s.itemBag.set(0, 1);
+    expect(resolveItemUse(s, 0, target.slot)).not.toBeNull();
+    expect(s.itemBag.has(0)).toBe(false);
+    expect([...s.itemBag]).toEqual([]);
+  });
+
   it('재고가 없으면 null을 돌려주고 아무것도 바꾸지 않는다', () => {
     const item = bean();
     const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], targetFaction: Faction.Player, items: [item] });
@@ -176,6 +187,49 @@ describe('runAiPhase(AI 페이즈 실행 조립)', () => {
     expect(target.hp).toBeLessThan(hpBefore); // 실제로 피해를 입었다(resolveAttack 가 상태를 바꿨다).
     expect(acted).toContain(enemy.slot);
     expect(enemy.actionDone).toBe(true); // 행동 끝 처리까지 마쳤다.
+  });
+
+  it('전투가 끝났으면(트리거 승리·B+1 ≠ 0) 남은 AI 유닛은 미리보기·이동·공격을 하지 않는다(0x450a18)', async () => {
+    const persons: Person[] = [person([40, 40, 10, 10, 10]), person([40, 40, 10, 10, 10]), person([40, 40, 10, 10, 10])];
+    const records = Array.from({ length: 115 }, () => emptyDeployRecord());
+    records[0] = { ...emptyDeployRecord(), personId: 0, x: 5, y: 8, faction: Faction.Player };
+    records[40] = { ...emptyDeployRecord(), personId: 1, x: 5, y: 2, faction: Faction.Enemy, aiMode: 1 };
+    records[41] = { ...emptyDeployRecord(), personId: 2, x: 6, y: 2, faction: Faction.Enemy, aiMode: 1 };
+    const mk = (): BattleSession =>
+      BattleSession.create({
+        records,
+        setup: { turnLimit: 20, levelOffsetTag: 0, enemyLeader: null, allyLeader: null, climate: 0, weatherStage: 1 },
+        mapIndex: 0,
+        grid: flatMap(10, 10),
+        persons,
+        classes: new Array(53).fill(null).map(() => CLASS),
+        moveTable: MOVE_TABLE,
+        items: [],
+        tactics: [],
+      });
+    // 첫 유닛 행동 뒤 트리거가 전투를 끝냈다 → 두 번째 유닛은 손대지 않는다.
+    const s = mk();
+    let over = false;
+    const previewed: number[] = [];
+    await runAiPhase(s, 'enemy', {
+      onBeforeAct: (slot) => void previewed.push(slot),
+      onUnitActed: () => {
+        over = true;
+      },
+      ended: () => over,
+    });
+    const first = s.unitOfPerson(1)!;
+    const second = s.unitOfPerson(2)!;
+    expect(previewed).toEqual([first.slot]);
+    expect(second.x).toBe(6);
+    expect(second.y).toBe(2);
+    expect(second.actionDone).toBe(false);
+    // ended 훅이 없어도 session.result(B+1) 가 진행이 아니면 바로 끝낸다.
+    const s2 = mk();
+    s2.result = BattleResult.Win;
+    const previewed2: number[] = [];
+    await runAiPhase(s2, 'enemy', { onBeforeAct: (slot) => void previewed2.push(slot) });
+    expect(previewed2).toEqual([]);
   });
 
   it('혼란(ailments 8)이면 이동도 공격도 하지 않는다(map 노트 0.11)', async () => {

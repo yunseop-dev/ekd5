@@ -5,7 +5,7 @@
 //   마을(73s·1227s·2385s): 툴바 y 4~37, 라벨 (267,5)~(428,24)·(444,5)~(620,24), 게이지 (339,27)~(539,35) 양 끝 새 그림, 배경 y 40~.
 // 띠 바탕은 Win32 버튼 면 색(C0C0C0). 전투 전 이벤트 동안은 라벨·날씨가 비어 있다(D17, 영상 162~246s) — setBattleReady(false).
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
-import { type CmdId, GAUGE_W, gaugeSplit, toolbarLayout, turnLabelText, type ToolbarRect } from './commands.js';
+import { type CmdId, GAUGE_W, gaugeSplit, toolbarLayout, turnBarWidth, turnLabelText, type ToolbarRect } from './commands.js';
 
 export const TOWN_BAND_H = 40;
 export const BATTLE_BAND_H = 56;
@@ -81,13 +81,16 @@ export class FrameView {
   /** 날씨 그림 컨테이너(weatherView.container) — 전투 띠에 붙인다. */
   private weather: Container | null = null;
   private battleReady = false;
+  /** 턴 라벨의 빨간 칸(턴/제한 비례, turnBarWidth). 라벨 배경 위·글자 아래. */
+  private readonly turnBar = new Graphics();
+  private turnBarW = -1;
 
   private readonly icons: FrameIcons;
   constructor(icons: FrameIcons) {
     this.icons = icons;
     this.container.addChild(this.band, this.toolbar, this.townStrip, this.battleStrip);
     this.townStrip.addChild(this.labelGfx, this.gaugeGfx, this.townLeft, this.townRight, this.birdRed, this.birdBlue);
-    this.battleStrip.addChild(this.battleName, this.battleTurn);
+    this.battleStrip.addChild(this.turnBar, this.battleName, this.battleTurn);
     this.drawTownLabels();
     this.setMode(false);
   }
@@ -263,7 +266,6 @@ export class FrameView {
     if (this.battleReady) {
       drawBlueLabel(g, 33, 35, 160, 18);
       drawBlueLabel(g, 240, 35, 128, 18);
-      g.rect(241, 36, 5, 16).fill(0xd01010);
     } else {
       // 전투 전 이벤트 동안(라벨·날씨가 비어 있을 때)은 색 없는 회색 움푹한 칸만 남는다(C03·D-B2, 영상 1686 s).
       for (const c of battleEmptyCells()) drawSunkenCell(g, c.x, c.y, c.w, c.h);
@@ -284,7 +286,21 @@ export class FrameView {
     if (!ready) {
       this.battleName.text = '';
       this.battleTurn.text = '';
+      this.setTurnBar(0);
     }
+  }
+
+  /** 빨간 칸을 폭 w 로 다시 그린다(폭이 바뀔 때만). 라벨 안쪽 왼쪽(241, 36)부터, 높이 16. */
+  private setTurnBar(w: number): void {
+    if (w === this.turnBarW) return;
+    this.turnBarW = w;
+    const g = this.turnBar.clear();
+    if (w > 0) g.rect(241, 36, w, 16).fill(0xd01010);
+  }
+
+  /** 지금 그려진 빨간 칸 폭(px) — 검사용. */
+  get turnBarPixels(): number {
+    return Math.max(0, this.turnBarW);
   }
 
   get isBattleReady(): boolean {
@@ -295,6 +311,7 @@ export class FrameView {
     if (!this.battleReady) return;
     this.battleName.text = name;
     this.battleTurn.text = turnLabelText(turn, limit);
+    this.setTurnBar(turnBarWidth(turn, limit));
   }
 
   battleLabels(): { name: string; turn: string } {

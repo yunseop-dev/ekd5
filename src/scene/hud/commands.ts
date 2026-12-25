@@ -174,6 +174,19 @@ export function turnLabelText(turn: number, limit: number): string {
   return `턴 수${String(turn).padStart(3, ' ')}/${String(limit).padStart(2, ' ')}`;
 }
 
+/** 턴 라벨 빨간 칸의 폭(px). 원작 `0x47850d` 가 `MulDiv(turn, 128, limit)`(KERNEL32, `[0x48f0e4]`, 반올림)로 폭을
+ * 구해 라벨 면(폭 128)을 파랑(브러시 `0x1b1c0`)으로 채운 뒤 왼쪽부터 그 폭만큼 빨강(`0x1b250`)으로 덧칠한다 —
+ * 턴이 갈수록 빨강이 늘어난다(동탁 추격전 영상 545 s 1/20 ≈ 6px, 1855 s 13/20 ≈ 83px [확인: 프레임 실측]).
+ * 제한 턴이 없으면(0 이하 — 원작 데이터 S_00~57 은 전부 20~40 이라 실제로는 없다) MulDiv 가 -1 을 돌려주니 0 으로
+ * 본다. 라벨 안쪽 칸(테두리 1px 안, 126px)을 넘지 않게 자른다. */
+export const TURN_BAR_FULL = 128;
+export const TURN_BAR_INNER = 126;
+export function turnBarWidth(turn: number, limit: number): number {
+  if (!(limit > 0) || !(turn > 0)) return 0;
+  const w = Math.round((turn * TURN_BAR_FULL) / limit);
+  return Math.max(0, Math.min(TURN_BAR_INNER, w));
+}
+
 /** 간웅도 게이지(빨강|파랑, 폭 200px = 간웅도 0~100 × 2). 빨강 = 간웅도, 왼쪽부터 [확인: 영상 73s 50% → 1227s 60%,
  * R_00 선택지 1 이 VAR_OP(2) +10]. */
 export const GAUGE_W = 200;

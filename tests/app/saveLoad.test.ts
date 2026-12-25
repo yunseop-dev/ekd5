@@ -51,6 +51,18 @@ function fillTransientFields(state: GameState): void {
   state.nextScenarioSet = true;
 }
 
+describe('창고 개수 0 항목', () => {
+  it('옛 세이브의 [id, 0] 항목은 불러올 때 버린다', () => {
+    const src = new GameState();
+    src.itemBag.set(1, 3);
+    const data = serializeGameState(src);
+    (data as unknown as Record<string, unknown>).itemBag = [[1, 3], [88, 0]];
+    const dst = new GameState();
+    deserializeGameState(data, dst);
+    expect([...dst.itemBag]).toEqual([[1, 3]]);
+  });
+});
+
 describe('serializeGameState/deserializeGameState 라운드트립', () => {
   it('진행 상태 필드가 전부 보존된다(256 이상 스토리 플래그 포함)', () => {
     const src = new GameState();

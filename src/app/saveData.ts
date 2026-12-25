@@ -136,7 +136,11 @@ export function deserializeGameState(data: Record<string, unknown>, state: GameS
       if (Array.isArray(value)) for (const v of value) cur.add(v);
     } else if (cur instanceof Map) {
       cur.clear();
-      if (Array.isArray(value)) for (const entry of value as [unknown, unknown][]) cur.set(entry[0], entry[1]);
+      if (Array.isArray(value)) for (const entry of value as [unknown, unknown][]) {
+        // 창고 개수 0 항목은 버린다 — 옛 버전 전투 useBagItem 이 다 쓴 소모품을 [id, 0] 으로 남긴 세이브가 있다.
+        if (key === 'itemBag' && typeof entry[1] === 'number' && entry[1] <= 0) continue;
+        cur.set(entry[0], entry[1]);
+      }
     } else if (key === 'flags' && Array.isArray(value)) {
       const arr = state.flags;
       const len = Math.max(arr.length, value.length);

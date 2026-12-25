@@ -1720,6 +1720,11 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private onTownButtonClick(key: string): void {
+    // 장수와 대화 중(talkBusy)이거나 대사창·대화상자가 떠 있으면(modalDepth) 버튼을 무시한다. 예전에는 대화 도중 「구입」을
+    // 누르면 대화 대사와 첫 클릭 대사(「악진, 물자를 조달하라!」)가 같은 대사창을 번갈아 덮어 첫 대사가 사라지고, 그 버튼의
+    // 「처음 한 번」 표시(TownOrderFlags)만 소비돼 다음 클릭에도 대사가 안 나왔다(R_02 플레이, 재현: 대화 중 구입 클릭).
+    // 원작은 대사창이 클릭을 기다리는 동안 버튼판을 누를 수 없다 [추정: 대사 대기 루프가 입력을 가져간다, 미확인].
+    if (this.talkBusy || this.modalDepth > 0) return;
     if (key === 'sortie') {
       void this.openSortieDialog();
       return;
@@ -2346,6 +2351,12 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.closeBattleConfirm();
     this.battleBanner.visible = false;
+    // 유닛 팝업·지형 팝업·정보 창도 걷는다 — 전투 뒤 대사·보상 화면 위에 남지 않게(호로관 승리 장면 결함).
+    // 선택 커서(흰 테두리)는 원작 승리 장면에서 남는지 확인하지 않아 그대로 둔다.
+    this.popupLock = false;
+    this.hideUnitPopup();
+    this.battleInfoPanelSlot = null;
+    this.battleInfoPanel.visible = false;
     // 원작 승리 화면은 戦後処理의 BATTLE_REWARD(`0x44d5ff`, battleVictory)가 그린다 — 예전 「승리!」 보강 배너는 그것과
     // 겹쳐 지웠다(D15). 패배는 GAME_OVER 화면이 이어진다.
   }
@@ -3587,6 +3598,8 @@ export class PixiRenderer implements SceneRenderer {
           if (!this.battleAiFastForward && this.battleViewVisible) await sleep(150 / devTimeScale);
           await controls.unitActionDone(slot);
         },
+        // 트리거가 전투를 끝냈으면(승리 내레이션 등) 남은 AI 유닛은 미리보기도 행동도 하지 않는다(`0x450a18`).
+        ended: () => controls.ended,
       };
       await runAiPhase(session, kind, hooks);
     } finally {

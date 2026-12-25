@@ -63,7 +63,7 @@ describe.skipIf(!hasDataDir)('인수(클래스 업 아이템, 실제 DATA.E5)', 
     expect(res).not.toBeNull();
     expect(res!.classUpTo).toBe(1);
     expect(caster.classId).toBe(1);
-    expect(s.itemBag.get(CLASS_UP_ITEM_ID)).toBe(0); // 소비됐다.
+    expect(s.itemBag.has(CLASS_UP_ITEM_ID)).toBe(false); // 소비됐다(마지막 하나라 항목째 지워진다).
     // refreshMaxHpMp 가 새 classId(1) 기준으로 다시 계산했는지 — 최소한 class1 로 계산한 값과 같아야 한다.
     const expectUnit = s.unitOfPerson(0)!;
     expect(expectUnit.maxHp).toBeGreaterThan(0);

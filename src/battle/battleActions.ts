@@ -12,7 +12,7 @@ import { weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
 import { rebaseGrowth } from './stats.js';
 import type { Rng } from './rng.js';
-import type { BattleSession } from './session.js';
+import { BattleResult, type BattleSession } from './session.js';
 import { type BattleUnit, UnitStatus, isAllySide } from './types.js';
 
 // ---- 책략 시전 ----
@@ -321,6 +321,11 @@ export interface AiHooks {
   onTactic?(result: TacticCastResult, center: { x: number; y: number }): Promise<void> | void;
   /** 유닛 하나의 행동이 끝났다 — executor.ts BattlePhaseControls.unitActionDone() 과 연결해 트리거를 돌린다. */
   onUnitActed?(slot: number): Promise<void> | void;
+  /**
+   * 전투가 이미 끝났는가(트리거의 END_BATTLE·RETURN_TO_GAME·강제 승패 — executor.ts BattlePhaseControls.ended).
+   * 참이면 남은 유닛은 행동하지 않는다. session.result(B+1) ≠ 진행은 이것이 없어도 본다.
+   */
+  ended?(): boolean;
 }
 
 /**
@@ -334,6 +339,10 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
     .filter((u) => u.status === UnitStatus.OnMap && u.aiMode !== 7 && (kind === 'ally' ? isAllySide(u.slot) : !isAllySide(u.slot)))
     .map((u) => u.slot);
   for (const slot of order) {
+    // 원작 AI_Phases(`0x4508a8`)는 유닛을 고르기 전(`0x450a18`)과 행동·퇴장 처리 뒤(`0x450bb7`)마다 B+1(결과)을 보고 0 이
+    // 아니면 페이즈를 끝낸다 — 트리거가 승리(END_BATTLE)를 정한 뒤에 남은 AI 유닛이 미리보기(팝업·이동 범위)를 띄우거나
+    // 움직이면 안 된다(호로관 승리 내레이션 뒤 우군 보병의 이동 범위·팝업이 남던 결함).
+    if (session.result !== BattleResult.Running || hooks.ended?.()) return;
     const unit = session.units[slot]!;
     if (unit.status !== UnitStatus.OnMap || unit.actionDone) continue; // 사이에 죽었거나 이미 끝남
     dropLostAiTarget(session, unit);
