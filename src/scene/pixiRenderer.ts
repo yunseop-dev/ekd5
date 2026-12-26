@@ -78,6 +78,8 @@ import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
 import { presentClassUp, presentLevelUps } from '../vm/levelUpFx.js';
+import { itemUseMeff, presentItemUse } from '../vm/itemUseFx.js';
+import type { TurnStartEvent } from '../battle/turnStart.js';
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
@@ -3494,9 +3496,19 @@ export class PixiRenderer implements SceneRenderer {
       this.backToItemList();
       return;
     }
-    if (res.healedHp > 0) this.spawnBattleFloatText(target.x, target.y, `+${res.healedHp}`, 0x4ade80);
-    if (res.healedMp > 0) this.spawnBattleFloatText(target.x, target.y, `MP+${res.healedMp}`, 0x60a5fa);
-    if (res.clearedAilments) this.spawnBattleFloatText(target.x, target.y, '회복!', 0xffffff);
+    // 모든 도구 처리기는 효과를 적용하기 전에 공용 연출 `0x41ecb2` 를 부른다(사용자 만세 + 아이콘이 대상에게 스며듦, vm/itemUseFx.ts).
+    // 원작은 이 연출 뒤에 모델을 바꾸지만 여기서는 resolveItemUse 가 이미 바꿨다 — 인수만 돌기 동안 옛 병과로 그린다(presentClassUp).
+    // 인수 연출의 돌기(UNIT_ANIM 11)는 새 병과로 바뀌기 전 모습이어야 하므로 이 공용 연출도 옛 병과 그림으로 그린다.
+    if (res.classUpTo !== null) target.classId = fromClass;
+    try {
+      await presentItemUse(this, s, userSlot, targetSlot, itemId, itemUseMeff({ clearAilments: res.clearedAilments }));
+    } finally {
+      if (res.classUpTo !== null) target.classId = res.classUpTo;
+    }
+    // 회복(`0x41f30c`)·MP(`0x41f425`): 결과 창 `0x452964(대상, 사용자, −HP, −MP, 0, 0, 0, 1)` — 떠오르는 「+N」 글자는 원작에 없다.
+    // 상태 회복(`0x41f546`)은 MEFF 0x2C 뿐, 경험치(`0x41f9c0`)는 결과 창 없이 경험치 쓰기(레벨업 표시 1).
+    if (res.healedHp > 0 || res.healedMp > 0) await this.showResultPopup(targetSlot, res.healedHp, res.healedMp, { exp: 0, weaponExp: 0, armorExp: 0 });
+    if (this.battleViewVisible) await this.unitPresence.play({ kind: 'itemUseEnd', userSlot, targetSlot });
     if (res.levelUps > 0) await this.showLevelUps(target.slot, fromLevel);
     if (res.classUpTo !== null) {
       // `0x41fa2b`: 돌기 → SE 0x21 옛 병과 만세 그림 하얗게 → SE 0x0c 새 병과 그림 원래 색으로 → 「클래스가 올라갔다!」 →
@@ -3855,6 +3867,51 @@ export class PixiRenderer implements SceneRenderer {
     } finally {
       this.hideUnitPopup();
       this.popupLock = false;
+    }
+  }
+
+  /**
+   * 결과 창 `0x452964(대상, 상대, −HP, −MP, 경험치, 무기, 방어구, 1)`: 값이 모두 0 이면 아무것도 하지 않는다. 대상이 플레이어 부대
+   * (유닛 +5 = 0, `0x4420b5`)면 경험치 막대가 있는 창(`0x452016`), 아니면 HP/MP 창. HP/MP 막대를 i = 4..0 마다 1틱씩 d·i/4 만큼
+   * 덜 찬 데서 지금 값으로 채우고(`0x452d74`~`0x452e68`), 마지막 인자 1 이면 8틱(0 이면 4틱) 둔 뒤 커서를 지우고 다시 그린다
+   * (`0x452e79`~`0x452eab`). 클릭으로 넘기지 않는다(`0x4036a0` 틱 대기). 창 모양은 정보 팝업(unitPopup)을 빌려 쓴다 [근사].
+   * 모델은 이미 바뀌었다(hp/mp 는 회복 뒤 값).
+   */
+  private async showResultPopup(slot: number, dHp: number, dMp: number, gains: { exp: number; weaponExp: number; armorExp: number }, hold = 8): Promise<void> {
+    if (dHp === 0 && dMp === 0 && gains.exp === 0 && gains.weaponExp === 0 && gains.armorExp === 0) return;
+    const u = this.battleViewSession?.units[slot];
+    if (!u || u.status !== UnitStatus.OnMap || !this.battleViewVisible) {
+      await this.wait((5 + hold) * 50);
+      return;
+    }
+    const player = u.faction === Faction.Player;
+    this.popupLock = true;
+    try {
+      for (let i = 4; i >= 0; i--) {
+        const view: BattleUnit = { ...u, hp: Math.max(0, u.hp - Math.trunc(dHp / 4) * i), mp: Math.max(0, u.mp - Math.trunc(dMp / 4) * i) };
+        this.showUnitPopup(view, player ? { exp: { exp: u.exp, weaponGain: gains.weaponExp, armorGain: gains.armorExp } } : {});
+        await this.wait(50);
+      }
+      await this.wait(hold * 50);
+    } finally {
+      this.hideUnitPopup();
+      this.popupLock = false;
+    }
+  }
+
+  /**
+   * 턴 시작 회복·매턴 경험치 표시(`0x43eeed`, 유닛마다 슬롯 순서): HP/MP 회복·경험치·무기·방어구 경험치 중 하나라도 있으면 칸을 화면
+   * 가운데로(`0x45701f`) → 결과 창(`0x452964`, 위 showResultPopup) → 경험치 쓰기(`0x43f19b` Person_AddExp, 표시 1)가 레벨마다
+   * 레벨업 연출(돌기·SE 0x0b·띠, vm/levelUpFx.ts).
+   */
+  async battleTurnStartResults(session: BattleSession, events: readonly TurnStartEvent[]): Promise<void> {
+    if (!this.battleViewVisible) return;
+    for (const e of events) {
+      const u = session.units[e.slot];
+      if (!u || u.status !== UnitStatus.OnMap) continue;
+      await this.battleScrollTo(u.x, u.y);
+      await this.showResultPopup(e.slot, e.hp, e.mp, { exp: e.exp, weaponExp: e.weaponExp, armorExp: e.armorExp });
+      if (e.levelUps > 0) await presentLevelUps(this, session, u.personId, this.state.personName(u.personId), u.classId, e.fromLevel, e.fromLevel + e.levelUps);
     }
   }
 

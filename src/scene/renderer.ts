@@ -2,6 +2,7 @@
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattleSession } from '../battle/session.js';
+import type { TurnStartEvent } from '../battle/turnStart.js';
 import type { WeatherChange } from '../battle/weather.js';
 import type { TargetArea } from '../vm/battleMiscOps.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -97,6 +98,15 @@ export type UnitFxStep =
   /** 인수 변신 뒤(`0x41fe9a`~`0x41ff90`): 새 병과 SPC 4 를 16틱 동안 `0x432970((16 − i) >> 1)` — 하얀 데서 원래 색으로. 그림은 classUpEnd 까지 남는다. */
   | { kind: 'classUpNew'; slot: number; classId: number }
   | { kind: 'classUpEnd'; slot: number }
+  /** 도구 사용 `0x41ecb2` 2): 사용자 앞모습 정지(UNIT_MOV 6) + ITEM.E5 아이콘을 칸 (+8, +16)에 → 5틱. */
+  | { kind: 'itemUseFront'; userSlot: number; itemId: number }
+  /**
+   * 도구 사용 `0x41ecb2` 4)~6): 사용자 SPC 4(만세) + 아이콘 (+8, +0) 10틱 → 아이콘 지움 → 대상 칸 (+8, +0) 에 아이콘을 16틱 동안
+   * i/16 만큼 배경과 섞어(`0x43230a`) 스며들게. 사용자 만세 모습과 마지막 아이콘은 itemUseEnd 까지 남는다.
+   */
+  | { kind: 'itemUseRaise'; userSlot: number; targetSlot: number; itemId: number }
+  /** 도구 사용 연출 뒤 다시 그리기(결과 창 끝 `0x455e12` 등): 사용자 만세 모습·남은 아이콘을 지운다. */
+  | { kind: 'itemUseEnd'; userSlot: number; targetSlot: number }
   | { kind: 'reveal'; x: number; y: number };
 
 export interface SceneRenderer {
@@ -239,6 +249,11 @@ export interface SceneRenderer {
    * 전투는 restoreBattleView 가 같은 일을 한다. 선택 구현.
    */
   battleEntered?(): void;
+  /**
+   * 턴 시작 지형·장비 처리(`0x43eeed`)의 표시: 유닛마다(슬롯 순서) 칸을 화면 가운데로 → 결과 창(`0x452964`, HP/MP 회복·매턴
+   * 경험치) → 레벨이 올랐으면 레벨업 연출(`0x43f19b` Person_AddExp 표시 1). 모델은 runTurnStart 가 이미 바꿨다. 선택 구현.
+   */
+  battleTurnStartResults?(session: BattleSession, events: readonly TurnStartEvent[]): Promise<void>;
   /**
    * 전투 결과 화면(BATTLE_REWARD 0x59 → `0x44d5ff`): 「작전 종료」 + 「보상금 %5u」(final 이면 「전작전 종료」 +
    * 「Congratulations!」). loot = 전리품 이름. 없으면 executor 가 showMessage 로 대신한다. 선택 구현.

@@ -197,9 +197,15 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     const foe = session.unitOfPerson(474)!;
     cheng.hp = 10;
     cheng.buffs[0] = 6;
-    runTurnStart(session, 'ally');
+    const events = runTurnStart(session, 'ally');
     expect(cheng.hp).toBe(10 + Math.floor((25 * cheng.maxHp) / 100));
     expect(cheng.buffs[0]).toBe(5);
+    // 회복량이 있으면 결과 창(`0x452964`)을 띄울 유닛으로 돌려준다(`0x43f103`~`0x43f15f`).
+    expect(events).toEqual([{ slot: cheng.slot, hp: Math.floor((25 * cheng.maxHp) / 100), mp: 0, exp: 0, weaponExp: 0, armorExp: 0, fromLevel: cheng.level, levelUps: 0 }]);
+    // HP 가 가득이면 회복량이 0 으로 잘려 표시도 없다.
+    cheng.hp = cheng.maxHp;
+    expect(runTurnStart(session, 'ally')).toEqual([]);
+    expect(cheng.buffs[0]).toBe(4); // 두 번 돌렸으므로 6 → 5 → 4
     // 적 쪽은 적군 페이즈 시작에만 처리된다.
     foe.ailments = Ailment.Poison;
     foe.hp = 3;
@@ -214,6 +220,31 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     runTurnStart(session, 'enemy');
     expect(foe.hp).toBe(1);
     foe.aptitudes[4] = luckBackup!;
+  });
+
+  it('턴 시작 매턴 경험치(0x15)로 레벨이 오르면 표시거리에 오른 레벨 수가 남는다(`0x43f19b` 표시 1)', () => {
+    const state = freshState();
+    state.battleGrids = [{ w: 10, h: 10, terrain: new Uint8Array(100) }];
+    state.sortieList = [0];
+    state.sortieListBuilt = true;
+    execBattleOp(0x44, [], state);
+    Object.assign(state.battleDeploy!.records[0]!, { x: 5, y: 5 });
+    const session = finalizeBattle(state, 0)!;
+    const cheng = session.unitOfPerson(0)!;
+    const acc = session.getItems().findIndex((it) => it?.type === 0x15);
+    expect(acc).toBeGreaterThan(0);
+    cheng.equip.accessoryId = acc;
+    cheng.hp = cheng.maxHp;
+    cheng.mp = cheng.maxMp;
+    cheng.exp = 99;
+    const lv = cheng.level;
+    const [ev] = runTurnStart(session, 'ally');
+    expect(ev).toBeDefined();
+    expect(ev!.slot).toBe(cheng.slot);
+    expect(ev!.exp).toBeGreaterThan(0);
+    expect(ev!.fromLevel).toBe(lv);
+    expect(ev!.levelUps).toBe(1);
+    expect(cheng.level).toBe(lv + 1);
   });
 
   it('책략 습득은 병과 습득 레벨 ≤ 현재 레벨(0.6/0.11), 날씨 종류는 climate[기후][단계](0.9), 불·물·바람·땅은 대상 지형 검사(0x422aba)', () => {
