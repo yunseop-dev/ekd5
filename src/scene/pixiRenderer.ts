@@ -9,13 +9,13 @@ import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, terrainAllowsTarget } from '../battle/tactics.js';
+import { TacticEffect, mpCost, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
 import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
-import { extractBitmapResource, extractIconResource } from '../data/peResources.js';
+import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
 import { messageBox, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
 import { buildSortieRoster } from '../town/sortieModel.js';
 import type { TownScreenHost } from './town/host.js';
@@ -1840,10 +1840,9 @@ export class PixiRenderer implements SceneRenderer {
       const icon = item ? item.icon : itemId;
       const bmp = this.itemIconDll ? extractBitmapResource(this.itemIconDll, 100 + icon * 2 + (size === 32 ? 1 : 0)) : null;
       if (bmp) {
-        // 이미지 목록은 왼쪽 위 픽셀 색을 투명색으로 쓴다고 보고 그 색을 지운다 [추정: ImageList_AddMasked 색 미확인].
-        const rgba = new Uint8ClampedArray(bmp.rgba);
-        const [kr, kg, kb] = [rgba[0], rgba[1], rgba[2]];
-        for (let i = 0; i < rgba.length; i += 4) if (rgba[i] === kr && rgba[i + 1] === kg && rgba[i + 2] === kb) rgba[i + 3] = 0;
+        // 이미지 목록 마스크 = 8bpp 팔레트 번호 0 인 점(`0x40a97a(0)` → ImageList_Add, peResources.imageListMaskedRgba).
+        // 예전처럼 왼쪽 위 점 색을 지우면 테두리가 모서리에 닿는 그림 15개(돌보검 등)에서 검은 테두리가 지워지고 자홍 바탕이 남았다.
+        const rgba = imageListMaskedRgba(bmp);
         tex = new Texture({ source: new BufferImageSource({ resource: new Uint8Array(rgba.buffer), width: bmp.width, height: bmp.height, scaleMode: 'nearest' }) });
       } else {
         tex = await this.getItemIconTexture(itemId);
@@ -2959,8 +2958,23 @@ export class PixiRenderer implements SceneRenderer {
       }
     } else if (ui.mode === 'tactic-target') {
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
-      if (inRange) void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
-      else this.backToBattleMenu();
+      if (!inRange) {
+        this.backToBattleMenu();
+        return;
+      }
+      // 고른 대상 칸 지형이 안 맞으면(`0x422aba`) 원작은 띠 문구만 보이고 MP·행동을 쓰지 않은 채 책략 창으로 돌아간다(`0x43fd67`).
+      const tactic = s.getTactics()[ui.tacticId!];
+      const reject = tactic && s.unitAt(cell.x, cell.y) ? tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y)) : null;
+      if (reject) {
+        void this.showParchment(reject, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
+        this.battleRangeGfx.clear();
+        ui.tacticId = null;
+        ui.actionCells = null;
+        ui.mode = 'menu';
+        this.onBattleMenuMagic();
+        return;
+      }
+      void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
     } else if (ui.mode === 'item-target') {
       const target = s.unitAt(cell.x, cell.y);
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;

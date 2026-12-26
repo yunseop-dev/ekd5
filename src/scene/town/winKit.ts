@@ -4,6 +4,7 @@
 // 236/327/328/329 의 글꼴 항목 "굴림체 9pt", 출진 대화상자의 실제 패널 크기 400×296(0x48f8b8)과 DLU 환산이 맞다].
 // 색은 Windows 95 기본 3D 색(버튼 면 C0C0C0, 밝은 테두리 FFFFFF, 그림자 808080, 제목 막대 000080).
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
+import { quantityEditValue } from '../../town/shop.js';
 
 export const DLU_X = 1.5;
 export const DLU_Y = 1.5;
@@ -664,7 +665,7 @@ export function alertBox(stage: Container, title: string, message: string): Prom
 }
 
 /**
- * 수치 입력(대화상자 320 「수치 입력」: "구입수 ( %d - %d ):" + 편집칸 + 위아래 단추 + OK/취소) [확인: 리소스].
+ * 수치 입력(대화상자 320 「수치 입력」: "구입수 ( %d - %d ):" + 편집칸(ES_NUMBER — 숫자 키·Backspace) + 위아래 단추 + OK/취소) [확인: 리소스].
  * 취소면 null.
  */
 export function quantityBox(stage: Container, prompt: string, min: number, max: number): Promise<number | null> {
@@ -672,22 +673,44 @@ export function quantityBox(stage: Container, prompt: string, min: number, max: 
     const win = makeWindow(stage, '수치 입력', 131, 53);
     win.root.children[0]!.alpha = 0;
     let v = min;
+    let text = String(min);
     win.body.addChild(label(prompt, dx(7), dy(11)));
     const box = new Graphics();
     sunken(box, dx(81), dy(7), dx(29), dy(16), C.window);
-    const vt = label(String(v), dx(81) + 4, dy(7) + 5, { align: 'right', w: dx(29) - 8 });
+    const vt = label(text, dx(81) + 4, dy(7) + 5, { align: 'right', w: dx(29) - 8 });
     win.body.addChild(box, vt);
-    const set = (n: number): void => {
-      v = Math.max(min, Math.min(max, n));
-      vt.text = String(v);
+    let okBtn: Button | null = null;
+    const show = (n: number): void => {
+      v = n;
+      text = n > 0 ? String(n) : '';
+      vt.text = text;
+      okBtn?.setEnabled(n > 0);
     };
+    const set = (n: number): void => show(Math.max(min, Math.min(max, n)));
+    // 숫자 입력(편집칸 1437 = ES_NUMBER): 원작 EN_CHANGE 처리(`0x47027e`)와 같이 고친다 — 0·빈 칸이면 확인 단추를 끈다.
+    const typeText = (next: string): void => show(quantityEditValue(next === '' ? 0 : Number(next), max));
     button(win.body, dx(111), dy(7), dx(12), dy(8), '▲', () => set(v + 1));
     button(win.body, dx(111), dy(15), dx(12), dy(8), '▼', () => set(v - 1));
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'ArrowUp') set(v + 1);
+      else if (e.key === 'ArrowDown') set(v - 1);
+      else if (/^[0-9]$/.test(e.key)) {
+        if (text.length < 9) typeText(text + e.key);
+      } else if (e.key === 'Backspace') typeText(text.slice(0, -1));
+      else if (e.key === 'Enter') {
+        if (v > 0) done(v);
+      } else if (e.key === 'Escape') done(null);
+      else return;
+      e.preventDefault();
+    };
+    const hasWindow = typeof window !== 'undefined';
+    if (hasWindow) window.addEventListener('keydown', onKey);
     const done = (r: number | null): void => {
+      if (hasWindow) window.removeEventListener('keydown', onKey);
       win.destroy();
       resolve(r);
     };
-    button(win.body, dx(12), dy(31), dx(50), dy(14), 'OK', () => done(v));
+    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), 'OK', () => done(v));
     button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null));
   });
 }

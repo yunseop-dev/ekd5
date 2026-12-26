@@ -8,6 +8,8 @@ import {
   allStatUpIndices,
   buffTierTransition,
   canCast,
+  MSG_TACTIC_TERRAIN,
+  tacticTargetTerrainReject,
   debuffStatIndex,
   mpCost,
   statusAilmentFor,
@@ -197,5 +199,21 @@ describe('canCast(0x422439)', () => {
     const t = tactic({ effectType: 1, mpCost: 10 });
     const ctx = { classes: [{ move: 4, attackRange: 0, growth: [], equip: [] }], items: [], moveTable: [], tactics: [t] };
     expect(canCast(5, caster, t, ctx, 0).ok).toBe(false);
+  });
+});
+
+describe('플레이어 대상 칸 지형 검사(0x422aba → 0x43fd67)', () => {
+  it('바람 계열을 숲(지형 2)에 쓰면 문구를 돌려 시전을 막고, 평지(0)는 통과', () => {
+    expect(tacticTargetTerrainReject(3, 2)).toBe(MSG_TACTIC_TERRAIN);
+    expect(tacticTargetTerrainReject(3, 0)).toBeNull();
+  });
+  it('땅 계열은 3·4 만, 효과 종류 4 이상은 지형과 무관', () => {
+    expect(tacticTargetTerrainReject(2, 0)).toBe(MSG_TACTIC_TERRAIN);
+    expect(tacticTargetTerrainReject(2, 3)).toBeNull();
+    expect(tacticTargetTerrainReject(4, 2)).toBeNull();
+    expect(tacticTargetTerrainReject(19, 2)).toBeNull();
+  });
+  it('지형을 모르면(격자 밖) 막지 않는다', () => {
+    expect(tacticTargetTerrainReject(3, null)).toBeNull();
   });
 });

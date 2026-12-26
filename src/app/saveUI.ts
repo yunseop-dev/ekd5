@@ -6,7 +6,7 @@
 import type { SaveSlot } from './saveData.js';
 import type { SaveContext } from './saveContext.js';
 import type { SaveAvailability } from './saveAvailability.js';
-import { SAVE_SLOT_COUNT, deleteSlot, exportSlotToBlob, importSlotFromFile, loadSlots, saveSlot } from './saveStorage.js';
+import { SAVE_SLOT_COUNT, deleteSlot, exportSlotToBlob, importSlotFromFile, loadSlots, onSlotsChanged, saveSlot } from './saveStorage.js';
 
 function formatDate(iso: string): string {
   try {
@@ -59,16 +59,38 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
   const importInput = el.querySelector<HTMLInputElement>('#save-import')!;
   const reloadBtn = el.querySelector<HTMLButtonElement>('#save-reload')!;
 
+  const isOpen = (): boolean => body.style.display !== 'none';
+  // 저장 가능 여부는 availability 알림 없이도 바뀐다 — 전투 중 저장 가능(saveContext.canSave)은 전투 페이즈와 아군 조작
+  // 대기에 달려 있는데 onBattle 알림은 전투 시작 때 한 번뿐이다. 그래서 패널이 열려 있는 동안만 가볍게(0.5초) 상태 줄을
+  // 비교해 바뀌었으면 다시 그린다. 예전에는 열어 둔 채 전투에 들어가면 「저장할 수 없음 — 전투 중」·꺼진 버튼이 남았다.
+  let lastStatus = '';
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  function statusText(): string {
+    return context.canSave() ? '지금 저장할 수 있음' : `지금은 저장할 수 없음 — ${availability.reason}`;
+  }
+  function syncPolling(): void {
+    if (isOpen() && pollTimer === null) {
+      pollTimer = setInterval(() => {
+        if (statusText() !== lastStatus) render();
+      }, 500);
+    } else if (!isOpen() && pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
   toggleBtn.addEventListener('click', () => {
-    body.style.display = body.style.display === 'none' ? '' : 'none';
-    if (body.style.display !== 'none') render();
+    body.style.display = isOpen() ? 'none' : '';
+    if (isOpen()) render();
+    syncPolling();
   });
   reloadBtn.addEventListener('click', () => location.reload());
 
   let importTargetIndex = 0;
 
   function render(): void {
-    statusEl.textContent = context.canSave() ? '지금 저장할 수 있음' : `지금은 저장할 수 없음 — ${availability.reason}`;
+    lastStatus = statusText();
+    statusEl.textContent = lastStatus;
     slotsEl.innerHTML = '';
     const slots = loadSlots();
     for (let i = 0; i < SAVE_SLOT_COUNT; i++) {
@@ -134,15 +156,21 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
   });
 
   onAvailabilityChange(() => render());
+  // 게임 안 「데이터 보존」 창 저장·다른 경로의 삭제도 목록(내보내기·삭제 버튼)에 바로 반영한다.
+  const offSlots = onSlotsChanged(() => render());
   render();
 
   return {
     destroy() {
+      offSlots();
+      if (pollTimer !== null) clearInterval(pollTimer);
+      pollTimer = null;
       el.remove();
     },
     open() {
       body.style.display = '';
       render();
+      syncPolling();
     },
   };
 }

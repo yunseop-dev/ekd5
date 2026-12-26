@@ -8,7 +8,7 @@ import { Container, Graphics } from 'pixi.js';
 import { MAX_TOOL_COUNT, bagCount, buyItem, effectiveEquip, sellItem } from '../../town/inventory.js';
 import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice } from '../../town/items.js';
 import { personClassId } from '../../town/inventory.js';
-import { buyConfirmText, shopKeepers } from '../../town/shop.js';
+import { buyConfirmText, buyUnitPriceText, shopKeepers } from '../../town/shop.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
 import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, RED, buyRows, sellRows } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
@@ -173,7 +173,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
           const balloon = merchantBalloon(host.stage, host, merchant, bx, by, buyConfirmText(item.name, price, 1));
           let n: number | null;
           try {
-            n = await merchantQuantityBox(host.stage, qx, qy, `구입수 ( 1 - ${maxQty} ):`, 1, maxQty, '구입', (q) => balloon.setText(buyConfirmText(item.name, price, q)));
+            n = await merchantQuantityBox(host.stage, qx, qy, `구입수 ( 1 - ${maxQty} ):`, 1, maxQty, '구입', (q) => balloon.setText(q > 0 ? buyConfirmText(item.name, price, q) : buyUnitPriceText(item.name, price)));
           } finally {
             balloon.destroy();
           }
