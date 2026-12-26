@@ -17,7 +17,8 @@ import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, ty
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
-import { messageBox, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
+import { messageBox, openLoadDialog, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
+import { APP_TITLE, GAME_OVER_PICTURE, GAME_OVER_SE, GAME_OVER_TEXT, GAME_OVER_WAIT_MS, LOGO_PICTURE_Y, START_MENU_BGM, StartMenuItem, TITLE_PICTURE, openStartMenuWindow } from './gameOverScreen.js';
 import { buildSortieRoster } from '../town/sortieModel.js';
 import { CLASS_NAMES } from '../town/personSheet.js';
 import type { TownScreenHost } from './town/host.js';
@@ -85,7 +86,7 @@ import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
-import type { BattleViewState, SceneRenderer, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
+import type { BattleViewState, SceneRenderer, StartMenuChoice, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic } from '../vm/tacticFx.js';
 import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
@@ -4365,21 +4366,27 @@ export class PixiRenderer implements SceneRenderer {
   private titleCardBox: Container | null = null;
   private logoEntries: Uint8Array[] | null | undefined;
   private logoPalette: RGB[] | null = null;
+  /** LOGO_P.E5 팔레트 전부(0 = 타이틀·전투 타이틀, 2 = 게임 오버). */
+  private logoPalettes: RGB[][] = [];
+
+  /** LOGO.E5·LOGO_P.E5 를 한 번 읽는다. 못 읽으면 logoEntries = null(그림 없이 진행). */
+  private async ensureLogo(): Promise<void> {
+    if (this.logoEntries !== undefined) return;
+    try {
+      this.logoEntries = load(await this.files.read('LOGO.E5'));
+      this.logoPalettes = load(await this.files.read('LOGO_P.E5')).map(paletteFromEntry);
+      this.logoPalette = this.logoPalettes[0] ?? null;
+    } catch {
+      this.logoEntries = null;
+    }
+  }
 
   /**
    * 전투 진입 타이틀(`0x44f481`, battleTitleCard.ts): LOGO.E5[4] 돌 문양을 (0, 56)에, 그 위 64px 「OO 전투」(회색 그림자).
    * 원작은 맵을 읽는 동안 떠 있다 — 여기서는 약 1.5초(영상 160~161.5 s) 보인 뒤 걷는다.
    */
   async battleTitleCard(title: string): Promise<void> {
-    if (this.logoEntries === undefined) {
-      try {
-        this.logoEntries = load(await this.files.read('LOGO.E5'));
-        const lp = load(await this.files.read('LOGO_P.E5'));
-        this.logoPalette = lp[0] ? paletteFromEntry(lp[0]) : null;
-      } catch {
-        this.logoEntries = null;
-      }
-    }
+    await this.ensureLogo();
     const box = new Container();
     // 위 띠(툴바·빈 라벨 칸)는 덮지 않는다 — 맵 자리(y 56~)만 검게 칠하고 돌 문양을 얹는다(B12).
     box.addChild(new Graphics().rect(0, BATTLE_VIEW_Y, CANVAS_W, CANVAS_H - BATTLE_VIEW_Y).fill({ color: 0x000000 }));
@@ -4532,31 +4539,175 @@ export class PixiRenderer implements SceneRenderer {
     if (g) this.battleScroll = scrollToCenter(x, y, g.w, g.h);
   }
 
-  /** GAME_OVER(0x0e, BattleDefeatSignal): "재시작"(같은 전투 스텁을 다시 선택) 또는 "그만두기"(halt). */
-  async showGameOver(): Promise<'retry' | 'quit'> {
+  // ---- 게임 오버 화면·시작 메뉴(scene/gameOverScreen.ts, `0x42e65c`·`0x42e352`·`0x41e503`) ----
+
+  /** 게임 오버·타이틀 그림 층(페이드 덮개 바로 아래 — 원작은 팔레트 페이드라 그림만 어두워지고 툴바는 그대로다). */
+  private logoScreen: Container | null = null;
+  private logoScreenEntry: number | null = null;
+  private gameOverChoose: ((index: number) => void) | null = null;
+  private startMenuChoose: ((i: StartMenuItem) => void) | null = null;
+  private loadDialogPick: ((i: number) => void) | null = null;
+
+  /** 화면을 검게 지우고 LOGO.E5[entry](640×400)를 LOGO_P.E5[palette] 로 (0, 40)에 그린다. 그림이 없으면 검은 화면만. */
+  private showLogoPicture(pic: { entry: number; palette: number }): void {
+    this.clearLogoPicture();
+    const box = new Container();
+    box.eventMode = 'static'; // 뒤(전투·마을 화면)로 누름이 새지 않게
+    box.addChild(new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000 }));
+    const img = this.logoEntries?.[pic.entry];
+    const pal = this.logoPalettes[pic.palette] ?? this.logoPalette ?? this.windowPalette();
+    if (img && img.length >= 640 * 400) box.addChild(Object.assign(new Sprite(indexedToTexture(img.subarray(0, 640 * 400), pal, 640, 400)), { x: 0, y: LOGO_PICTURE_Y }));
+    this.app.stage.addChildAt(box, this.app.stage.getChildIndex(this.fadeOverlay));
+    this.logoScreen = box;
+    this.logoScreenEntry = pic.entry;
+  }
+
+  private clearLogoPicture(): void {
+    this.logoScreen?.destroy({ children: true });
+    this.logoScreen = null;
+    this.logoScreenEntry = null;
+  }
+
+  /** 게임 오버·시작 메뉴로 들어가며 지난 장면(전투 화면·마을 배경·띠 라벨)을 걷는다 — 원작은 화면을 지우고(`0x420c3f`) 툴바를 다시 세운다(`0x4786a8`). */
+  private clearSceneForLogo(): void {
+    this.hideBattleView();
+    this.minimap.reset();
+    this.clearNarration();
+    this.worldLayer.visible = false;
+    this.frame.setTownBlank(true);
+  }
+
+  /** 게임을 다시 시작할 때(새 게임·불러오기): 그림을 걷고 빈 화면에서 다음 장면이 그리게 둔다(battleSavePrompt 끝과 같은 정리). */
+  private restoreSceneAfterLogo(): void {
+    this.clearLogoPicture();
+    this.bgSprite.texture = Texture.EMPTY;
+    this.townLabelLeft = '';
+    this.townLabelRight = '';
+    this.worldLayer.visible = true;
+    this.frame.setTownBlank(false);
+    // 원작은 팔레트를 어둡게 둔 채 다음 장면이 팔레트를 새로 올린다(Palette_LoadForMap). 여기서는 화면이 이미 비었으니 덮개를 걷는다.
+    this.fadeOverlay.alpha = 0;
+  }
+
+  /** 게임 오버 화면(`0x42e65c`). true = 「한번 더 플레이」 예. */
+  async showGameOver(): Promise<boolean> {
     this.openModal();
-    const overlay = new Container();
-    const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x200000, alpha: 0.9 });
-    const title = new Text({ text: 'GAME OVER', style: new TextStyle({ fill: 0xff4040, fontFamily, fontSize: 28 }) });
-    title.anchor.set(0.5);
-    title.position.set(CANVAS_W / 2, 200);
-    const retryBtn = new Text({ text: '[ 재시작 ]', style: new TextStyle({ fill: 0x9effa0, fontFamily, fontSize: 18 }) });
-    retryBtn.position.set(CANVAS_W / 2 - 100, 260);
-    retryBtn.eventMode = 'static';
-    retryBtn.cursor = 'pointer';
-    const quitBtn = new Text({ text: '[ 그만두기 ]', style: new TextStyle({ fill: 0xff9e9e, fontFamily, fontSize: 18 }) });
-    quitBtn.position.set(CANVAS_W / 2 + 20, 260);
-    quitBtn.eventMode = 'static';
-    quitBtn.cursor = 'pointer';
-    overlay.addChild(bg, title, retryBtn, quitBtn);
-    this.app.stage.addChild(overlay);
-    const result = await new Promise<'retry' | 'quit'>((resolve) => {
-      retryBtn.on('pointerdown', () => resolve('retry'));
-      quitBtn.on('pointerdown', () => resolve('quit'));
-    });
-    overlay.destroy({ children: true });
-    this.closeModal();
-    return result;
+    try {
+      this.playBgm(255); // `0x47683f` BGM 정지
+      this.playSe(GAME_OVER_SE, 1); // `0x476878` 효과음 정지 → `0x4768a0(0x28, 1)` SE40
+      await this.fadeOut(); // `0x420b72`
+      this.clearSceneForLogo();
+      await this.ensureLogo();
+      this.showLogoPicture(GAME_OVER_PICTURE); // `0x420600(2, 2)` + LOGO.E5[7] → (0, 40)
+      await this.fadeIn(); // `0x4209b5`
+      await sleep(GAME_OVER_WAIT_MS); // 50틱
+      const box = messageBox(this.app.stage, { title: APP_TITLE, text: GAME_OVER_TEXT, buttons: ['예', '아니오'], icon: await this.messageIcon() });
+      this.gameOverChoose = box.choose;
+      const yes = (await box.answer) === 0;
+      this.gameOverChoose = null;
+      await this.fadeOut(); // `0x420b72` + `0x420c3f`
+      this.clearLogoPicture();
+      return yes;
+    } finally {
+      this.gameOverChoose = null;
+      this.closeModal();
+    }
+  }
+
+  /** 타이틀 그림(`0x42e352`) + 시작 메뉴(`0x41e503`). */
+  async showStartMenu(): Promise<StartMenuChoice> {
+    this.openModal();
+    let choice: StartMenuChoice = { kind: 'quit' };
+    try {
+      this.clearSceneForLogo();
+      await this.ensureLogo();
+      // 엔딩 표시(LOGO.E5[1~3], `0x41c804`)는 엔딩 기록(SVCMN.E5S)을 아직 남기지 않아 그리지 않는다 — 엔딩을 하나도 안 본 원작 화면과 같다.
+      this.showLogoPicture(TITLE_PICTURE);
+      await this.fadeIn();
+      this.playBgm(START_MENU_BGM); // `0x476824(0x12)`
+      for (;;) {
+        const menu = openStartMenuWindow(this.app.stage);
+        this.startMenuChoose = menu.choose;
+        const item = await menu.answer;
+        this.startMenuChoose = null;
+        if (item === StartMenuItem.NewGame) {
+          choice = { kind: 'new' };
+          break;
+        }
+        if (item === StartMenuItem.Load) {
+          const dlg = openLoadDialog(this.app.stage, () => this.saveStore?.rows() ?? [], await this.messageIcon());
+          this.loadDialogPick = dlg.pick;
+          const slot = await dlg.answer;
+          this.loadDialogPick = null;
+          if (slot === null) continue;
+          choice = { kind: 'load', slot };
+          break;
+        }
+        if (item === StartMenuItem.Settings) {
+          if (await openSettingsWindow(this.windowHost())) this.applyGameSettings();
+          continue;
+        }
+        break; // 게임 종료(0xffff): 페이드 없이 끝난다
+      }
+      if (choice.kind !== 'quit') {
+        await this.fadeOut(); // `0x42e593` `0x420b72` + `0x420c3f`
+        this.playBgm(255); // 새 게임은 `0x42e5c1` 에서 BGM 을 끈다. 불러오기도 끈다 [추정: 불러온 장면·전투가 자기 BGM 을 다시 건다].
+        this.restoreSceneAfterLogo();
+      }
+      return choice;
+    } finally {
+      this.startMenuChoose = null;
+      this.loadDialogPick = null;
+      this.closeModal();
+    }
+  }
+
+  /** 개발 전용: 게임 오버·시작 메뉴 상태(헤드리스 확인용). picture = 떠 있는 LOGO.E5 그림 번호. */
+  debugGameOverScreen(): { picture: number | null; prompt: boolean; startMenu: boolean; loadDialog: boolean } {
+    return { picture: this.logoScreenEntry, prompt: this.gameOverChoose !== null, startMenu: this.startMenuChoose !== null, loadDialog: this.loadDialogPick !== null };
+  }
+
+  /** 개발 전용: 「한번 더 플레이하시겠습니까?」에 답한다. */
+  debugAnswerGameOver(yes: boolean): boolean {
+    if (!this.gameOverChoose) return false;
+    this.gameOverChoose(yes ? 0 : 1);
+    return true;
+  }
+
+  /** 개발 전용: 시작 메뉴 단추(0 = 새 게임, 1 = 불러오기, 2 = 환경 설정, 3 = 게임 종료)를 누른다. */
+  debugStartMenuPick(i: number): boolean {
+    if (!this.startMenuChoose) return false;
+    this.startMenuChoose(i as StartMenuItem);
+    return true;
+  }
+
+  /** 개발 전용: 맨 앞 창부터 글이 text 인 단추를 찾아 그 가운데(캔버스 640×480 좌표)를 돌려준다(Playwright 가 실제 마우스로 누르게). */
+  debugButtonCenter(text: string): { x: number; y: number } | null {
+    const find = (c: Container): Container | null => {
+      if (!c.visible || c.destroyed) return null;
+      if (c.cursor === 'pointer' && c.children.some((t) => t instanceof Text && t.text === text)) return c;
+      for (let i = c.children.length - 1; i >= 0; i--) {
+        const f = find(c.children[i] as Container);
+        if (f) return f;
+      }
+      return null;
+    };
+    const kids = this.app.stage.children;
+    for (let k = kids.length - 1; k >= 0; k--) {
+      const f = find(kids[k] as Container);
+      if (f) {
+        const b = f.getBounds();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      }
+    }
+    return null;
+  }
+
+  /** 개발 전용: 「데이터 불러오기」 창의 줄을 누른다(그 뒤 확인 상자는 화면에서 누르거나 debugAnswerMessage 로). */
+  debugLoadDialogPick(i: number): boolean {
+    if (!this.loadDialogPick) return false;
+    this.loadDialogPick(i);
+    return true;
   }
 }
 

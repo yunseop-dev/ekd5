@@ -2,7 +2,7 @@
 import type { DuelCommand } from '../../src/battle/duel.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../../src/vm/executor.js';
-import type { SceneRenderer, TacticFxStep, TutorialDemo, UnitFxStep } from '../../src/scene/renderer.js';
+import type { SceneRenderer, StartMenuChoice, TacticFxStep, TutorialDemo, UnitFxStep } from '../../src/scene/renderer.js';
 
 export interface FakeRendererOptions {
   /** showChoice가 호출될 때마다 순서대로 돌려줄 0-based 선택 인덱스. */
@@ -38,10 +38,14 @@ export interface FakeRendererOptions {
    * 불린다 — 보통 battleActions.runAiPhase(session, kind, hooks) 를 그대로 불러 실전 AI 를 돌리는 식.
    */
   battleAiDriver?: (session: BattleSession, kind: 'ally' | 'enemy', controls: BattlePhaseControls) => Promise<void>;
-  /** showGameOver가 순서대로 돌려줄 선택. 기본은 항상 'quit'(기존 동작 유지 — 즉시 멈춤). */
-  gameOverAnswers?: ('retry' | 'quit')[];
-  /** 게임 오버 때 부를 콜백(있으면 gameOverAnswers 보다 먼저). 캠페인 재시도(세이브 다시 불러오기 흉내)용. */
-  onGameOver?: () => 'retry' | 'quit';
+  /** 「한번 더 플레이하시겠습니까?」에 순서대로 돌려줄 답(true = 예). 기본은 항상 false(아니오 — 게임 종료, 즉시 멈춤). */
+  gameOverAnswers?: boolean[];
+  /** 게임 오버 때 부를 콜백(있으면 gameOverAnswers 보다 먼저). */
+  onGameOver?: () => boolean;
+  /** 시작 메뉴에서 순서대로 고를 것. 기본은 게임 종료. */
+  startMenuAnswers?: StartMenuChoice[];
+  /** 시작 메뉴 때 부를 콜백(있으면 startMenuAnswers 보다 먼저). 캠페인 재시도(세이브 불러오기)용. */
+  onStartMenu?: () => StartMenuChoice;
 }
 
 const defaultFreeRoamDriver = async (session: FreeRoamSession): Promise<void> => {
@@ -62,9 +66,12 @@ export class FakeRenderer implements SceneRenderer {
   private pendingMovePromises: Promise<void>[] = [];
   private readonly battleResults: ('win' | 'lose')[];
   private battleResultIdx = 0;
-  private readonly gameOverAnswers: ('retry' | 'quit')[];
+  private readonly gameOverAnswers: boolean[];
   private gameOverIdx = 0;
-  private readonly onGameOver: (() => 'retry' | 'quit') | null;
+  private readonly onGameOver: (() => boolean) | null;
+  private readonly startMenuAnswers: StartMenuChoice[];
+  private startMenuIdx = 0;
+  private readonly onStartMenu: (() => StartMenuChoice) | null;
   private readonly battleDriver: ((session: BattleSession, controls: BattlePhaseControls) => Promise<void>) | null;
   private readonly battleAiDriver: ((session: BattleSession, kind: 'ally' | 'enemy', controls: BattlePhaseControls) => Promise<void>) | null;
 
@@ -76,6 +83,8 @@ export class FakeRenderer implements SceneRenderer {
     this.battleResults = opts.battleResults ?? [];
     this.gameOverAnswers = opts.gameOverAnswers ?? [];
     this.onGameOver = opts.onGameOver ?? null;
+    this.startMenuAnswers = opts.startMenuAnswers ?? [];
+    this.onStartMenu = opts.onStartMenu ?? null;
     this.battleDriver = opts.battleDriver ?? null;
     this.battleAiDriver = opts.battleAiDriver ?? null;
   }
@@ -294,11 +303,22 @@ export class FakeRenderer implements SceneRenderer {
   async duel(cmd: DuelCommand): Promise<void> {
     this.log('duel', [cmd]);
   }
-  async showGameOver(): Promise<'retry' | 'quit'> {
+  async showGameOver(): Promise<boolean> {
     this.log('showGameOver', []);
     if (this.onGameOver) return this.onGameOver();
-    const answer = this.gameOverAnswers[this.gameOverIdx] ?? 'quit';
+    const answer = this.gameOverAnswers[this.gameOverIdx] ?? false;
     this.gameOverIdx += 1;
     return answer;
+  }
+  async showStartMenu(): Promise<StartMenuChoice> {
+    if (this.onStartMenu) {
+      const c = this.onStartMenu();
+      this.log('showStartMenu', [c]);
+      return c;
+    }
+    const c = this.startMenuAnswers[this.startMenuIdx] ?? { kind: 'quit' };
+    this.startMenuIdx += 1;
+    this.log('showStartMenu', [c]);
+    return c;
   }
 }

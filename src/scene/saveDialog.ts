@@ -1,7 +1,7 @@
 // 원작 「데이터 보존」 창(RT_DIALOG 338, 257×139 DLU)과 그 위의 확인 상자(339 「확인」·340 예/아니오) [확인: EKD5.EXE 리소스].
 // 목록은 열 머리 없는 리스트 뷰(No·Lv·설명), 아이콘은 그룹 아이콘 137(금색 새). 영상 366 s·1243~1248 s 와 대조했다.
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
-import { EMPTY_SLOT_TEXT, SAVED_TEXT, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
+import { EMPTY_SLOT_TEXT, SAVED_TEXT, loadConfirmText, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
 import { C, DLU_X, button, dx, dy, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
 
 export interface SaveRow {
@@ -66,92 +66,137 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
 }
 
 /**
+ * 「데이터 보존」(338)·「데이터 불러오기」(337) 창의 공통 틀: 257×139 DLU, 안내 줄, 열 머리 없는 리스트 뷰(No·Lv·설명), 취소·× 단추.
+ * 두 창은 제목·안내 줄만 다르다 [확인: EKD5.EXE RT_DIALOG 337·338]. 줄을 누르면 onPick(i) — true 를 돌려주면 창을 닫는다.
+ */
+function slotListWindow<T>(
+  stage: Container,
+  o: { title: string; prompt: string; rows: () => (SaveRow | null)[]; onPick: (i: number) => Promise<T | null>; cancelValue: T },
+): { answer: Promise<T>; pick(i: number): void } {
+  let busy = false;
+  let resolve!: (v: T) => void;
+  const answer = new Promise<T>((r) => (resolve = r));
+  const close = (v: T): void => {
+    if (win.root.destroyed) return;
+    win.destroy();
+    resolve(v);
+  };
+  const win = makeWindow(stage, o.title, 257, 139, 640, 480, { veilAlpha: 0, onClose: () => close(o.cancelValue) });
+  win.body.addChild(label(o.prompt, dx(4), dy(4)));
+
+  const list = new Container();
+  list.position.set(dx(4), dy(15));
+  const w = dx(249);
+  const h = dy(102);
+  patternFill(list, 0, 0, w, h);
+  list.addChild(sunken(new Graphics(), 0, 0, w, h));
+  for (const x of [COL_LV, COL_TEXT]) list.addChild(new Graphics().rect(x, 2, 1, h - 4).fill(C.shadow));
+  const rowsLayer = new Container();
+  rowsLayer.position.set(2, 2);
+  list.addChild(rowsLayer);
+  win.body.addChild(list);
+
+  const rows = o.rows();
+  let hover = -1;
+  const drawRows = (): void => {
+    for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
+    rows.forEach((row, i) => {
+      const rc = new Container();
+      rc.label = `save-row-${i}`;
+      rc.position.set(0, i * ROW_H);
+      const on = i === hover;
+      const color = on ? C.selectText : C.text;
+      if (on) rc.addChild(new Graphics().rect(0, 0, w - 4, ROW_H).fill(C.select));
+      rc.addChild(
+        label(slotNumberText(i), 3, 1, { color }),
+        label(slotLevelText(row?.level ?? null), row ? COL_LV + 3 : COL_LV + 12, 1, { color }),
+        label(row?.title ?? EMPTY_SLOT_TEXT, COL_TEXT + 4, 1, { color }),
+      );
+      rc.eventMode = 'static';
+      rc.cursor = 'pointer';
+      rc.hitArea = new Rectangle(0, 0, w - 4, ROW_H);
+      rc.on('pointerover', () => {
+        if (hover !== i && !busy) {
+          hover = i;
+          // 이벤트를 처리 중인 줄을 바로 없애지 않게 다음 차례에 다시 그린다.
+          queueMicrotask(() => {
+            if (!rowsLayer.destroyed) drawRows();
+          });
+        }
+      });
+      rc.on('pointertap', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        void pick(i);
+      });
+      rowsLayer.addChild(rc);
+    });
+  };
+
+  const pick = async (i: number): Promise<void> => {
+    if (busy || win.root.destroyed) return;
+    busy = true;
+    hover = i;
+    drawRows();
+    const v = await o.onPick(i);
+    if (v !== null) close(v);
+    else busy = false;
+  };
+
+  drawRows();
+  button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => {
+    if (!busy) close(o.cancelValue);
+  });
+  return { answer, pick: (i) => void pick(i) };
+}
+
+/**
  * 「데이터 보존」 창. 줄을 누르면 확인 → 저장 → 「저장했습니다.」 → 닫힘(true). 「아니오」면 목록으로, 취소·×면 false.
  * 저장할 수 없는 때(연출 중 등)에는 줄을 눌러도 안내만 한다.
  */
 export function openSaveDialog(stage: Container, store: SaveDialogStore, icon: Texture | null): Promise<boolean> {
-  return new Promise((done) => {
-    let busy = false;
-    const close = (saved: boolean): void => {
-      win.destroy();
-      done(saved);
-    };
-    const win = makeWindow(stage, '데이터 보존', 257, 139, 640, 480, { veilAlpha: 0, onClose: () => close(false) });
-    win.body.addChild(label('저장할 곳을 선택해 주십시오.', dx(4), dy(4)));
-
-    const list = new Container();
-    list.position.set(dx(4), dy(15));
-    const w = dx(249);
-    const h = dy(102);
-    patternFill(list, 0, 0, w, h);
-    list.addChild(sunken(new Graphics(), 0, 0, w, h));
-    for (const x of [COL_LV, COL_TEXT]) list.addChild(new Graphics().rect(x, 2, 1, h - 4).fill(C.shadow));
-    const rowsLayer = new Container();
-    rowsLayer.position.set(2, 2);
-    list.addChild(rowsLayer);
-    win.body.addChild(list);
-
-    const rows = store.rows();
-    let hover = -1;
-    const drawRows = (): void => {
-      for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
-      rows.forEach((row, i) => {
-        const rc = new Container();
-        rc.label = `save-row-${i}`;
-        rc.position.set(0, i * ROW_H);
-        const on = i === hover;
-        const color = on ? C.selectText : C.text;
-        if (on) rc.addChild(new Graphics().rect(0, 0, w - 4, ROW_H).fill(C.select));
-        rc.addChild(
-          label(slotNumberText(i), 3, 1, { color }),
-          label(slotLevelText(row?.level ?? null), row ? COL_LV + 3 : COL_LV + 12, 1, { color }),
-          label(row?.title ?? EMPTY_SLOT_TEXT, COL_TEXT + 4, 1, { color }),
-        );
-        rc.eventMode = 'static';
-        rc.cursor = 'pointer';
-        rc.hitArea = new Rectangle(0, 0, w - 4, ROW_H);
-        rc.on('pointerover', () => {
-          if (hover !== i && !busy) {
-            hover = i;
-            // 이벤트를 처리 중인 줄을 바로 없애지 않게 다음 차례에 다시 그린다.
-            queueMicrotask(() => {
-              if (!rowsLayer.destroyed) drawRows();
-            });
-          }
-        });
-        rc.on('pointertap', (e: FederatedPointerEvent) => {
-          e.stopPropagation();
-          void pick(i);
-        });
-        rowsLayer.addChild(rc);
-      });
-    };
-
-    const pick = async (i: number): Promise<void> => {
-      if (busy) return;
-      busy = true;
-      hover = i;
-      drawRows();
+  return slotListWindow<boolean>(stage, {
+    title: '데이터 보존',
+    prompt: '저장할 곳을 선택해 주십시오.',
+    rows: () => store.rows(),
+    cancelValue: false,
+    onPick: async (i) => {
       if (!store.canSave()) {
         await messageBox(stage, { title: '저장', text: '지금은 저장할 수 없습니다.', buttons: ['OK'], icon }).answer;
-        busy = false;
-        return;
+        return null;
       }
       const title = store.rows()[i]?.title ?? EMPTY_SLOT_TEXT;
-      if ((await messageBox(stage, { title: '저장', text: saveConfirmText(i, title), buttons: ['예', '아니오'], icon }).answer) !== 0) {
-        busy = false;
-        return;
-      }
+      if ((await messageBox(stage, { title: '저장', text: saveConfirmText(i, title), buttons: ['예', '아니오'], icon }).answer) !== 0) return null;
       const ok = store.save(i);
       // 저장 실패(브라우저 저장소 오류)는 원작에 없는 경우라 문구를 따로 둔다.
       await messageBox(stage, { title: '확인', text: ok ? SAVED_TEXT : '저장할 수 없었습니다.', buttons: ['OK'], icon }).answer;
-      if (ok) close(true);
-      else busy = false;
-    };
+      return ok ? true : null;
+    },
+  }).answer;
+}
 
-    drawRows();
-    button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => {
-      if (!busy) close(false);
-    });
+export interface LoadDialog {
+  /** 고른 슬롯 번호(확인에서 「예」), 취소·×면 null. */
+  answer: Promise<number | null>;
+  /** 줄을 누른 것처럼(헤드리스 확인용). */
+  pick(i: number): void;
+}
+
+/**
+ * 「데이터 불러오기」 창(RT_DIALOG 337, 시작 메뉴 「저장 데이터를 불러온다」 `0x41c8c7` → `0x4710ee(0)`). 줄을 누르면
+ * 「No.%2d: %s%s\n불러와도 좋습니까?」(`0x495770`, 제목 「불러오기」 `0x495790`, 조사 `0x40e9c8(설명, 2)` = 을/를, `0x41d286`)를 묻고
+ * 「예」면 그 슬롯 번호로 닫힌다. 빈 슬롯은 눌러도 아무것도 하지 않는다 [추정: 원작은 빈 슬롯도 묻는지 확인하지 않았다].
+ */
+export function openLoadDialog(stage: Container, rows: () => (SaveRow | null)[], icon: Texture | null): LoadDialog {
+  return slotListWindow<number | null>(stage, {
+    title: '데이터 불러오기',
+    prompt: '불러올 데이터를 선택해 주십시오.',
+    rows,
+    cancelValue: null,
+    onPick: async (i) => {
+      const row = rows()[i];
+      if (!row) return null;
+      const yes = (await messageBox(stage, { title: '불러오기', text: loadConfirmText(i, row.title), buttons: ['예', '아니오'], icon }).answer) === 0;
+      return yes ? i : null;
+    },
   });
 }

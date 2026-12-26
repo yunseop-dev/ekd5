@@ -18,7 +18,7 @@ import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
 import { autoEquipFromBag, buySupplies, sortieByLevel } from '../vm/townPrep.js';
-import { deserializeGameState, serializeGameState } from '../../src/app/saveData.js';
+import { deserializeGameState, serializeGameState, type SerializedGameState } from '../../src/app/saveData.js';
 import { createAggressivePlayerDriver, createForcedWinSafetyNet } from '../vm/playerAi.js';
 import { GUOJIA_SURVIVES_CLIFF_WIPE_CHOICES, RouteChoiceDriver, VIRTUAL_ROUTE_CHOICES, type RouteChoiceTable } from '../vm/routeChoices.js';
 
@@ -152,12 +152,13 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
         const ch = ls?.unitOfPerson(ls.setup.allyLeader ?? 0);
         process.stdout.write(`gameOver map=${ls?.mapIndex} attempt=${attempt} turn=${ls?.turn} phase=${ls?.phase} leader=${ls?.setup.allyLeader} hp=${ch?.hp} st=${ch?.status}\n`);
       }
-      if (attempt >= MAX_ATTEMPTS || !snapshot) return 'quit';
+      // 원작 흐름: 게임 오버 → 「한번 더 플레이하시겠습니까?」 예 → 시작 메뉴 「저장 데이터를 불러온다」 → S 파일 시작 때 떠 둔 세이브.
+      return attempt < MAX_ATTEMPTS && snapshot !== null;
+    },
+    onStartMenu: () => {
       attempt += 1;
-      deserializeGameState(structuredClone(snapshot), state);
-      state.nextBattleSeed = (seed + attempt * 7919) >>> 0;
       retries += 1;
-      return 'retry';
+      return { kind: 'load', slot: 0 };
     },
   });
 
@@ -207,6 +208,13 @@ async function runCampaign(route: string, choices: RouteChoiceTable, seed: numbe
     },
     onHalt: (reason) => {
       haltReason = reason;
+    },
+    // 시작 메뉴의 불러오기: 떠 둔 S 파일 시작 상태에 이번 시도의 시드만 바꿔 돌려준다(gameLoop 이 GameState 를 새로 채운다).
+    loadSlot: () => {
+      if (!snapshot) return null;
+      const gameState = structuredClone(snapshot) as Record<string, unknown>;
+      gameState['nextBattleSeed'] = (seed + attempt * 7919) >>> 0;
+      return { gameState: gameState as SerializedGameState };
     },
     onError: (err) => {
       // 조용히 삼키지 않는다 — 어떤 예외든 결과표에 halt 사유로 남긴다(엔진 버그 조사 단서).

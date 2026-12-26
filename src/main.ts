@@ -5,6 +5,7 @@ import './app/style.css';
 import { createSaveAvailabilityTracker } from './app/saveAvailability.js';
 import { createSaveContext } from './app/saveContext.js';
 import { deserializeGameState } from './app/saveData.js';
+import { loadSlot } from './app/saveStorage.js';
 import { mountSaveUI } from './app/saveUI.js';
 import { mountDebugPanel } from './app/debugPanel.js';
 import { mountEditor } from './app/editor.js';
@@ -87,7 +88,14 @@ async function main(): Promise<void> {
   async function startLoop(): Promise<void> {
     if (running) return;
     running = true;
-    await runGameLoop(files, renderer, state, saveAvailability.hooks);
+    await runGameLoop(files, renderer, state, {
+      ...saveAvailability.hooks,
+      // 게임 오버 → 시작 메뉴 「저장 데이터를 불러온다」: 게임 안 「데이터 보존」 창과 같은 슬롯(localStorage).
+      loadSlot: (i) => loadSlot(i),
+      // 게임 종료(게임 오버 「아니오」·시작 메뉴 「게임 종료」): 원작은 프로그램이 끝난다(`0x42e658`). 웹은 메뉴 「게임 종료」와
+      // 같이 게임 화면을 닫고 데이터 선택 화면(원작을 켜기 전 자리)으로 돌아간다.
+      onQuit: () => location.reload(),
+    });
     running = false;
   }
 
@@ -167,6 +175,16 @@ async function main(): Promise<void> {
       debugPickChoice: (i: number) => renderer.debugPickChoice(i),
       /** 저장 묻기 상자의 예/아니오를 누른다(헤드리스 확인용). */
       answerSavePrompt: (yes: boolean) => renderer.debugAnswerSavePrompt(yes),
+      /** 게임 오버·시작 메뉴 상태: { picture(LOGO.E5 번호), prompt, startMenu, loadDialog }. */
+      gameOverScreen: () => renderer.debugGameOverScreen(),
+      /** 「한번 더 플레이하시겠습니까?」 예/아니오. */
+      answerGameOver: (yes: boolean) => renderer.debugAnswerGameOver(yes),
+      /** 시작 메뉴 단추(0 새 게임·1 불러오기·2 환경 설정·3 게임 종료). */
+      startMenuPick: (i: number) => renderer.debugStartMenuPick(i),
+      /** 「데이터 불러오기」 창의 줄. */
+      loadDialogPick: (i: number) => renderer.debugLoadDialogPick(i),
+      /** 맨 앞 창의 「text」 단추 가운데(캔버스 640×480 좌표) — 실제 마우스로 누를 때. */
+      buttonCenter: (text: string) => renderer.debugButtonCenter(text),
       /** 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지. */
       overlay: () => renderer.debugOverlay(),
       /** 마을 버튼판 입력 상태(panelVisible·eventMode·modalDepth·talkBusy). */
