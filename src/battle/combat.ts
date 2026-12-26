@@ -173,6 +173,17 @@ export interface StrikeResult {
   mpDamage: number;
   ailmentsApplied: number;
   killed: boolean;
+  /**
+   * 이 타격 앞뒤의 대상 HP/MP. 원작은 타격마다 휘두름(`0x405aa4`) → 결과 창(`0x452964`) → HP/MP 쓰기(`0x405be9` → `0x44182e`·
+   * `0x44186f`) 순서라 반격 피해는 공격 타격이 끝난 뒤에야 보인다. resolveAttack 은 반격까지 한 번에 모델에 반영하므로
+   * 연출(pixiRenderer playAttackResult)이 이 값으로 화면에 보이는 HP/MP 를 타격 순서대로 맞춘다.
+   */
+  targetHpBefore: number;
+  targetMpBefore: number;
+  targetHpAfter: number;
+  targetMpAfter: number;
+  /** 이 타격의 대상 방어구 경험치(`0x403de5`, 대상이 플레이어 부대일 때만 0 초과) — 결과 창 `0x452964` 의 7번째 인자(+0x430[i]). */
+  armorExp: number;
 }
 
 /** ApplyResults(0x405be9) 한 대상분: HP/MP 피해가 0 이 아닐 때만 상태이상 부여 + 피해 적용. */
@@ -313,14 +324,30 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
     } else {
       damage = Math.min(target.hp, damage);
     }
+    const targetHpBefore = target.hp;
+    const targetMpBefore = target.mp;
     const applied = applyStrikeToTarget(attacker, attackerStats.equipment, target, targetStats.equipment, { damage, mpDamage }, rng);
-    strikes.push({ hit: phys.hit, critical, critLinePick, damage, mpDamage, ailmentsApplied: applied.ailmentsApplied, killed: applied.killed });
 
     // 무기 경험치(0x403cdd): 무기 보정 능력치가 공격(종류 ≤ 9)일 때만 — 타격마다 명중3(La>Lt면2)/빗나감1.
     const weapon = attackerStats.equipment.weapon;
     if (weapon && weapon.item.type <= 9) weaponExpTotal += physWeaponExp(attacker.level, target.level, phys.hit);
     // 방어구 경험치(0x403de5): 맞은 쪽이 플레이어 부대일 때만 — 타격마다 맞으면4(La<Lt면3)/빗나가면1.
-    if (isPlayerArmy(target)) armorExpTotal += physArmorExp(attacker.level, target.level, phys.hit);
+    const armorExp = isPlayerArmy(target) ? physArmorExp(attacker.level, target.level, phys.hit) : 0;
+    armorExpTotal += armorExp;
+    strikes.push({
+      hit: phys.hit,
+      critical,
+      critLinePick,
+      damage,
+      mpDamage,
+      ailmentsApplied: applied.ailmentsApplied,
+      killed: applied.killed,
+      targetHpBefore,
+      targetMpBefore,
+      targetHpAfter: target.hp,
+      targetMpAfter: target.mp,
+      armorExp,
+    });
 
     if (applied.killed) break;
     if (hit === 0) {

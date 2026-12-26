@@ -98,51 +98,53 @@ function slotListWindow<T>(
 
   const rows = o.rows();
   let hover = -1;
-  const drawRows = (): void => {
-    for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
-    rows.forEach((row, i) => {
-      const rc = new Container();
-      rc.label = `save-row-${i}`;
-      rc.position.set(0, i * ROW_H);
-      const on = i === hover;
-      const color = on ? C.selectText : C.text;
-      if (on) rc.addChild(new Graphics().rect(0, 0, w - 4, ROW_H).fill(C.select));
-      rc.addChild(
-        label(slotNumberText(i), 3, 1, { color }),
-        label(slotLevelText(row?.level ?? null), row ? COL_LV + 3 : COL_LV + 12, 1, { color }),
-        label(row?.title ?? EMPTY_SLOT_TEXT, COL_TEXT + 4, 1, { color }),
-      );
-      rc.eventMode = 'static';
-      rc.cursor = 'pointer';
-      rc.hitArea = new Rectangle(0, 0, w - 4, ROW_H);
-      rc.on('pointerover', () => {
-        if (hover !== i && !busy) {
-          hover = i;
-          // 이벤트를 처리 중인 줄을 바로 없애지 않게 다음 차례에 다시 그린다.
-          queueMicrotask(() => {
-            if (!rowsLayer.destroyed) drawRows();
-          });
-        }
-      });
-      rc.on('pointertap', (e: FederatedPointerEvent) => {
-        e.stopPropagation();
-        void pick(i);
-      });
-      rowsLayer.addChild(rc);
+  // 줄은 한 번만 만들고 강조만 바꿔 칠한다. 원작 목록(`0x4671f9` 마우스 이동 = 커서 밑 줄 선택, `0x46728d` 왼쪽 단추 뗌 =
+  // 그 줄 실행 `0x41d206`)은 마우스를 올려 두지 않고 바로 눌러도 한 번에 실행된다. 예전 웹은 pointerover 에서 줄을 새로
+  // 만들어(누름과 같은 차례에 over 가 오면) 누른 줄이 없어져 pointertap 이 오지 않았다 — 첫 누름이 선택만 되던 결함.
+  const paints: ((on: boolean) => void)[] = [];
+  const paintRows = (): void => paints.forEach((paint, i) => paint(i === hover));
+  rows.forEach((row, i) => {
+    const rc = new Container();
+    rc.label = `save-row-${i}`;
+    rc.position.set(0, i * ROW_H);
+    const bg = new Graphics().rect(0, 0, w - 4, ROW_H).fill(C.select);
+    const texts = [
+      label(slotNumberText(i), 3, 1),
+      label(slotLevelText(row?.level ?? null), row ? COL_LV + 3 : COL_LV + 12, 1),
+      label(row?.title ?? EMPTY_SLOT_TEXT, COL_TEXT + 4, 1),
+    ];
+    rc.addChild(bg, ...texts);
+    paints.push((on) => {
+      bg.visible = on;
+      for (const t of texts) t.style.fill = on ? C.selectText : C.text;
     });
-  };
+    rc.eventMode = 'static';
+    rc.cursor = 'pointer';
+    rc.hitArea = new Rectangle(0, 0, w - 4, ROW_H);
+    rc.on('pointerover', () => {
+      if (hover !== i && !busy) {
+        hover = i;
+        paintRows();
+      }
+    });
+    rc.on('pointertap', (e: FederatedPointerEvent) => {
+      e.stopPropagation();
+      void pick(i);
+    });
+    rowsLayer.addChild(rc);
+  });
 
   const pick = async (i: number): Promise<void> => {
     if (busy || win.root.destroyed) return;
     busy = true;
     hover = i;
-    drawRows();
+    paintRows();
     const v = await o.onPick(i);
     if (v !== null) close(v);
     else busy = false;
   };
 
-  drawRows();
+  paintRows();
   button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => {
     if (!busy) close(o.cancelValue);
   });

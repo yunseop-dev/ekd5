@@ -9,7 +9,7 @@ import { loadSlot } from './app/saveStorage.js';
 import { mountSaveUI } from './app/saveUI.js';
 import { mountDebugPanel } from './app/debugPanel.js';
 import { mountEditor } from './app/editor.js';
-import { runGameLoop } from './app/gameLoop.js';
+import { runGameLoop, startMenuFlow, type GameLoopHooks } from './app/gameLoop.js';
 import { mountStartScreen } from './app/startScreen.js';
 import { mountMenuBar } from './scene/hud/menuBar.js';
 import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
@@ -30,7 +30,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { files, scenarioN, resumeState, resumeBattle: resumedBattle } = await mountStartScreen(app);
+  const { files, scenarioN, resumeState, resumeBattle: resumedBattle, skipTitle } = await mountStartScreen(app);
 
   app.innerHTML = '';
   const gameWrap = document.createElement('div');
@@ -85,17 +85,31 @@ async function main(): Promise<void> {
   };
 
   let running = false;
+  // 처음 켤 때의 원작 흐름(`0x42e065`): LOGO.AVI(`0x42e10b` → `0x42e510` → `0x421dd1`) → 타이틀 그림(`0x42e110` `0x42e352`)
+  // → 바깥 루프의 시작 메뉴(`0x42e054` → `0x42e544` → `0x41e503`). LOGO.AVI 는 원본 설치 폴더에 없어(CD 쪽 파일 — EXE 에
+  // 「LOGO.AVI」「OPEN.AVI」「END.AVI」 이름만 있다) 건너뛴다. 데이터 선택 화면의 바로 진입(skipTitle)이면 이 단계 없이 들어간다.
+  let titleFirst = !skipTitle;
   async function startLoop(): Promise<void> {
     if (running) return;
     running = true;
-    await runGameLoop(files, renderer, state, {
+    const hooks: GameLoopHooks = {
       ...saveAvailability.hooks,
-      // 게임 오버 → 시작 메뉴 「저장 데이터를 불러온다」: 게임 안 「데이터 보존」 창과 같은 슬롯(localStorage).
+      // 시작 메뉴 「저장 데이터를 불러온다」(처음 켤 때·게임 오버 뒤): 게임 안 「데이터 보존」 창과 같은 슬롯(localStorage).
       loadSlot: (i) => loadSlot(i),
       // 게임 종료(게임 오버 「아니오」·시작 메뉴 「게임 종료」): 원작은 프로그램이 끝난다(`0x42e658`). 웹은 메뉴 「게임 종료」와
       // 같이 게임 화면을 닫고 데이터 선택 화면(원작을 켜기 전 자리)으로 돌아간다.
       onQuit: () => location.reload(),
-    });
+    };
+    if (titleFirst) {
+      titleFirst = false;
+      if (!(await startMenuFlow(renderer, state, hooks))) {
+        hooks.onHalt?.('게임 종료(시작 메뉴)');
+        hooks.onQuit?.();
+        running = false;
+        return;
+      }
+    }
+    await runGameLoop(files, renderer, state, hooks);
     running = false;
   }
 

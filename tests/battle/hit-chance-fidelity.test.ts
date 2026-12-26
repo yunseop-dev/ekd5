@@ -79,6 +79,17 @@ describe('Calc_CritChance(0x4060c9) — S_16 원소(사기 84) 대상', () => {
   });
 });
 
+describe('Calc_CritChance(0x4060c9) — 적벽(S_28) 서황이 책사 계열을 칠 때 100%(원작 사다리 그대로)', () => {
+  // 세이브 no62(적벽 5턴) 값: 서황 Lv21 사기 132(자질 48 + 성장 84). 적 Lv19 — 여몽 사기 41(자질 23 + C등급 (2+1)>>1 = 1 × 18),
+  // 주유 37(19 + 18), 노숙 70(34 + B등급 2 × 18). 사다리 첫 칸 「공격 쪽 사기 ≥ 맞는 쪽 사기 × 3 → 100」(`0x406110`~`0x40611b`)에 걸린다.
+  it('서황 132 → 여몽 41·주유 37 = 100%, 노숙 70 = 17%((132−70)·18/70 + 2)', () => {
+    expect(critChance({ mor: 132, alwaysCrit: false }, { mor: 41 })).toBe(100);
+    expect(critChance({ mor: 132, alwaysCrit: false }, { mor: 37 })).toBe(100);
+    expect(critChance({ mor: 132, alwaysCrit: false }, { mor: 70 })).toBe(17);
+    expect(critChance({ mor: 122, alwaysCrit: false }, { mor: 41 })).toBe(98); // 3배 바로 아래: (122−82)·80/41 + 20
+  });
+});
+
 describe('능력치 상한(0x407559/0x40758a 기본 300, 0x441792/0x4417e0 버프 뒤 400)', () => {
   const classes: Class[] = [{ move: 4, attackRange: 1, growth: [0, 0, 0, 0, 0, 0, 0], equip: new Array(18).fill(0) }];
   function unit(aptitudes: [number, number, number, number, number], buffAgi: number, buffMor: number): BattleUnit {
