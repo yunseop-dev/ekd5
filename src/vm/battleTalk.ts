@@ -118,7 +118,7 @@ export async function runTutorial(state: GameState, r: SceneRenderer): Promise<v
   };
   const say = (person: number, text: string): Promise<void> => battleTalk(state, r, person, state.personName(person), text);
   const kSay = (text: string): Promise<void> => say(PERSON_KYOSHISHOU, text);
-  const choose = (a: string, b: string): Promise<number> => r.showChoice([a, b], PERSON_SOUSOU);
+  const choose = (a: string, b: string): Promise<number> => r.showChoice([a, b], PERSON_SOUSOU, false);
   const kFace = (dir: number): Promise<void> => face(state, r, PERSON_KYOSHISHOU, NONE, dir);
   const kAnim = (n: number): Promise<void> => anim(state, r, PERSON_KYOSHISHOU, n);
   /** 걷기(`0x45b467` = 전투 중 PERSON_MOVE, battle/scriptMove.ts). 원작은 다 걸을 때까지 돌아오지 않는다(`0x43ca46`). */

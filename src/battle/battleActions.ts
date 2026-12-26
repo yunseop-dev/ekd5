@@ -250,6 +250,11 @@ export interface ItemUseResult {
   levelUps: number;
   /** 인수(0x4C) 사용 결과: 클래스 업한 새 병과 id(조건 미충족·대상 아님이면 null). formula-notes 0.6/9.1 "인수" 조건. */
   classUpTo: number | null;
+  /**
+   * 인수로 새로 쓸 수 있게 된 책략 id(`0x42000e` 고리: 책략 0~0x43 중 옛 병과(새 병과 −1) 습득 레벨 0, 새 병과 습득 레벨 ≠ 0
+   * 이고 ≤ 현재 Lv 인 것 — 「책략「%s」%s 배웠다!」를 하나씩 띄운다).
+   */
+  learnedTactics: number[];
 }
 
 /**
@@ -258,7 +263,7 @@ export interface ItemUseResult {
  * `0x41ea39 Item_CanUse` 는 type−0x3f(소모품 기준) 가 0~13 범위를 벗어나면 그 즉시 범위 밖으로 처리해
  * 하위 사용 분기로 내려가지 않는다. 여기서도 같은 자리에서 걸러 턴을 쓰지 않고 null 을 돌려준다(아이템 보존).
  * 인수(0x4C, classUp)는 canClassUp()(exp.ts, 병과 ≤38·단계≠2·Lv≥(단계+1)×15)을 만족할 때만 다음 단계로
- * 올리고 refreshMaxHpMp 로 HP/MP 상한을 다시 계산한다. 조건을 못 채우면 쓰지 않고(null, 아이템 보존) 돌려준다.
+ * 올리고(옛 병과 HP/MP 성장 ×2 를 더한 뒤 HP/MP 를 가득 채움, `0x41fa2b`) 조건을 못 채우면 쓰지 않고(null, 아이템 보존) 돌려준다.
  * 새 classId 는 session.units[].classId 에 남아 progressSnapshot() 이 그대로 영속화한다(session.ts 0.38).
  */
 export function resolveItemUse(session: BattleSession, itemId: number, targetSlot: number): ItemUseResult | null {
@@ -269,7 +274,7 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
   // 인수는 조건을 못 채운 대상에게는 쓰지 않는다(아이템을 잃지 않게) — 원작이 UI 에서 미리 거르는지(0x41ea39)는 미확인.
   if (resolveConsumable(item).classUp && (!target || !canClassUp(target.classId, target.level))) return null;
   if (!session.useBagItem(itemId)) return null;
-  const res: ItemUseResult = { itemId, targetSlot, healedHp: 0, healedMp: 0, clearedAilments: 0, grantedExp: 0, levelUps: 0, classUpTo: null };
+  const res: ItemUseResult = { itemId, targetSlot, healedHp: 0, healedMp: 0, clearedAilments: 0, grantedExp: 0, levelUps: 0, classUpTo: null, learnedTactics: [] };
   if (!target) return res;
   const eff = resolveConsumable(item);
   if (eff.healHp !== undefined || eff.healAllHp) {
@@ -292,13 +297,28 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
     if (res.levelUps > 0) session.refreshMaxHpMp(target);
   }
   if (eff.classUp && canClassUp(target.classId, target.level)) {
+    const classes = session.getClasses();
     const next = classUp(target.classId);
-    if (session.getClasses()[next]) {
+    const oldCls = classes[target.classId];
+    if (classes[next] && oldCls) {
       // 병과가 바뀌기 전까지의 성장을 고정한다(원작은 성장을 장수 구조체에 쌓아 두므로 이후 레벨만 새 병과 성장).
-      rebaseGrowth(target, session.getClasses());
+      rebaseGrowth(target, classes);
+      // `0x41fa2b`(인수 처리): 옛 병과의 HP/MP 성장 바이트 ×2(바이트로 자름)를 장수 HP/MP 에 더하고
+      // (`0x409990(5/6)` → shl → `0x4071b7 AddStat(5/6)`, 상한 500/250), 부대 HP/MP 를 새 최대치로 채운 뒤
+      // (`0x44182e(0x4075bb)`·`0x44186f(0x4075ea)`) 병과를 +1 한다(`0x40e440`). 다른 능력치는 바뀌지 않는다.
+      const anchor = target.growthAnchor!;
+      anchor.growth[5] = anchor.growth[5]! + ((oldCls.growth[5]! * 2) & 0xff);
+      anchor.growth[6] = anchor.growth[6]! + ((oldCls.growth[6]! * 2) & 0xff);
       target.classId = next;
       session.refreshMaxHpMp(target);
+      target.hp = target.maxHp;
+      target.mp = target.maxMp;
       res.classUpTo = next;
+      session.getTactics().forEach((t, id) => {
+        if (id >= 0x44) return;
+        const lvNew = t.learnLevel[next] ?? 0;
+        if ((t.learnLevel[next - 1] ?? 0) === 0 && lvNew !== 0 && lvNew <= target.level) res.learnedTactics.push(id);
+      });
     }
   }
   // statAptitudeIndex(자질 열매)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중 쓰임이 드물다].

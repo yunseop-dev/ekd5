@@ -3,7 +3,7 @@
 // `0x45701f`(칸을 화면 가운데로). 시간 단위: 1틱 = 50 ms(`0x4036a0(n)` = n틱 대기).
 import type { Direction } from '../battle/types.js';
 import { atkFrame, spcFacingFrame } from '../battle/facing.js';
-import { CELL_PX, BATTLE_VIEW_H, BATTLE_VIEW_W } from './battleView.js';
+import { scrollToCenter } from './battleView.js';
 
 /** 연출 한 장면: 어느 파일의 몇 번 프레임을 얼마 동안. */
 export interface UnitAnimFrame {
@@ -177,14 +177,6 @@ export function poisonTintOn(ailments: number, tick: number): boolean {
  * 보이는 칸 수 = 640/48 → 13, 400/48 → 8.
  */
 export function scrollToCellCentered(x: number, y: number, gridW: number, gridH: number): { x: number; y: number } {
-  const vw = Math.floor(BATTLE_VIEW_W / CELL_PX);
-  const vh = Math.floor(BATTLE_VIEW_H / CELL_PX);
-  let cx = Math.max(x - Math.floor(vw / 2), 0);
-  let cy = Math.max(y - Math.floor(vh / 2), 0);
-  if (cx + vw > gridW) cx = Math.max(gridW - vw, 0);
-  if (cy + vh > gridH) cy = Math.max(gridH - vh, 0);
-  // 원작 뷰는 13칸(624px)만 칸으로 맞추고 나머지 16px 은 그냥 다음 칸이 보인다. 맵 끝에서 넘치지 않게 px 로 한 번 더 묶는다.
-  const maxX = Math.max(0, gridW * CELL_PX - BATTLE_VIEW_W);
-  const maxY = Math.max(0, gridH * CELL_PX - BATTLE_VIEW_H);
-  return { x: Math.min(cx * CELL_PX, maxX), y: Math.min(cy * CELL_PX, maxY) };
+  // 원작은 칸 단위 상한(W − 13, H − 8)만 둔다 — 13칸(624 px) 밖 16 px 는 맵 끝까지 밀면 빈 여백으로 보인다. 같은 계산은 battleView.ts.
+  return scrollToCenter(x, y, gridW, gridH);
 }

@@ -47,8 +47,15 @@ export function minimapDots(units: readonly Pick<BattleUnit, 'x' | 'y' | 'factio
   return out;
 }
 
-/** 처음 뜨는 자리: 맵 뷰 오른쪽 위(영상 252s 「맵 오른쪽 위」), 창 테두리 3 px 포함. */
+/** 맵 뷰가 클라이언트 위쪽에서 떨어진 거리(툴바 + 띠, 뷰 +0x40 = 0x38 — `0x44f324` 의 초기화 인자). */
+const VIEW_TOP_IN_CLIENT = 0x38;
+
+/**
+ * 처음 뜨는 자리(전투 시작 `0x4510e1` → `0x44c9cf`): ClientToScreen(본 창, (뷰 너비 +0x14, 0)) 을 왼쪽 위로 하고, 창 오른쪽 끝이
+ * 작업 영역(SPI_GETWORKAREA) 오른쪽을 넘으면 그만큼 왼쪽으로 당긴 뒤 MoveWindow 한다 — 곧 클라이언트(툴바 포함) 맨 위, 화면
+ * 오른쪽 끝에 붙는다. 이 판은 캔버스(640) 가 화면이므로 캔버스 오른쪽 끝·클라이언트 맨 위. 창 테두리 3 px 포함.
+ */
 export function minimapDefaultPos(gridW: number, gridH: number, viewX: number, viewY: number): { x: number; y: number } {
   const { w } = minimapSize(gridW, gridH);
-  return { x: viewX + BATTLE_VIEW_W - (w + 6) - 4, y: viewY + 4 };
+  return { x: viewX + BATTLE_VIEW_W - (w + 6), y: Math.max(0, viewY - VIEW_TOP_IN_CLIENT) };
 }

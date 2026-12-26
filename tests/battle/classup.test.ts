@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveItemUse } from '../../src/battle/battleActions.js';
 import { canClassUp } from '../../src/battle/exp.js';
 import { BattleSession } from '../../src/battle/session.js';
+import { unitGrowth7 } from '../../src/battle/stats.js';
 import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
 import { parseMaster } from '../../src/data/master.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
@@ -44,6 +45,7 @@ describe.skipIf(!hasDataDir)('인수(클래스 업 아이템, 실제 DATA.E5)', 
       classes: master.classes,
       moveTable: master.moveTable,
       items: master.items,
+      tactics: master.tactics,
       progress: new Map([[0, { level, exp: 0 }]]),
     });
   }
@@ -53,21 +55,36 @@ describe.skipIf(!hasDataDir)('인수(클래스 업 아이템, 실제 DATA.E5)', 
     expect(canClassUp(0, 14)).toBe(false);
   });
 
-  it('Lv15 조조(classId0, 1단계) 가 인수를 쓰면 classId1(2단계)로 오르고 HP/MP 상한이 새 병과 기준으로 다시 계산된다', () => {
+  it('Lv15 조조(classId0, 1단계) 가 인수를 쓰면 classId1 로 오르고 HP/MP 최대치가 옛 병과 성장 ×2 만큼 늘며 가득 찬다(0x41fa2b)', () => {
     const s = makeSession(15);
     const caster = s.unitOfPerson(0)!;
     expect(caster.classId).toBe(0);
     s.itemBag.set(CLASS_UP_ITEM_ID, 1);
     const maxHpBefore = caster.maxHp;
+    const maxMpBefore = caster.maxMp;
+    const growthBefore = unitGrowth7(caster, master.classes);
+    caster.hp = 1; // 다친 상태에서 써도 새 최대치로 채운다(0x44182e(0x4075bb)).
+    caster.mp = 0;
     const res = resolveItemUse(s, CLASS_UP_ITEM_ID, caster.slot);
     expect(res).not.toBeNull();
     expect(res!.classUpTo).toBe(1);
     expect(caster.classId).toBe(1);
     expect(s.itemBag.has(CLASS_UP_ITEM_ID)).toBe(false); // 소비됐다(마지막 하나라 항목째 지워진다).
-    // refreshMaxHpMp 가 새 classId(1) 기준으로 다시 계산했는지 — 최소한 class1 로 계산한 값과 같아야 한다.
-    const expectUnit = s.unitOfPerson(0)!;
-    expect(expectUnit.maxHp).toBeGreaterThan(0);
-    expect(expectUnit.maxHp).toBe(maxHpBefore); // 이 체인(조조)은 단계별 growth 가 같아 상한 값 자체는 안 바뀐다[실측].
+    const g = master.classes[0]!.growth;
+    expect(caster.maxHp).toBe(Math.min(maxHpBefore + ((g[5]! * 2) & 0xff), 500));
+    expect(caster.maxMp).toBe(Math.min(maxMpBefore + ((g[6]! * 2) & 0xff), 250));
+    expect(caster.maxHp).toBeGreaterThan(maxHpBefore);
+    expect(caster.hp).toBe(caster.maxHp);
+    expect(caster.mp).toBe(caster.maxMp);
+    expect(unitGrowth7(caster, master.classes).slice(0, 5)).toEqual(growthBefore.slice(0, 5)); // 다른 능력치는 그대로.
+    // 새로 쓸 수 있게 된 책략(옛 병과 0, 새 병과 ≠0 이고 ≤ Lv).
+    const expected = master.tactics
+      .map((t, id) => ({ t, id }))
+      .filter(({ t, id }) => id < 0x44 && (t.learnLevel[0] ?? 0) === 0 && (t.learnLevel[1] ?? 0) !== 0 && (t.learnLevel[1] ?? 0) <= 15)
+      .map(({ id }) => id);
+    expect(res!.learnedTactics).toEqual(expected);
+    // 늘어난 성장은 영속 기록(PersonProgress.growth)에 남는다.
+    expect(new Map(s.progressSnapshot()).get(0)!.growth![5]).toBe(caster.growthAnchor!.growth[5]);
   });
 
   it('Lv14 조조(조건 미충족)에게는 인수를 쓸 수 없다(병과 그대로, 아이템 보존)', () => {

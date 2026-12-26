@@ -74,6 +74,6 @@ describe('상태 아이콘·불·화면 맞춤', () => {
   it('칸 단위 가운데(13×8 칸 뷰) + 맵 끝 묶기', () => {
     expect(scrollToCellCentered(10, 8, 20, 20)).toEqual({ x: 4 * 48, y: 4 * 48 });
     expect(scrollToCellCentered(1, 1, 20, 20)).toEqual({ x: 0, y: 0 });
-    expect(scrollToCellCentered(19, 19, 20, 20)).toEqual({ x: 20 * 48 - 640, y: 20 * 48 - 400 });
+    expect(scrollToCellCentered(19, 19, 20, 20)).toEqual({ x: (20 - 13) * 48, y: (20 - 8) * 48 }); // 16 px 여백(0x45701f)
   });
 });

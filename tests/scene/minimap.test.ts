@@ -28,10 +28,10 @@ describe('전장 지도', () => {
       { x: 30, y: 36, size: 6, color: MINIMAP_COLORS.enemy },
     ]);
   });
-  it('처음 자리 = 맵 뷰 오른쪽 위', () => {
+  it('처음 자리 = 클라이언트 맨 위·오른쪽 끝(0x44c9cf: (뷰 너비, 0) 을 작업 영역 안으로 당김)', () => {
     const p = minimapDefaultPos(20, 20, 0, 56);
-    expect(p.y).toBe(60);
-    expect(p.x + 120 + 6).toBeLessThanOrEqual(640);
+    expect(p.y).toBe(0);
+    expect(p.x + 120 + 6).toBe(640);
   });
 });
 
