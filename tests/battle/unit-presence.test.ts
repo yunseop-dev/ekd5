@@ -226,7 +226,7 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
       'fx:reveal', 'se16', `fx:withdrawBlink@${enemy.slot}`,
     ]);
     expect(renderer.calls[1]!.args[2]).toBe('하늘은 나의 편이 아니었단 말인가…….\n분하다!');
-    expect([sou.status, enemy.status]).toEqual([UnitStatus.Dead, UnitStatus.Dead]);
+    expect([sou.status, enemy.status]).toEqual([UnitStatus.Retreated, UnitStatus.Retreated]); // `0x4439d1` push 3
   });
 
   it('UNIT_STORY_EXIT(0x1b, `0x416055`) (장수, 0) 뒤 0x53 퇴장은 퇴각 대사를 건너뛴다 — S_10 전위 전사(`0x3b9c` 대사 → 0x1b → 0x53)', async () => {
@@ -242,7 +242,7 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     await runSection([withdraw], { state, renderer: r2 });
     expect(r2.calls.map(brief)).not.toContain('talk0');
     expect(r2.calls.map(brief)).toContain('se22');
-    expect(sou.status).toBe(UnitStatus.Dead);
+    expect(sou.status).toBe(UnitStatus.Retreated); // 방식 1 도 상태 3(`0x4439d1`)
   });
 
   it('UNIT_STORY_EXIT 둘째 인자 ≠ 0 이면 +0x20 을 다시 켜 퇴각 대사가 나온다. 퇴각 대사가 없는 장수(≥ 26, 조안민 30)는 원래 나오지 않는다', async () => {

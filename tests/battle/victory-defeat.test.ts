@@ -117,7 +117,7 @@ describe.skipIf(!hasDataDir)('S_18 승패 트리거(실제 데이터)', () => {
     expect(outcome).toBe('win');
     expect(state.battleOutcome).toBe('win');
     expect(state.flags[618]).toBe(true);
-    expect(session.unitOfPerson(101)!.status).toBe(UnitStatus.Dead);
+    expect(session.unitOfPerson(101)!.status).toBe(UnitStatus.Retreated); // 퇴장은 늘 상태 3(`0x4439d1`)
     expect(session.turn).toBe(0); // 첫 턴 안에 끝남
     expect(renderer.calls.some((c) => c.method === 'endBattle' && c.args[0] === 'win')).toBe(true);
   });
@@ -272,17 +272,17 @@ describe('전투 조건(합성 세션)', () => {
     const body: Instruction[] = [
       I(0x4c, [[64, 1], [2, 0xffff], [4, 1]]), // 슬롯 1(숨김 아군) 등장
       I(0x53, [[44, 0], [2, 32], [4, 0], [4, 0], [4, 0], [4, 0], [3, 0xffff], [38, 0]]), // 유비 퇴각
-      I(0x53, [[44, 1], [2, 0xffff], [4, 8], [4, 8], [4, 11], [4, 11], [3, 5], [38, 1]]), // 사각형 안 적 사망
+      I(0x53, [[44, 1], [2, 0xffff], [4, 8], [4, 8], [4, 11], [4, 11], [3, 5], [38, 1]]), // 사각형 안 적 퇴장(방식 1 = 하얗게 사라짐, 상태는 3)
       [0, 0, []],
     ];
     await checkBattleTriggers([{ at: 0, label: 'x', conds: [], body }], { state, renderer });
     expect(s.units[1]!.status).toBe(UnitStatus.OnMap);
     expect(s.unitOfPerson(32)!.status).toBe(UnitStatus.Retreated);
-    expect(s.unitOfPerson(147)!.status).toBe(UnitStatus.Dead);
+    expect(s.unitOfPerson(147)!.status).toBe(UnitStatus.Retreated);
     expect(s.unitOfPerson(146)!.status).toBe(UnitStatus.OnMap);
     s.unitOfPerson(146)!.hp = 0;
     await checkBattleTriggers([{ at: 0, label: 'y', conds: [], body: [I(0x54, []), I(0x49, []), [0, 0, []]] }], { state, renderer });
-    expect(s.unitOfPerson(146)!.status).toBe(UnitStatus.Dead);
+    expect(s.unitOfPerson(146)!.status).toBe(UnitStatus.Retreated); // HP 0 일괄 퇴장도 상태 3(`0x44ec5a` → `0x4439d1`)
     expect(s.result).toBe(BattleResult.Win);
     expect(renderer.unimplementedOps).toEqual([]);
   });

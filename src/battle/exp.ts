@@ -129,11 +129,17 @@ export function classUp(classId: number): number {
   return classId + 1;
 }
 
-/** 레벨업 때 습득하는 책략(0.6: 책략 0~67 중 습득 레벨 == 새 Lv 인 것, 0x4078eb). */
+/** 레벨업 습득 검사가 훑는 책략 수(`0x4078fa`: 0..0x43). */
+export const LEARNABLE_TACTICS = 0x44;
+
+/**
+ * 레벨업 때 「책략「%s」%s 배웠다!」(`0x495178`)를 띄울 책략(`0x4078eb`~`0x407986`): 책략 0..0x43 중 지금 병과(장수 +0x2b)의
+ * 습득 레벨 == 새 레벨인 것. 한 번에 여러 레벨이 오르면 Person_AddExp(`0x408d42`)가 LevelUp(1) 을 레벨마다 부르므로 레벨마다 검사한다.
+ */
 export function tacticsLearnedAt(classId: number, newLevel: number, learnLevels: readonly (readonly number[])[]): number[] {
   const out: number[] = [];
   learnLevels.forEach((lv, tacticId) => {
-    if (lv[classId] === newLevel && newLevel > 0) out.push(tacticId);
+    if (tacticId < LEARNABLE_TACTICS && lv[classId] === newLevel && newLevel > 0) out.push(tacticId);
   });
   return out;
 }

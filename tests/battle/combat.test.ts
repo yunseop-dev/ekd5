@@ -208,6 +208,16 @@ describe('resolveAttack — 전체 시퀀스(명중/분산/필살/연속공격/�
     expect(result.weaponExp).toBe(2);
   });
 
+  it('빗나가도 공격 경험치는 처치 못 함 식 그대로 6 — Exp_PhysAttack(0x403afb)은 명중을 보지 않고 피해(0) ≥ HP 로만 처치를 가린다', () => {
+    const s = session00();
+    // ①명중 실패(below100=99) → 분산 없음 ③필살없음 ⑥연속없음 → 반격: 명중·분산·필살없음
+    const rng = new ScriptedRng([99, 99, 99, 0, 0, 99]);
+    const result = resolveAttack(s, 0, 35, rng);
+    expect(result.strikes[0]!.hit).toBe(false);
+    expect(result.attackerExp).toBe(6);
+    expect(result.weaponExp).toBe(1); // 무기 경험치만 빗나감 1(0x403cdd)
+  });
+
   it('처치 시 경험치 24(La 3 > Lt 1 → max(32 − 4·2, 10))', () => {
     const s = session00();
     const hb = s.unitOfPerson(1)!;

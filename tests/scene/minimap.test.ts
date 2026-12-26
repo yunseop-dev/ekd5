@@ -170,6 +170,33 @@ describe('MinimapView 열기·불러오기', () => {
     expect(b.st.sets).toEqual([]);
   });
 
+  it('사각형 오른쪽·아래 끝은 x + w − 1 까지(0x462c71), 지도 오른쪽 끝(크기 − 1)을 넘으면 끌기를 그만둔다(0x463060)', () => {
+    const a = dragHost();
+    a.m.pointerDown(...a.at(92, 30)); // 사각형 = 12..91 — 92 는 밖
+    a.m.pointerMove(...a.at(110, 40));
+    a.m.pointerUp();
+    expect(a.st.sets).toEqual([]);
+    const b = dragHost();
+    b.m.pointerDown(...b.at(91, 55)); // 오른쪽 아래 끝 칸(포함)
+    b.m.pointerMove(...b.at(103, 61));
+    b.m.pointerMove(...b.at(144, 61)); // 지도 너비 144 = 밖(0..143)
+    b.m.pointerUp();
+    expect(b.st.sets).toEqual([]);
+  });
+
+  it('끌어서 갈 수 있는 스크롤 상한 = (맵 px − 640, 맵 px − 400) — 화면 맞춤 상한(W − 13, H − 8 칸)보다 16 px 작다(0x462e82)', () => {
+    const { m, st, at } = dragHost();
+    m.pointerDown(...at(20, 10));
+    m.pointerMove(...at(143, 119));
+    m.pointerUp();
+    expect(st.sets).toEqual([{ x: 24 * 48 - 640, y: 20 * 48 - 400 }]);
+    expect(24 * 48 - 640).toBe((24 - 13) * 48 - 16);
+  });
+
+  it('흰 사각형 왼쪽 위 = 스크롤 × 6 / 48 버림(0x44c7ab)', () => {
+    expect(minimapViewport({ x: 15, y: 7 })).toEqual({ x: 1, y: 0, w: 80, h: 50 });
+  });
+
   it('아군 차례 입력 중이 아니면(전투 상태 +0x520 = 0) 지도를 끌 수 없다', () => {
     const { m, st, at } = dragHost(false);
     expect(m.pointerDown(...at(20, 10))).toBe(true);

@@ -212,7 +212,8 @@ export class MinimapView {
     if (this.host.acceptsInput && !this.host.acceptsInput()) return true;
     const m = this.mapLocal(x, y);
     const v = minimapViewport(this.host.scroll());
-    if (m.x >= v.x && m.x <= v.x + v.w && m.y >= v.y && m.y <= v.y + v.h) {
+    // 사각형 안(`0x462c71`): 왼쪽·위 ≤ 누른 곳 ≤ 오른쪽·아래(포함, = x + w − 1).
+    if (m.x >= v.x && m.x < v.x + v.w && m.y >= v.y && m.y < v.y + v.h) {
       this.vpDrag = { sx: m.x, sy: m.y, base: { x: v.x, y: v.y }, cur: { x: v.x, y: v.y } };
     }
     return true;
@@ -224,7 +225,11 @@ export class MinimapView {
     return { x: p.x - B, y: p.y - B - MINIMAP_TITLE_H };
   }
 
-  /** 끄는 동안 사각형 자리(`0x462e82`): 한 칸(6 px) 단위, 지도 밖이면 가장자리에 붙인다. */
+  /**
+   * 끄는 동안 사각형 자리(`0x462e82`): 한 칸(6 px) 단위(idiv 버림), 지도 밖이면 가장자리에 붙인다 — 오른쪽(포함) ≤ 지도 오른쪽
+   * (`0x462e2b`: 원점 + 맵 px × 6 / 48 − 1). 그래서 끌어서 갈 수 있는 스크롤 상한은 (맵 px − 640, 맵 px − 400)이다. 화면 맞춤
+   * 상한(W − 13, H − 8 칸, `0x45701f`)보다 16 px 작고 칸 단위가 아니다(놓을 때 `0x463117` 이 그 값 그대로 스크롤에 쓴다).
+   */
   private dragTo(m: { x: number; y: number }): void {
     const d = this.vpDrag!;
     const v = minimapViewport(this.host.scroll());
@@ -249,8 +254,8 @@ export class MinimapView {
     }
     if (this.vpDrag) {
       const m = this.mapLocal(x, y);
-      if (m.x < 0 || m.y < 0 || m.x > this.size.w || m.y > this.size.h) {
-        this.vpDrag = null; // 지도 밖으로 나가면 끌기를 그만둔다(`0x463098`~`0x4630c6`)
+      if (m.x < 0 || m.y < 0 || m.x >= this.size.w || m.y >= this.size.h) {
+        this.vpDrag = null; // 지도(0 ~ 크기 − 1) 밖으로 나가면 끌기를 그만둔다(`0x463060`~`0x4630c6`)
       } else {
         this.dragTo(m);
       }

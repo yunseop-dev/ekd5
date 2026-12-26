@@ -92,6 +92,11 @@ export type UnitFxStep =
   | { kind: 'appearRise'; slot: number }
   | { kind: 'itemIcon'; slot: number; itemId: number }
   | { kind: 'critWindup'; slot: number }
+  /** 인수 변신 앞(`0x41fdc5`~`0x41fe87`): 옛 병과 SPC 4 를 16틱 동안 점점 하얗게(`0x432970((i >> 1) + 1)` 거듭). */
+  | { kind: 'classUpOld'; slot: number; classId: number }
+  /** 인수 변신 뒤(`0x41fe9a`~`0x41ff90`): 새 병과 SPC 4 를 16틱 동안 `0x432970((16 − i) >> 1)` — 하얀 데서 원래 색으로. 그림은 classUpEnd 까지 남는다. */
+  | { kind: 'classUpNew'; slot: number; classId: number }
+  | { kind: 'classUpEnd'; slot: number }
   | { kind: 'reveal'; x: number; y: number };
 
 export interface SceneRenderer {

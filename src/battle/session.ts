@@ -654,10 +654,10 @@ export class BattleSession {
     return n;
   }
 
-  /** HP 0 유닛 일괄 퇴장(op 0x54, 0x44ec5a). 추정: 퇴장 방식은 사망(상태 4). */
+  /** HP 0 유닛 일괄 퇴장(op 0x54, 0x44ec5a). 상태는 퇴각(3) — `0x44ec5a` → `0x4438a5` 끝의 `0x4439d1` push 3. */
   withdrawZeroHp(): number {
     let n = 0;
-    for (const u of this.units) if (u.status === UnitStatus.OnMap && u.hp <= 0 && this.withdraw(u.slot, true)) n++;
+    for (const u of this.units) if (u.status === UnitStatus.OnMap && u.hp <= 0 && this.withdraw(u.slot, false)) n++;
     return n;
   }
 

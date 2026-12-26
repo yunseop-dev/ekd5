@@ -12,7 +12,7 @@ import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
 import { resumeBattle } from './battleSnapshot.js';
 import { presentBattleItemGet } from './itemGetFx.js';
-import { itemGetCaption, levelUpCaption } from './josa.js';
+import { itemGetCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
 import { rememberActor } from './unitRefs.js';
 import { resolvePersonMoveTarget } from './personMove.js';
@@ -402,10 +402,10 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // LEVEL_UP(장수, n)(`0x416e0e` → Person_LevelUp `0x407758`): 장수 레벨 += n(상한 50). 전투 중이면 그 장수의
       // 전투 유닛(같은 장수 ID 를 쓰는 유닛 전부 — 원작은 장수 구조체 하나를 공유한다)의 최대 HP 를 다시 계산하고,
       // 가득이었으면 새 최대치로 채운다(`0x417014~0x417074`) [확인]. 실제 사용은 S_04 의 황건적 무리 +1 뿐이다.
-      // 예전 구현은 메시지만 띄우고 레벨을 바꾸지 않았다.
+      // 예전 구현은 메시지만 띄우고 레벨을 바꾸지 않았다. 원작은 LevelUp(n, 표시 0)(`0x417077` push 0)으로 불러 레벨업 띠·돌기·
+      // 책략 습득 띠가 없다(띠 문자열 `0x495160` 을 쓰는 곳은 `0x4078dc` 표시 1 경로뿐).
       const person = a(0);
       const n = a(1) === 0xffff ? 0 : a(1);
-      let shown = state.personLevel(person);
       if (state.battle) {
         for (const u of state.battle.units) {
           if (u.personId !== person || u.status === 0) continue;
@@ -413,7 +413,6 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
           if (!u.growthAnchor && state.classes[u.classId]) rebaseGrowth(u, state.classes);
           u.level = Math.min(u.level + n, 50);
           state.battle.refreshMaxHpMp(u);
-          shown = u.level;
         }
       }
       if (person <= 25 && !state.battle) {
@@ -427,9 +426,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
           next.growth = addLevelGrowth(grown, state.classes[cur.classId ?? p.classId], p.aptitudes, applied);
         }
         state.personProgress.set(person, next);
-        shown = next.level;
       }
-      await renderer.showMessage(levelUpCaption(state.personName(person), shown), { strip: true });
       break;
     }
     case 0x06: {

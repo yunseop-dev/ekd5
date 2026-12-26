@@ -77,7 +77,7 @@ import { paginateDialogBody } from '../vm/dialog.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
-import { classUpCaption, levelUpCaption, tacticLearnedCaption } from '../vm/josa.js';
+import { presentClassUp, presentLevelUps } from '../vm/levelUpFx.js';
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
@@ -395,9 +395,9 @@ export class PixiRenderer implements SceneRenderer {
       session: () => this.battleViewSession,
       still: (slot) => this.presenceFrame(slot, null),
       mov: (slot, frame) => this.presenceFrame(slot, frame),
-      spc: (slot, frame) => {
+      spc: (slot, frame, classId) => {
         const u = this.battleViewSession?.units[slot];
-        const t = u ? this.battleFx.spcTexture(spriteSet(unitGfx(u.personId, u.classId), u.faction), frame) : null;
+        const t = u ? this.battleFx.spcTexture(spriteSet(unitGfx(u.personId, classId ?? u.classId), u.faction), frame) : null;
         return t ? { texture: t, flip: false, size: CELL_PX } : null;
       },
       critWindup: (slot) => {
@@ -3483,6 +3483,8 @@ export class PixiRenderer implements SceneRenderer {
     this.clearBattleNotice();
     this.updateBattleHud();
     const target = s.units[targetSlot]!;
+    const fromClass = target.classId;
+    const fromLevel = target.level;
     const res = resolveItemUse(s, itemId, targetSlot);
     if (!res) {
       // 쓸 수 없는 아이템(0x41ea39 범위 밖 — 보조구/무기·방어구, 또는 인수처럼 조건 미충족)은 턴을 쓰지
@@ -3495,13 +3497,13 @@ export class PixiRenderer implements SceneRenderer {
     if (res.healedHp > 0) this.spawnBattleFloatText(target.x, target.y, `+${res.healedHp}`, 0x4ade80);
     if (res.healedMp > 0) this.spawnBattleFloatText(target.x, target.y, `MP+${res.healedMp}`, 0x60a5fa);
     if (res.clearedAilments) this.spawnBattleFloatText(target.x, target.y, '회복!', 0xffffff);
-    if (res.levelUps > 0) await this.showLevelUp(target.personId, target.level);
+    if (res.levelUps > 0) await this.showLevelUps(target.slot, fromLevel);
     if (res.classUpTo !== null) {
-      // `0x41fa2b`: 「%s%s %s%s 클래스가 올라갔다!」 → 새로 쓸 수 있게 된 책략마다 「책략「%s」%s 배웠다!」(둘 다 `0x431c4c` 모드 2).
-      this.spawnBattleFloatText(target.x, target.y, '클래스 업!', 0xffe08a);
-      await this.showMessage(classUpCaption(this.state.personName(target.personId), CLASS_NAMES[res.classUpTo] ?? ''), { strip: true });
+      // `0x41fa2b`: 돌기 → SE 0x21 옛 병과 만세 그림 하얗게 → SE 0x0c 새 병과 그림 원래 색으로 → 「클래스가 올라갔다!」 →
+      // 새로 쓸 수 있게 된 책략마다 「책략「%s」%s 배웠다!」(vm/levelUpFx.ts). 떠오르는 글자는 원작에 없다.
       const tactics = s.getTactics();
-      for (const id of res.learnedTactics) await this.showMessage(tacticLearnedCaption(tactics[id]?.name ?? ''), { strip: true });
+      const learned = res.learnedTactics.map((id) => tactics[id]?.name ?? '');
+      await presentClassUp(this, s, targetSlot, this.state.personName(target.personId), fromClass, res.classUpTo, CLASS_NAMES[res.classUpTo] ?? '', learned);
     }
     ui.pendingWait = userSlot;
     this.updateBattleHud();
@@ -3564,9 +3566,12 @@ export class PixiRenderer implements SceneRenderer {
     if (result.weatherChangedTo !== null) this.setBattleNotice(`날씨가 ${weatherName(currentWeatherKind(s.setup))}(으)로 바뀌었습니다.`);
   }
 
-  /** 레벨업 띠(Person_LevelUp `0x407758` → `0x4078e3`). */
-  private async showLevelUp(personId: number, level: number): Promise<void> {
-    await this.showMessage(levelUpCaption(this.state.personName(personId), level), { strip: true });
+  /** 레벨업 표시(Person_LevelUp `0x407758`, 표시 1): fromLevel 다음 레벨부터 지금 레벨까지 레벨마다 돌기·SE 0x0b·띠·책략 습득 띠(vm/levelUpFx.ts). */
+  private async showLevelUps(slot: number, fromLevel: number): Promise<void> {
+    const s = this.battleSession ?? this.battleViewSession;
+    const u = s?.units[slot];
+    if (!s || !u) return;
+    await presentLevelUps(this, s, u.personId, this.state.personName(u.personId), u.classId, fromLevel, u.level);
   }
 
   /** result(반격 포함, 재귀) 에서 레벨업한 공격자가 있으면 레벨업 띠를 띄운다. */
@@ -3575,7 +3580,7 @@ export class PixiRenderer implements SceneRenderer {
     if (!s) return;
     if (result.attackerLevelUps > 0) {
       const u = s.units[result.attackerSlot];
-      if (u) await this.showLevelUp(u.personId, u.level);
+      if (u) await this.showLevelUps(u.slot, u.level - result.attackerLevelUps);
     }
     if (result.counter) await this.reportAttackLevelUps(result.counter);
   }
@@ -3584,7 +3589,7 @@ export class PixiRenderer implements SceneRenderer {
     const s = this.battleSession;
     if (!s || result.casterLevelUps <= 0) return;
     const u = s.units[result.casterSlot];
-    if (u) await this.showLevelUp(u.personId, u.level);
+    if (u) await this.showLevelUps(u.slot, u.level - result.casterLevelUps);
   }
 
   private backToBattleMenu(): void {
@@ -4387,7 +4392,7 @@ export class PixiRenderer implements SceneRenderer {
       // `0x452964` 경험치 표시 → `0x408d42` 경험치 쓰기(모델은 VM 이 이미 바꿈).
       const u = this.battleViewSession?.units[cmd.exp.slot];
       if (u) this.spawnBattleFloatText(u.x, u.y, `EXP+${cmd.exp.exp}`, 0x9effa0);
-      if (cmd.exp.levelUps > 0 && u) await this.showLevelUp(cmd.exp.personId, u.level);
+      if (cmd.exp.levelUps > 0 && u) await this.showLevelUps(u.slot, u.level - cmd.exp.levelUps);
     }
   }
 

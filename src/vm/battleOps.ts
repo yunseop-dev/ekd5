@@ -315,12 +315,11 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
     }
     case 0x53: {
       // UNIT_WITHDRAW(선택모드, 장수, x1,y1,x2,y2, 진영필터, 방식 tag38).
-      // 추정: 마지막 태그 38 = 1 이면 사망(상태 4), 0 이면 퇴각(상태 3) — S_00 에서 HP 0 이 된 적장(장보·장량)은 1,
-      // 이야기상 물러나는 관군·유비 삼형제는 0 이다.
+      // 마지막 태그 38 은 퇴장 연출(1 = 화면 가운데·하얗게 사라짐, 0 = 깜빡)만 고르고, 상태는 늘 퇴각(3)이다
+      // (`0x45c7b0` → `0x4438a5` → `0x4439d1` push 3 → `0x4452c0`). 예전 추정(1 = 사망 4)을 바로잡았다.
       const s = state.battle;
       if (!s) return true;
-      const dead = a(7) === 1;
-      for (const u of selectUnits(s, a(0), a(1), [a(2), a(3), a(4), a(5)], a(6))) s.withdraw(u.slot, dead);
+      for (const u of selectUnits(s, a(0), a(1), [a(2), a(3), a(4), a(5)], a(6))) s.withdraw(u.slot, false);
       return true;
     }
     case 0x54:
