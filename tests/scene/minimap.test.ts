@@ -42,6 +42,30 @@ describe('MinimapView 저장·복원', () => {
   const make = (): MinimapView =>
     new MinimapView({ grid: () => ({ w: 24, h: 20 }), scroll: () => ({ x: 0, y: 0 }), units: () => [], setScroll: () => {}, viewOrigin: () => ({ x: 0, y: 40 }) });
 
+  it('메뉴 「전장 지도」(0x44bf07)는 열기만 한다 — 이미 열려 있으면 닫지 않는다', () => {
+    const m = make();
+    m.openFromMenu();
+    expect(m.visible).toBe(true);
+    m.openFromMenu();
+    expect(m.visible).toBe(true);
+  });
+
+  it('전투 중 선택지(0x4142e2~0x41436c): 고르는 동안 열고, 원래 닫혀 있었으면 고른 뒤 닫는다', async () => {
+    const closed = make();
+    let seen = false;
+    const r = await closed.duringChoice(async () => {
+      seen = closed.visible;
+      return 2;
+    });
+    expect(r).toBe(2);
+    expect(seen).toBe(true);
+    expect(closed.visible).toBe(false);
+    const open = make();
+    open.show();
+    await open.duringChoice(async () => 1);
+    expect(open.visible).toBe(true);
+  });
+
   it('닫아 둔 창은 불러와도 닫힌 채이고, 다시 열면 옮겨 둔 자리에 뜬다', () => {
     const a = make();
     a.show();

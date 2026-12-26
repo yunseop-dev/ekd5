@@ -49,6 +49,7 @@ import {
   cellVisible,
   clampScroll,
   lPath,
+  phaseStartFocusCell,
   scrollToCenter,
   stageToCell,
   stepDirection,
@@ -66,7 +67,7 @@ import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleB
 import { displayName } from './displayName.js';
 import { MapOverlay, shadowText } from './mapOverlay.js';
 import { conditionsPlan, startBannerPlan, turnBannerPlan } from './turnBanner.js';
-import { SAVE_PROMPT_TEXT, victoryPlan } from './victoryScreen.js';
+import { SAVE_PROMPT_TEXT, VictoryScreenLog, victoryPlan } from './victoryScreen.js';
 import { BATTLE_TITLE_LOGO, BATTLE_TITLE_MS, BATTLE_TITLE_Y, battleTitleText, chapterScreenPlan } from './battleTitleCard.js';
 import { cursorCss, extractGroupCursor } from './waitCursor.js';
 import { currentWeatherKind, usableTacticIdsByWeather, weatherName, type WeatherChange } from '../battle/weather.js';
@@ -1156,6 +1157,13 @@ export class PixiRenderer implements SceneRenderer {
    * 288×18), 클릭으로 확정(D05, 영상 575·1801 s). 위치는 화자를 따라가지 않는다(D06 — 영상 95·575·1711 s 모두 같은 자리).
    */
   async showChoice(lines: string[], speakerId: number): Promise<number> {
+    // 전투 모드(SCENE_SETUP 3) 선택지는 전장 지도를 띄운 채 고르게 하고, 원래 닫혀 있었으면 고른 뒤 닫는다(`0x4142e2~0x41436c`,
+    // S_18 戦前処理 「총공격/군량고/허유」 선택지 등).
+    if (this.battleViewVisible) return this.minimap.duringChoice(() => this.showChoiceWindow(lines, speakerId));
+    return this.showChoiceWindow(lines, speakerId);
+  }
+
+  private async showChoiceWindow(lines: string[], speakerId: number): Promise<number> {
     this.openModal();
     this.initChoice();
     await this.dialogSkin.load();
@@ -1546,7 +1554,7 @@ export class PixiRenderer implements SceneRenderer {
         this.onBattleTurnEnd();
         return;
       case Cmd.Minimap:
-        this.minimap.toggle();
+        this.minimap.openFromMenu();
         return;
       case Cmd.FindIdle: {
         // 미실행 부대 검색: 아직 행동하지 않은 아군 부대를 차례로 화면 가운데로.
@@ -2333,6 +2341,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleStripReady = false;
     this.lastConditionsText = ''; // 앞 전투의 승리 조건이 남지 않게(이 전투의 0x1a 나 복원이 채운다)
     this.minimap.reset();
+    this.victoryScreens.clear(); // 앞 전투의 결과 화면 기록(개발 전용)이 남지 않게
     await this.loadBattleAssets(session);
     // 추정: 시작 화면 위치는 미확인 — 아군 출진 슬롯 첫 유닛(보통 조조)을 가운데 둔다.
     const first = session.units.find((u) => u.slot < 15 && u.status === UnitStatus.OnMap) ?? session.units.find((u) => u.status === UnitStatus.OnMap);
@@ -2380,6 +2389,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleLayer.visible = false;
     this.worldLayer.visible = true;
     this.resetBattleVisuals();
+    this.victoryScreens.clear(); // 결과 화면 기록(개발 전용)은 전투 화면과 함께 걷는다
     if (!this.battleSession) this.battleViewSession = null;
   }
 
@@ -3640,9 +3650,11 @@ export class PixiRenderer implements SceneRenderer {
       ui.mode = 'idle';
       this.battleNoticeText.text = this.defaultBattleNotice();
       this.updateBattleHud();
-      // 추정: 원작이 아군 차례 시작 때 화면을 옮기는지는 미확인 — 첫 조작 가능 유닛이 화면 밖이면 보이게 한다.
+      // 아군 차례 시작(`0x450130`): 배너 뒤 맵 위 첫 유닛(슬롯 0~14 → 15~34 → 35~114, `0x44e3e2(…, 1)`)을 늘 화면 가운데로
+      // 옮긴다(`0x4501ee~0x450200` → `0x45701f`). 화면 안에 있어도 옮긴다.
+      const focus = phaseStartFocusCell(session.units);
+      await this.battleScrollTo(focus.x, focus.y);
       const first = session.controllableUnits()[0];
-      if (first) this.scrollCellIntoView(first.x, first.y);
       // 추정: 조작할 유닛이 처음부터 없으면(전원 숨김 등) 바로 넘긴다.
       if (!first) return;
       while (!controls.ended) {
@@ -4151,7 +4163,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 전투 결과 화면(`0x44d5ff`, victoryScreen.ts): 「작전 종료」 + 금색 「보상금」, 상자 없음(D15, 영상 1051 s). */
   async battleVictory(gold: number, loot: string[], final: boolean): Promise<void> {
-    this.victoryScreens.push({ gold, loot: [...loot], final, mapView: this.battleViewVisible });
+    this.victoryScreens.push({ gold, loot, final, mapView: this.battleViewVisible });
     if (!this.battleViewVisible) {
       await this.showCaptionText(`보상금 ${gold}`);
       return;
@@ -4300,8 +4312,8 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  /** 개발 전용: 이번 세션에 띄운 결과 화면 기록. 결과 화면은 배속(?fast=)에 따라 0.2초 남짓이라 폴링으로는 놓치기 쉽다. */
-  private readonly victoryScreens: { gold: number; loot: string[]; final: boolean; mapView: boolean }[] = [];
+  /** 개발 전용: 이번 전투에서 띄운 결과 화면 기록(VictoryScreenLog — 전투 화면을 걷거나 다음 전투가 시작되면 비운다). */
+  private readonly victoryScreens = new VictoryScreenLog();
 
   /** 개발 전용: 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지 + 지금까지 띄운 결과 화면(작전 종료·보상금) 기록. */
   /** 개발 전용: 마을 버튼판 입력 상태(R_06 버튼판 먹통 조사용). */
@@ -4323,7 +4335,7 @@ export class PixiRenderer implements SceneRenderer {
       mapOverlay: this.mapOverlay.visible,
       chapter: this.chapterScreenBox.visible ? (t instanceof Text ? t.text : '') : null,
       savePrompt: this.savePromptChoose !== null,
-      victories: this.victoryScreens.map((v) => ({ ...v, loot: [...v.loot] })),
+      victories: this.victoryScreens.snapshot(),
     };
   }
 

@@ -1,6 +1,6 @@
 // 전투 화면(PixiRenderer 전투 부분)이 쓰는 순수 계산: 화면 좌표·스크롤·스프라이트 프레임·배너 문구·팔레트.
 // Pixi 의존 없음(테스트 가능). 근거: ekd5-battle-notes-map.md 0.1(화면)·0.6/3.1(배너·턴 표시)·0.8/4(스프라이트).
-import type { BattleUnit, Direction } from '../battle/types.js';
+import { type BattleUnit, type Direction, UnitStatus } from '../battle/types.js';
 import type { RGB } from '../data/gfx.js';
 import { type FacingFrame, movDoneFrame, movPair, movWalkFrame } from '../battle/facing.js';
 
@@ -54,6 +54,22 @@ export function clampScroll(x: number, y: number, gridW: number, gridH: number):
 /** 칸 (cx, cy)가 화면 가운데 오도록 하는 스크롤 값(맵 안으로 묶음). */
 export function scrollToCenter(cx: number, cy: number, gridW: number, gridH: number): { x: number; y: number } {
   return clampScroll(cx * CELL_PX + CELL_PX / 2 - BATTLE_VIEW_W / 2, cy * CELL_PX + CELL_PX / 2 - BATTLE_VIEW_H / 2, gridW, gridH);
+}
+
+/**
+ * 아군 차례 시작 때 화면을 맞출 칸(`0x44e3e2(…, 1)`): 슬롯 0~14 → 15~34 → 35~114 순으로 맵 위(상태 2) 첫 유닛의 칸.
+ * 하나도 없으면 (0, 0)(지역 변수 초기값). 호출부 `0x450130` 이 이 칸을 `0x45701f` 로 화면 가운데에 둔다.
+ */
+export function phaseStartFocusCell(units: readonly Pick<BattleUnit, 'slot' | 'x' | 'y' | 'status'>[]): { x: number; y: number } {
+  for (const [lo, hi] of [
+    [0, 15],
+    [15, 35],
+    [35, 115],
+  ] as const) {
+    const u = units.find((v) => v.slot >= lo && v.slot < hi && v.status === UnitStatus.OnMap);
+    if (u) return { x: u.x, y: u.y };
+  }
+  return { x: 0, y: 0 };
 }
 
 /** 칸이 뷰 안에 (margin 칸 여유를 두고) 보이는가. */

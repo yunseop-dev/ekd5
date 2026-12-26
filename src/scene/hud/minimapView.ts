@@ -71,6 +71,28 @@ export class MinimapView {
     else this.show();
   }
 
+  /**
+   * 메뉴·툴바 「전장 지도」(명령 108 → `0x44bf07`): 닫혀 있으면 그려서 연다(ShowWindow 5), 이미 열려 있으면 앞으로 올릴 뿐
+   * 닫지 않는다(BringWindowToTop `0x44bf2a`). 닫기는 창의 × 단추로만 한다.
+   */
+  openFromMenu(): void {
+    this.show();
+  }
+
+  /**
+   * 전투 중 선택지(CHOICE `0x414189`, 게임 모드 3 일 때 `0x4142e2~0x41436c`): 고르기 전에 열림 여부를 기억하고 전장 지도를
+   * 열어(`0x44bf07`) 둔 채 고르게 한 뒤, 원래 닫혀 있었으면 다시 닫는다(ShowWindow 0 `0x414359`).
+   */
+  async duringChoice<T>(run: () => Promise<T>): Promise<T> {
+    const wasOpen = this.visible;
+    this.openFromMenu();
+    try {
+      return await run();
+    } finally {
+      if (!wasOpen) this.hide();
+    }
+  }
+
   reset(): void {
     this.hide();
     this.placed = false;

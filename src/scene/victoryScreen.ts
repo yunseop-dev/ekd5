@@ -85,3 +85,32 @@ export function victoryPlan(gold: number, loot: readonly string[], final: boolea
 export function isFinalReward(tag38: number): boolean {
   return tag38 !== 0 && tag38 !== 0xffff;
 }
+
+/** 개발 전용 결과 화면 기록 한 줄(debugOverlay().victories). 원작에는 없는 값이다. */
+export interface VictoryScreenRecord {
+  gold: number;
+  loot: string[];
+  final: boolean;
+  mapView: boolean;
+}
+
+/**
+ * 개발 전용: 한 전투에서 띄운 결과 화면(작전 종료·보상금) 기록. 결과 화면은 배속(?fast=)에 따라 0.2초 남짓이라 폴링으로 놓치기
+ * 쉬워 戦後処理 동안은 남겨 두되, 전투 화면을 걷거나(장면 모드 0~2) 다음 전투가 시작되면 비운다 — 다음 마을·전투까지 남지
+ * 않게. 화면 동작에는 쓰지 않는다.
+ */
+export class VictoryScreenLog {
+  private readonly items: VictoryScreenRecord[] = [];
+
+  push(rec: VictoryScreenRecord): void {
+    this.items.push({ ...rec, loot: [...rec.loot] });
+  }
+
+  clear(): void {
+    this.items.length = 0;
+  }
+
+  snapshot(): VictoryScreenRecord[] {
+    return this.items.map((v) => ({ ...v, loot: [...v.loot] }));
+  }
+}
