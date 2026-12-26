@@ -15,6 +15,7 @@ import { presentBattleItemGet } from './itemGetFx.js';
 import { itemGetCaption, levelUpCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
 import { rememberActor } from './unitRefs.js';
+import { resolvePersonMoveTarget } from './personMove.js';
 import { turnStartWeather } from '../battle/weather.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { splitTalkBlocks } from './dialog.js';
@@ -280,15 +281,22 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       break;
     }
     case 0x32: {
-      // PERSON_MOVE — 양보(블로킹 아님): 다음 명령으로 바로 진행
-      const person = a(1);
+      // PERSON_MOVE(선택 tag64, 장수, 슬롯, x, y, 방향) — 양보(블로킹 아님): 다음 명령으로 바로 진행
       const x = a(3);
       const y = a(4);
       const dir = a(5);
-      // 전투 중이면 유닛 위치도 옮긴다(`0x4156d3` → `0x45b467`). 이동 뒤 태그 43 이 0~3 이면 그 방향(런타임 값 그대로,
-      // `0x4069f0`)을 바라보고, 0xFFFF 등이면 마지막 걸음 방향을 둔다.
-      state.battle?.moveUnitTo(person, x, y, dir <= 3 ? (dir as Direction) : null);
-      renderer.movePerson(person, x, y, dir);
+      if (state.battle) {
+        // 전투 중: 선택 1 이면 맵 위 출진 슬롯의 유닛, 0(0xFFFF)이면 장수 인자(`0x4156d3`, vm/personMove.ts). 대상이 없으면 건너뛴다.
+        // 유닛 위치도 옮긴다(`0x45b467`). 이동 뒤 태그 43 이 0~3 이면 그 방향(런타임 값 그대로, `0x4069f0`)을 바라보고,
+        // 0xFFFF 등이면 마지막 걸음 방향을 둔다.
+        const person = resolvePersonMoveTarget(state.battle, a(0), a(1), a(2));
+        if (person === null) break;
+        state.battle.moveUnitTo(person, x, y, dir <= 3 ? (dir as Direction) : null);
+        renderer.movePerson(person, x, y, dir);
+        break;
+      }
+      // 전투 밖: 선택·슬롯은 보지 않고 장수 인자 그대로(`0x415877`).
+      renderer.movePerson(a(1), x, y, dir);
       break;
     }
     case 0x33: {
