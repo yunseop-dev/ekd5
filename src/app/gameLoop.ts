@@ -66,6 +66,30 @@ export function resetGameState(state: GameState): void {
 }
 
 /**
+ * 타이틀 그림 + 시작 메뉴(`0x42e352` → `0x41e503`, renderer.showStartMenu)를 돌려 다음 게임을 정한다.
+ * 처음 켤 때(`0x42e110` → `0x42e054`)와 게임 오버 「예」 뒤(`0x42e551`)가 같은 길을 쓴다.
+ * 새 게임 = state 를 처음으로 되돌리고 진행 번호 0, 불러오기 = 그 슬롯으로 state 를 바꾼다(못 읽으면 메뉴로 돌아간다).
+ * @returns true = 게임을 시작한다, false = 「게임 종료」를 골랐다(onHalt·onQuit 는 부르는 쪽이 정한다).
+ */
+export async function startMenuFlow(renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks): Promise<boolean> {
+  for (;;) {
+    const choice = await renderer.showStartMenu();
+    if (choice.kind === 'quit') return false;
+    if (choice.kind === 'new') {
+      resetGameState(state);
+      state.scenarioN = 0;
+      return true;
+    }
+    const slot = hooks.loadSlot?.(choice.slot) ?? null;
+    if (!slot) continue;
+    resetGameState(state);
+    deserializeGameState(slot.gameState, state);
+    state.battleResume = slot.battle ?? null;
+    return true;
+  }
+}
+
+/**
  * 게임 오버(GAME_OVER 0x0e → BattleDefeatSignal)의 원작 흐름(ekd5-scene-notes.md 10.4, scene/gameOverScreen.ts):
  * 진행 번호 0(`0x42e69d`) → 게임 오버 화면 → 「예」면 시작 메뉴(`0x41e503`) — 새 게임이면 처음부터, 불러오기면 그 세이브부터.
  * 「아니오」나 시작 메뉴 「게임 종료」면 게임이 끝난다. 원작에는 「같은 전투 다시 하기」가 없다.
@@ -77,21 +101,7 @@ async function gameOver(renderer: SceneRenderer, state: GameState, hooks: GameLo
   state.forceScenarioN = null;
   state.scenarioN = 0;
   if (await renderer.showGameOver()) {
-    for (;;) {
-      const choice = await renderer.showStartMenu();
-      if (choice.kind === 'quit') break;
-      if (choice.kind === 'new') {
-        resetGameState(state);
-        state.scenarioN = 0;
-        return true;
-      }
-      const slot = hooks.loadSlot?.(choice.slot) ?? null;
-      if (!slot) continue;
-      resetGameState(state);
-      deserializeGameState(slot.gameState, state);
-      state.battleResume = slot.battle ?? null;
-      return true;
-    }
+    if (await startMenuFlow(renderer, state, hooks)) return true;
   }
   hooks.onHalt?.(`게임 종료(게임 오버 — ${fileName})`);
   hooks.onQuit?.();

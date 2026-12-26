@@ -1,4 +1,6 @@
 // 시작 화면: 데이터 폴더 선택(드래그&드롭 또는 <input webkitdirectory>) + 시나리오 번호 + 이어하기.
+// 원작에 없는 웹 전용 화면이다 — 원본 파일을 읽으려면 폴더를 골라야 해서 둔다. 「시작」(번호 0)을 누르면 원작이 켜질 때처럼
+// 타이틀 그림 → 시작 메뉴로 간다(main.ts). 0 이 아닌 번호·이어하기·URL `?start=N` 은 테스트·디버그용 바로 진입이다.
 import { setUserBgmFiles } from '../scene/bgmFolder.js';
 import type { GameFiles } from '../data/fs.js';
 import type { BattleSnapshot } from '../vm/battleSnapshot.js';
@@ -14,6 +16,24 @@ export interface StartResult {
   resumeState?: SerializedGameState;
   /** 전투 중에 저장한 슬롯이면 그 전투 상태. */
   resumeBattle?: BattleSnapshot;
+  /**
+   * true = 타이틀 그림·시작 메뉴를 건너뛰고 바로 scenarioN(또는 이어하기 슬롯)으로 들어간다(테스트·디버그용).
+   * false = 원작이 켜질 때처럼 타이틀 그림 → 시작 메뉴(`0x42e110` → `0x42e054`).
+   */
+  skipTitle: boolean;
+}
+
+/** URL `?start=N`(dataUrl 과 함께): 데이터 선택 화면·타이틀 없이 시나리오 N 으로 바로 들어간다. 값이 숫자가 아니면 null. */
+export function startParam(search: string): number | null {
+  const v = new URLSearchParams(search).get('start');
+  if (v === null || v.trim() === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/** 「시작」 단추: 번호 0 이면 원작 흐름(타이틀 → 시작 메뉴), 아니면 그 번호로 바로 들어간다(디버그 점프). */
+export function skipTitleForScenario(scenarioN: number): boolean {
+  return scenarioN !== 0;
 }
 
 /** webkitdirectory 사용 시 TS DOM 타입에 없는 속성이 있어 보강한다. */
@@ -35,10 +55,10 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
       <div id="ekd5-drop" class="ekd5-drop">여기로 폴더를 드래그하거나 아래 버튼을 누르세요</div>
       <input id="ekd5-dir-input" type="file" multiple style="display:none" />
       <div class="ekd5-row">
-        <label>시작 시나리오 번호(n, 짝수=R_xx, 홀수=S_xx): <input id="ekd5-scenario" type="number" value="0" min="0" /></label>
+        <label>시작 시나리오 번호(0 = 타이틀·시작 메뉴부터, 그 밖은 바로 진입 — 짝수=R_xx, 홀수=S_xx): <input id="ekd5-scenario" type="number" value="0" min="0" /></label>
       </div>
       <div id="ekd5-status"></div>
-      <button id="ekd5-start-btn" disabled>시작(새 게임)</button>
+      <button id="ekd5-start-btn" disabled>시작</button>
       <div class="ekd5-row">
         <label>BGM 폴더(선택, Track02.mp3 등 — 없으면 무음): <input id="ekd5-bgm-input" type="file" multiple style="display:none" /></label>
         <button id="ekd5-bgm-btn">BGM 폴더 선택</button>
@@ -66,6 +86,11 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
     if (dataUrl) {
       // 개발 서버 전용 경로: Playwright 등에서 폴더 업로드가 어려울 때 사용.
       setFiles(new DevServerGameFiles(dataUrl), `dev 서버(${dataUrl})`);
+      const start = startParam(location.search);
+      if (start !== null) {
+        resolve({ files: files!, scenarioN: start, skipTitle: true });
+        return;
+      }
     }
 
     const dropZone = wrap.querySelector<HTMLDivElement>('#ekd5-drop')!;
@@ -114,7 +139,7 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
     startBtn.addEventListener('click', () => {
       if (!files) return;
       const scenarioN = Number(scenarioInput.value) || 0;
-      resolve({ files, scenarioN });
+      resolve({ files, scenarioN, skipTitle: skipTitleForScenario(scenarioN) });
     });
 
     // ---- BGM 폴더(선택) ----
@@ -159,7 +184,7 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
             status.textContent = '먼저 원본 데이터 폴더를 선택하세요(이어하기도 데이터 파일이 필요합니다).';
             return;
           }
-          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle });
+          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle, skipTitle: true });
         });
         continueList.appendChild(row);
       }
