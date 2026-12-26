@@ -1,7 +1,15 @@
 // 「전장 지도」 자식 창(Pixi). 계산은 minimap.ts. 입력은 PixiRenderer 의 캔버스 DOM 핸들러가 pointerDown/Move/Up 으로 넘긴다
-// (전투 맵 클릭보다 먼저 — 창 위 클릭은 맵으로 새지 않는다).
+// (전투 맵 클릭보다 먼저 — 창 위 클릭은 맵으로 새지 않는다. 원작도 따로 뜬 창(WS_POPUP, 창 프로시저 `0x462381`)이라 창이 덮은
+// 칸은 맵으로 누를 수 없다).
+//
+// 창 안 클릭(`0x462381`): WM_LBUTTONDOWN 은 아군 차례 입력 중(전투 상태 +0x520, `0x450ebc`~`0x450edb` 동안 1)일 때만 본다.
+//  - 흰 사각형(지금 보이는 영역) 안을 누르면 끌기 시작(`0x462c71`, SetCapture). 밖을 누르면 아무 일도 없다 — 누른 곳으로
+//    화면이 옮겨 가지 않는다.
+//  - 끄는 동안(`0x462e82`) 사각형은 6 px(= 한 칸) 단위로 따라오고 지도 밖으로는 안 나간다. 포인터가 지도 밖으로 나가면 끌기를
+//    그만둔다(`0x463098`~`0x4630c6`).
+//  - 놓으면(`0x463117`) 그 사각형 자리로 맵을 옮긴다((사각형 − 지도 원점) × 48 / 6).
 import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
-import { MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick } from './minimap.js';
+import { MINIMAP_CELL, MINIMAP_SCALE, MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport } from './minimap.js';
 import type { BattleUnit } from '../../battle/types.js';
 
 const FACE = 0xc0c0c0;
@@ -14,6 +22,16 @@ export interface MinimapHost {
   units(): readonly BattleUnit[];
   setScroll(x: number, y: number): void;
   viewOrigin(): { x: number; y: number };
+  /** 창 안 클릭을 받을 때인가(원작 전투 상태 +0x520 = 아군 차례 입력 중). 없으면 늘 받는다. */
+  acceptsInput?(): boolean;
+}
+
+/** 흰 사각형 끌기(`0x462c71`/`0x462e82`/`0x463117`). 좌표는 지도 안(축소 px). */
+interface ViewportDrag {
+  sx: number;
+  sy: number;
+  base: { x: number; y: number };
+  cur: { x: number; y: number };
 }
 
 export class MinimapView {
@@ -24,7 +42,7 @@ export class MinimapView {
   private readonly title = new Text({ text: '전장 지도', style: new TextStyle({ fill: 0xffffff, fontFamily: FONT, fontSize: 12, fontWeight: 'bold' }) });
   private size = { w: 0, h: 0 };
   private drag: { dx: number; dy: number } | null = null;
-  private scrubbing = false;
+  private vpDrag: ViewportDrag | null = null;
   private placed = false;
 
   private readonly host: MinimapHost;
@@ -63,7 +81,7 @@ export class MinimapView {
   hide(): void {
     this.container.visible = false;
     this.drag = null;
-    this.scrubbing = false;
+    this.vpDrag = null;
   }
 
   toggle(): void {
@@ -148,6 +166,9 @@ export class MinimapView {
     for (const d of minimapDots(this.host.units())) g.rect(d.x, d.y, d.size, d.size).fill(d.color);
     const v = minimapViewport(this.host.scroll());
     g.rect(v.x + 0.5, v.y + 0.5, Math.min(v.w, this.size.w) - 1, Math.min(v.h, this.size.h) - 1).stroke({ color: 0xffffff, width: 1 });
+    const d = this.vpDrag;
+    // 끄는 중인 사각형(원작은 XOR 사각형 `0x4631ba`).
+    if (d && (d.cur.x !== d.base.x || d.cur.y !== d.base.y)) g.rect(d.cur.x + 0.5, d.cur.y + 0.5, Math.min(v.w, this.size.w) - 1, Math.min(v.h, this.size.h) - 1).stroke({ color: 0xffff00, width: 1 });
   }
 
   private local(x: number, y: number): { x: number; y: number } {
@@ -162,7 +183,10 @@ export class MinimapView {
   setSuppressed(on: boolean): void {
     if (this.container.renderable === !on) return;
     this.container.renderable = !on;
-    if (on) this.pointerUp();
+    if (on) {
+      this.drag = null;
+      this.vpDrag = null;
+    }
   }
 
   get suppressed(): boolean {
@@ -185,17 +209,34 @@ export class MinimapView {
       else this.drag = { dx: p.x, dy: p.y };
       return true;
     }
-    this.scrubbing = true;
-    this.scrubTo(p);
+    if (this.host.acceptsInput && !this.host.acceptsInput()) return true;
+    const m = this.mapLocal(x, y);
+    const v = minimapViewport(this.host.scroll());
+    if (m.x >= v.x && m.x <= v.x + v.w && m.y >= v.y && m.y <= v.y + v.h) {
+      this.vpDrag = { sx: m.x, sy: m.y, base: { x: v.x, y: v.y }, cur: { x: v.x, y: v.y } };
+    }
     return true;
   }
 
-  private scrubTo(p: { x: number; y: number }): void {
-    const g = this.host.grid();
-    if (!g) return;
-    const s = scrollForMinimapClick(p.x - B, p.y - B - MINIMAP_TITLE_H, g.w, g.h);
-    this.host.setScroll(s.x, s.y);
-    this.update();
+  /** 창 좌표 → 지도 안 좌표(축소 px). */
+  private mapLocal(x: number, y: number): { x: number; y: number } {
+    const p = this.local(x, y);
+    return { x: p.x - B, y: p.y - B - MINIMAP_TITLE_H };
+  }
+
+  /** 끄는 동안 사각형 자리(`0x462e82`): 한 칸(6 px) 단위, 지도 밖이면 가장자리에 붙인다. */
+  private dragTo(m: { x: number; y: number }): void {
+    const d = this.vpDrag!;
+    const v = minimapViewport(this.host.scroll());
+    const { w, h } = this.size;
+    const snap = (n: number): number => Math.trunc(n / MINIMAP_CELL) * MINIMAP_CELL;
+    let nx = d.base.x + snap(m.x - d.sx);
+    if (nx < 0) nx = 0;
+    else if (nx + v.w > w) nx = w - v.w;
+    let ny = d.base.y + snap(m.y - d.sy);
+    if (ny < 0) ny = 0;
+    else if (ny + v.h > h) ny = h - v.h;
+    d.cur = { x: nx, y: ny };
   }
 
   /** true = 끌기 중이라 이동을 먹었다. */
@@ -206,8 +247,14 @@ export class MinimapView {
       this.container.position.set(nx, ny);
       return true;
     }
-    if (this.scrubbing) {
-      this.scrubTo(this.local(x, y));
+    if (this.vpDrag) {
+      const m = this.mapLocal(x, y);
+      if (m.x < 0 || m.y < 0 || m.x > this.size.w || m.y > this.size.h) {
+        this.vpDrag = null; // 지도 밖으로 나가면 끌기를 그만둔다(`0x463098`~`0x4630c6`)
+      } else {
+        this.dragTo(m);
+      }
+      this.update();
       return true;
     }
     return false;
@@ -215,7 +262,13 @@ export class MinimapView {
 
   pointerUp(): void {
     this.drag = null;
-    this.scrubbing = false;
+    const d = this.vpDrag;
+    this.vpDrag = null;
+    if (d && (d.cur.x !== d.base.x || d.cur.y !== d.base.y)) {
+      // 놓은 자리로 맵을 옮긴다(`0x463117`: (사각형 − 지도 원점) × 48 / 6).
+      this.host.setScroll(d.cur.x * MINIMAP_SCALE, d.cur.y * MINIMAP_SCALE);
+    }
+    this.update();
   }
 
   debugState(): { visible: boolean; suppressed: boolean; x: number; y: number; w: number; h: number } {

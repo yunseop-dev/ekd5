@@ -5,7 +5,7 @@ import { MinimapView } from '../../src/scene/hud/minimapView.js';
 import { DEFAULT_SETTINGS, saveSettings } from '../../src/scene/hud/gameSettings.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 import type { BattleViewState } from '../../src/scene/renderer.js';
-import { MINIMAP_COLORS, MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick } from '../../src/scene/hud/minimap.js';
+import { MINIMAP_COLORS, MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport } from '../../src/scene/hud/minimap.js';
 
 describe('전장 지도', () => {
   it('크기 = 칸 수 × 6', () => {
@@ -27,12 +27,6 @@ describe('전장 지도', () => {
       { x: 18, y: 24, size: 6, color: MINIMAP_COLORS.ally },
       { x: 30, y: 36, size: 6, color: MINIMAP_COLORS.enemy },
     ]);
-  });
-  it('누른 곳이 맵 뷰 가운데로(맵 밖으로는 안 나감)', () => {
-    // 20×20 맵(960²): (60, 60) → 480−320, 480−200 = (160, 280)
-    expect(scrollForMinimapClick(60, 60, 20, 20)).toEqual({ x: 160, y: 280 });
-    expect(scrollForMinimapClick(0, 0, 20, 20)).toEqual({ x: 0, y: 0 });
-    expect(scrollForMinimapClick(200, 200, 20, 20)).toEqual({ x: 960 - 640, y: 960 - 400 });
   });
   it('처음 자리 = 맵 뷰 오른쪽 위', () => {
     const p = minimapDefaultPos(20, 20, 0, 56);
@@ -124,6 +118,64 @@ describe('MinimapView 열기·불러오기', () => {
     const off = make();
     saveAndLoad(make(), off, false, { minimap: { open: true, pos: { x: 7, y: 90 } } });
     expect(off.visible).toBe(false);
+  });
+
+  /** 24×20 맵(지도 144×120), 창 (0,0), 스크롤은 host 가 들고 있다. */
+  const dragHost = (accepts = true) => {
+    const st = { scroll: { x: 96, y: 48 }, sets: [] as { x: number; y: number }[] };
+    const m = new MinimapView({
+      grid: () => ({ w: 24, h: 20 }), scroll: () => st.scroll, units: () => [], viewOrigin: () => ({ x: 0, y: 40 }),
+      setScroll: (x, y) => {
+        st.sets.push({ x, y });
+        st.scroll = { x, y };
+      },
+      acceptsInput: () => accepts,
+    });
+    m.show();
+    m.container.position.set(0, 0);
+    // 지도 안 (mx, my) → 창 좌표(테두리 3 + 제목 16)
+    const at = (mx: number, my: number): [number, number] => [3 + mx, 3 + MINIMAP_TITLE_H + my];
+    return { m, st, at };
+  };
+
+  it('흰 사각형 밖을 누르면 아무 일도 없다 — 누른 곳으로 화면이 가지 않는다(0x462c71)', () => {
+    const { m, st, at } = dragHost();
+    // 흰 사각형 = (12, 6)~(92, 56)
+    expect(m.pointerDown(...at(120, 100))).toBe(true); // 창이 클릭을 먹어 맵으로 새지 않는다
+    m.pointerMove(...at(130, 110));
+    m.pointerUp();
+    expect(st.sets).toEqual([]);
+  });
+
+  it('흰 사각형을 끌면 6 px 단위로 따라오고, 놓을 때 그 자리 × 8 로 맵을 옮긴다(0x462e82·0x463117)', () => {
+    const { m, st, at } = dragHost();
+    m.pointerDown(...at(20, 10));
+    m.pointerMove(...at(33, 21)); // +13, +11 → +12, +6
+    expect(st.sets).toEqual([]); // 끄는 동안은 맵이 움직이지 않는다
+    m.pointerUp();
+    expect(st.sets).toEqual([{ x: (12 + 12) * 8, y: (6 + 6) * 8 }]);
+  });
+
+  it('끌어도 지도 밖으로는 안 나가고, 포인터가 지도 밖으로 나가면 끌기를 그만둔다', () => {
+    const { m, st, at } = dragHost();
+    m.pointerDown(...at(20, 10));
+    m.pointerMove(...at(143, 119)); // 오른쪽 아래 끝까지 — 사각형은 (144−80, 120−50) 에서 멈춘다
+    m.pointerUp();
+    expect(st.sets).toEqual([{ x: 64 * 8, y: 70 * 8 }]);
+    const b = dragHost();
+    b.m.pointerDown(...b.at(20, 10));
+    b.m.pointerMove(...b.at(40, 20));
+    b.m.pointerMove(...b.at(150, 20)); // 지도 밖
+    b.m.pointerUp();
+    expect(b.st.sets).toEqual([]);
+  });
+
+  it('아군 차례 입력 중이 아니면(전투 상태 +0x520 = 0) 지도를 끌 수 없다', () => {
+    const { m, st, at } = dragHost(false);
+    expect(m.pointerDown(...at(20, 10))).toBe(true);
+    m.pointerMove(...at(50, 30));
+    m.pointerUp();
+    expect(st.sets).toEqual([]);
   });
 
   it('창 사각형 밖 클릭은 먹지 않는다(맵으로 넘어간다)', () => {

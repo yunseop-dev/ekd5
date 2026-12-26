@@ -22,7 +22,7 @@ function readFile(name: string): Uint8Array {
 /** S 파일 섹션 0(戦前処理)만 돌려 세션을 만들고, 섹션 1(戦中処理) 트리거를 돌려준다(victory-defeat.test.ts와 동형). */
 async function prepareBattle(
   name: string,
-  opts: { sortieList?: number[]; choiceAnswers?: number[] } = {},
+  opts: { sortieList?: number[]; choiceAnswers?: number[]; chooseByText?: (lines: string[]) => number | undefined } = {},
 ): Promise<{ state: GameState; renderer: FakeRenderer; session: BattleSession; battleTriggers: Trigger[] }> {
   const state = new GameState();
   const master = parseMaster(readFile('DATA.E5'));
@@ -32,7 +32,7 @@ async function prepareBattle(
   state.sortieListBuilt = true; // 직접 세팅 — BATTLE_INIT(0x44)이 buildSortieList()로 덮어쓰지 않도록
   const data = readFile(name);
   const offs = sections(data);
-  const renderer = new FakeRenderer({ choiceAnswers: opts.choiceAnswers });
+  const renderer = new FakeRenderer({ choiceAnswers: opts.choiceAnswers, chooseByText: opts.chooseByText });
   await runSection(section(data, offs[0]!, offs[1]!, true), { state, renderer });
   if (!state.battle) throw new Error('세션이 만들어지지 않았다');
   return { state, renderer, session: state.battle, battleTriggers: section(data, offs[1]!, offs[2]!, true) };
@@ -110,6 +110,71 @@ describe.skipIf(!hasDataDir)('시나리오 분기 battle condition(ekd5-analysis
       await checkBattleTriggers(battleTriggers, ctx);
       expect(state.flags[724]).not.toBe(true);
       expect(session.result).toBe(BattleResult.Running); // 전멸만으로는 끝나지 않는다 — 724/원상격파 트리거를 타야 한다
+    });
+  });
+
+  describe('S_20 여남 — 戦前処理 선택지의 SORTIE_POS 가 전투 시작 뒤에도 숨김 유닛이 나올 자리를 바꾼다(0x418241)', () => {
+    const SORTIE = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11];
+    const pick = (word: string) => (lines: string[]) => {
+      const i = lines.findIndex((l) => l.includes(word));
+      return i >= 0 ? i : undefined;
+    };
+    const appearSlots = async (state: GameState, renderer: FakeRenderer, slots: number[]) => {
+      const body = slots.map((slot, i): Trigger['body'][number] => [i, 0x4c, [[64, 1], [2, 0xffff], [4, slot]]]);
+      await runSection([{ at: 0, label: null, conds: [], body: [...body, [0xfffff, 0x00, []]] }], { state, renderer });
+    };
+
+    it('「물론 수송 부대」: 별동대 슬롯 3·5·7~10 이 수송로 (21~23, 20~24) 로, 2·4·6 이 여남성으로 나온다', async () => {
+      const { state, renderer, session } = await prepareBattle('S_20.EEX', { sortieList: SORTIE, chooseByText: pick('수송') });
+      expect(state.flags[2]).toBe(true);
+      // ＨＥＸ自軍設定의 처음 자리(슬롯 8 = (12, 3))가 아니라 선택지 뒤 SORTIE_POS 자리
+      const rec = (slot: number) => ({ x: session.deployRecords[slot]!.x, y: session.deployRecords[slot]!.y });
+      expect(rec(8)).toEqual({ x: 22, y: 20 });
+      expect(rec(9)).toEqual({ x: 22, y: 24 });
+      expect(rec(10)).toEqual({ x: 23, y: 21 });
+      expect(rec(2)).toEqual({ x: 1, y: 16 });
+      // 戦前処理 끝(0x26e8~)의 UNIT_APPEAR(0x4c 모드 1)가 이 자리로 꺼낸다.
+      const at = (slot: number) => ({ x: session.units[slot]!.x, y: session.units[slot]!.y });
+      for (const slot of [3, 5, 7, 8, 9, 10, 2, 4, 6]) expect(session.units[slot]!.status).toBe(UnitStatus.OnMap);
+      expect(at(3)).toEqual({ x: 22, y: 22 });
+      expect(at(8)).toEqual({ x: 22, y: 20 });
+      expect(at(9)).toEqual({ x: 22, y: 24 });
+      expect(at(10)).toEqual({ x: 23, y: 21 });
+      for (const slot of [2, 4, 6]) expect(at(slot).y).toBeGreaterThanOrEqual(15);
+      // 다시 숨겨 두고 꺼내면: 화면은 레코드 자리로 맞추고(`0x45701f(레코드 x, y)`), 자리가 차 있으면 0x4411b0 규칙으로 옆 칸.
+      session.units[8]!.status = UnitStatus.Waiting;
+      session.units[9]!.x = 22;
+      session.units[9]!.y = 20;
+      renderer.calls.length = 0;
+      await appearSlots(state, renderer, [8]);
+      expect(session.units[8]!.status).toBe(UnitStatus.OnMap);
+      expect(at(8)).not.toEqual({ x: 22, y: 20 });
+      expect(Math.abs(at(8).x - 22) + Math.abs(at(8).y - 20)).toBeLessThanOrEqual(2);
+    });
+
+    it('「물론 여남성」: 슬롯 8~10 은 여남성 (0~3, 15~16) 쪽으로', async () => {
+      const { session } = await prepareBattle('S_20.EEX', { sortieList: SORTIE, chooseByText: pick('여남성') });
+      const rec = (slot: number) => ({ x: session.deployRecords[slot]!.x, y: session.deployRecords[slot]!.y });
+      expect(rec(8)).toEqual({ x: 3, y: 16 });
+      expect(rec(9)).toEqual({ x: 0, y: 15 });
+      expect(rec(10)).toEqual({ x: 2, y: 15 });
+    });
+
+    it('SORTIE_POS 는 맵 위 유닛을 옮기지 않고, 적군 슬롯·빈 슬롯은 고치지 않는다', async () => {
+      const { state, session } = await prepareBattle('S_20.EEX', { sortieList: SORTIE, chooseByText: pick('수송') });
+      const cao = { x: session.units[0]!.x, y: session.units[0]!.y };
+      const body: Trigger['body'] = [
+        [0, 0x4b, [[4, 0], [4, 5], [4, 5], [43, 1], [38, 0]]],
+        [1, 0x4b, [[4, 40], [4, 5], [4, 5], [43, 1], [38, 0]]],
+        [2, 0x4b, [[4, 14], [4, 5], [4, 5], [43, 1], [38, 0]]],
+        [0xfffff, 0x00, []],
+      ];
+      const enemyBefore = { ...session.deployRecords[40]! };
+      await runSection([{ at: 0, label: null, conds: [], body }], { state, renderer: new FakeRenderer() });
+      expect({ x: session.units[0]!.x, y: session.units[0]!.y }).toEqual(cao);
+      expect(session.deployRecords[0]).toMatchObject({ x: 5, y: 5, scriptDir: 1, hidden: false });
+      expect(session.deployRecords[40]).toEqual(enemyBefore);
+      expect(session.deployRecords[14]!.personId).not.toBe(0); // 출진 11명 — 슬롯 14 는 빈 슬롯
     });
   });
 

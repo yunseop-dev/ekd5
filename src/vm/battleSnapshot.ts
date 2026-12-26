@@ -3,7 +3,7 @@
 // 아군 페이즈의 조작 대기부터 잇는다(executor.ts runFile/runBattleSection). 저장은 아군 조작 대기에서만 한다(saveContext.ts).
 // 원본 SV*.E5S 포맷과는 무관한 재구현 전용 형식이다.
 import { BattleSession, type BattlePhase } from '../battle/session.js';
-import type { BattleSetup, BattleUnit, MapObject } from '../battle/types.js';
+import type { BattleSetup, BattleUnit, DeployRecord, MapObject } from '../battle/types.js';
 import type { BattleViewState, SceneRenderer } from '../scene/renderer.js';
 import { showTargetArea, targetAreaOf, type TargetArea } from './battleMiscOps.js';
 import type { GameState } from './state.js';
@@ -17,8 +17,11 @@ export interface BattleSnapshot {
   turn: number;
   phase: BattlePhase;
   baseLevel: number;
+  /** 저장 순간의 난수 상태(기록용). 불러올 때는 쓰지 않는다 — 원작처럼 새로 뿌린다(restoreBattleSession). */
   rngSeed: number;
   units: BattleUnit[];
+  /** 배치 레코드(SORTIE_POS 가 전투 중에 고친 자리 포함, 숨김 유닛이 나올 자리). 옛 세이브에는 없다. */
+  deployRecords?: DeployRecord[];
   /** MAP_OBJECT 가 바꾼 지형까지 담은 격자. 지형 데이터 없이 돈 전투면 null. */
   terrain: number[] | null;
   mapObjects: MapObject[];
@@ -39,6 +42,7 @@ export function captureBattle(session: BattleSession, fileScenarioN: number, vie
     baseLevel: session.baseLevel,
     rngSeed: session.rng.getSeed(),
     units: session.units,
+    deployRecords: session.deployRecords,
     terrain: session.grid ? Array.from(session.grid.terrain) : null,
     mapObjects: session.mapObjects,
     targetArea: targetAreaOf(session),
@@ -63,10 +67,14 @@ export function restoreBattleSession(snapshot: BattleSnapshot, state: GameState)
     partyBag: state.itemBag,
   });
   session.units.splice(0, session.units.length, ...data.units);
+  if (data.deployRecords) session.deployRecords.splice(0, session.deployRecords.length, ...data.deployRecords);
   session.turn = data.turn;
   session.phase = data.phase;
   (session as { baseLevel: number }).baseLevel = data.baseLevel;
-  session.rng.setSeed(data.rngSeed);
+  // 원작은 난수 씨앗(`0x4995dc`)을 저장하지 않고, 전투 모드(3)에 들어올 때마다 — 불러오기 포함 — GetTickCount() % 0x7FFFFFFF 로 새로
+  // 뿌린다(`0x42e8b8`~`0x42e8cb` → Rand_Seed `0x482060`). 그래서 같은 세이브에서 같은 조작을 해도 불러올 때마다 결과가 다르다.
+  // rngSeed 는 옛 세이브 호환으로 계속 적어 두지만 쓰지 않는다. 테스트 훅(nextBattleSeed)이 있으면 그 값.
+  session.rng.setSeed(state.nextBattleSeed ?? (Date.now() % 0x7fffffff));
   if (data.terrain && session.grid) session.grid.terrain.set(data.terrain);
   session.mapObjects.push(...data.mapObjects);
   const t = data.targetArea;

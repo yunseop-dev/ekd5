@@ -93,15 +93,15 @@ export async function withdrawZeroHpWithFx(state: GameState, r: SceneRenderer): 
  */
 export async function appearWithFx(r: SceneRenderer, s: BattleSession, u: BattleUnit, byPerson: boolean): Promise<boolean> {
   if (u.status !== UnitStatus.Waiting) return false;
-  const rx = u.x;
-  const ry = u.y;
+  // 화면 맞춤 칸 = 배치 레코드의 x·y(`0x45701f(레코드 x, y)`, 빈 칸으로 밀려난 뒤의 자리가 아니다).
+  const { x: rx, y: ry } = s.appearSource(u.slot, byPerson);
   if (byPerson && isRiseAppear(u)) {
     await r.battleScrollTo(rx, ry);
-    s.appear(u.slot);
+    s.appear(u.slot, true);
     r.playSe(42, 1);
     await r.battleUnitFx?.({ kind: 'appearRise', slot: u.slot });
   } else if (byPerson) {
-    s.appear(u.slot);
+    s.appear(u.slot, true);
     await r.battleScrollTo(rx, ry);
     r.playSe(15, 1);
   } else {

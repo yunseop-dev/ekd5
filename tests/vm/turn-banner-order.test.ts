@@ -59,6 +59,11 @@ describe.skipIf(!hasDataDir)('턴 배너는 그 페이즈의 트리거보다 먼
       ['enemy', 1],
     ]);
     const idx = (pred: (c: { method: string; args: unknown[] }) => boolean) => calls.findIndex(pred);
+    // 전장 지도 자동 표시(`0x451145`~`0x451168`)는 戦前処理 뒤(전투 화면 시작 beginBattle 보다 뒤), 첫 「아군 차례」 배너 앞에 한 번.
+    const iEntered = idx((c) => c.method === 'battleEntered');
+    expect(iEntered).toBeGreaterThan(idx((c) => c.method === 'beginBattle'));
+    expect(iEntered).toBeLessThan(idx((c) => c.method === 'battleTurnBanner'));
+    expect(calls.filter((c) => c.method === 'battleEntered')).toHaveLength(1);
     const iPlayer2 = idx((c) => c.method === 'battleTurnBanner' && c.args[0] === 'player' && c.args[1] === 1);
     const iFire = idx((c) => c.method === 'showDialog' && String(c.args[2]).includes('잠깐 기다려라'));
     expect(iPlayer2).toBeGreaterThanOrEqual(0);

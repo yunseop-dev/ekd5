@@ -16,6 +16,7 @@ import { itemGetCaption, levelUpCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
 import { rememberActor } from './unitRefs.js';
 import { resolvePersonMoveTarget } from './personMove.js';
+import { scriptMoveUnit } from '../battle/scriptMove.js';
 import { turnStartWeather } from '../battle/weather.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
 import { execTalk, execTalkTo, runTutorial } from './battleTalk.js';
@@ -283,12 +284,16 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       const dir = a(5);
       if (state.battle) {
         // 전투 중: 선택 1 이면 맵 위 출진 슬롯의 유닛, 0(0xFFFF)이면 장수 인자(`0x4156d3`, vm/personMove.ts). 대상이 없으면 건너뛴다.
-        // 유닛 위치도 옮긴다(`0x45b467`). 이동 뒤 태그 43 이 0~3 이면 그 방향(런타임 값 그대로, `0x4069f0`)을 바라보고,
-        // 0xFFFF 등이면 마지막 걸음 방향을 둔다.
+        // `0x45b467`: 유닛에 0x80 을 켜고 AI 경로(이동 비용 홍수, 다른 편 칸도 지나감)로 목적지까지 한 칸씩 걷는다 — 다 걸을
+        // 때까지 다음 명령으로 가지 않는다(battle/scriptMove.ts). 이동 뒤 태그 43 이 0~3 이면 그 방향(`0x4069f0`), 아니면
+        // 마지막 걸음 방향. 예전에는 순간이동(moveUnitTo) + 직선(ㄱ자) 걷기 연출만 했다.
         const person = resolvePersonMoveTarget(state.battle, a(0), a(1), a(2));
         if (person === null) break;
-        state.battle.moveUnitTo(person, x, y, dir <= 3 ? (dir as Direction) : null);
-        renderer.movePerson(person, x, y, dir);
+        const moved = scriptMoveUnit(state.battle, person, x, y, dir <= 3 ? (dir as Direction) : null);
+        if (moved && moved.path.length >= 2) {
+          if (renderer.battleScriptWalk) await renderer.battleScriptWalk(moved.slot, moved.path);
+          else renderer.movePerson(person, x, y, dir);
+        }
         break;
       }
       // 전투 밖: 선택·슬롯은 보지 않고 장수 인자 그대로(`0x415877`).
@@ -850,6 +855,8 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
         ctx.state.battleResume = null;
       } else if (battle && !battleDone) {
         battleDone = true;
+        // 戦前処理가 끝났다 — 턴 루프 앞에서 전장 지도 자동 표시(`0x451145`~`0x451168`). 불러온 전투는 resumeBattle 이 했다.
+        if (resume === null) ctx.renderer.battleEntered?.();
         try {
           await runBattleSection(trigs, ctx, battle, resume !== null);
         } finally {

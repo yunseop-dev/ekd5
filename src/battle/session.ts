@@ -17,6 +17,7 @@ import {
   Ailment,
   type BattleSetup,
   type BattleUnit,
+  DIR_OFFSETS,
   type DeployRecord,
   type Direction,
   Faction,
@@ -166,8 +167,16 @@ export class BattleSession {
    * 빈 Map 을 새로 만든다. key = 아이템 인덱스, value = 남은 개수.
    */
   readonly itemBag: Map<number, number>;
+  /**
+   * 배치 레코드 115개(스크립트 상태 `0x49d708`+0x2044) 사본. 원작은 전투가 시작된 뒤에도 이 표를 그대로 두고,
+   * 戦前処理 뒤쪽·戦中処理의 SORTIE_POS(0x4b, `0x418241`)가 여기 아군 슬롯의 x·y·플래그를 고친다. 숨김 유닛이 나올 때
+   * UNIT_APPEAR(0x4c) 는 유닛의 처음 자리가 아니라 이 레코드의 x·y 로 놓는다(모드 1 `0x41745a`~`0x41749f`, 모드 0
+   * `0x459129`~`0x4591b6`). 예: S_20 「수송 부대」 선택지가 별동대 슬롯 3·5·7~10 을 수송로 (21~23, 20~24) 로 옮긴다.
+   */
+  readonly deployRecords: DeployRecord[];
 
   private constructor(init: BattleSessionInit, units: BattleUnit[], L0: number) {
+    this.deployRecords = init.records.map((r) => structuredClone(r));
     this.units = units;
     this.setup = init.setup;
     this.mapIndex = init.mapIndex;
@@ -293,12 +302,15 @@ export class BattleSession {
       units[slot] = unit;
     });
     const session = new BattleSession(init, units, L0);
-    // Unit_Init → 0x444c58: 숨김이 아니면 맵에 놓되 칸이 차 있으면 가까운 빈칸으로(0x4411b0).
+    // Unit_Init → 0x444c58: 숨김이 아니면 슬롯 차례로 맵에 놓되 칸이 차 있으면 가까운 빈칸으로(0x4411b0). 차지 판정은 먼저 놓인
+    // 유닛만 본다(나중 슬롯은 아직 맵에 없다).
+    const placed = new Set<number>();
     for (const u of units) {
       if (u.status !== UnitStatus.OnMap) continue;
-      const cell = session.nearestFreeCell(u.x, u.y, u.slot);
+      const cell = session.nearestFreeCell(u.x, u.y, u.slot, (cx, cy) => placed.has(cy * 0x100 + cx));
       u.x = cell.x;
       u.y = cell.y;
+      placed.add(u.y * 0x100 + u.x);
     }
     return session;
   }
@@ -540,32 +552,74 @@ export class BattleSession {
   // ---- 등장/퇴장 ----
 
   /**
-   * (x, y)에서 가장 가까운(맨해튼 고리 순) 빈 칸. 자기 슬롯이 이미 있는 칸은 빈 칸으로 본다(0x4411b0).
-   * 맵이 없으면 그대로 돌려준다.
+   * 유닛을 (x, y) 에 놓을 칸(`0x4411b0(칸, 병과 이동 종류)`). 원작은 넓게 찾지 않는다 — 「중심 칸 → 그 4 이웃(방향 0~3 차례)」을 보고,
+   * 못 찾으면 중심을 방향 d(0 위 → 1 오른쪽 → 2 아래)로 한 칸 옮겨 다시 본다. 중심은 (x,y), (x,y−1), (x+1,y−1), (x+1,y) 넷뿐이다.
+   * 쓸 수 있는 칸 = 맵 안 · 맵 위 유닛이 없음(`0x437a24`) · 그 병과가 지나갈 수 있는 지형(이동 비용 ≠ 0xFF, `0x4451d0`).
+   * 넷 다 막혔으면 원작은 0xFF 칸을 돌려주지만 여기서는 (x, y) 그대로 둔다.
+   * selfSlot = 차지 판정에서 빼는 슬롯(맵에 나오는 중인 유닛 자신). occupied 를 주면 그것으로 차지를 판정한다(배치 순서 재현용).
    */
-  nearestFreeCell(x: number, y: number, selfSlot: number): { x: number; y: number } {
+  nearestFreeCell(x: number, y: number, selfSlot: number, occupied?: (cx: number, cy: number) => boolean): { x: number; y: number } {
     const g = this.grid;
     if (!g) return { x, y };
-    const free = (cx: number, cy: number): boolean =>
-      cx >= 0 && cy >= 0 && cx < g.w && cy < g.h && !this.units.some((u) => u.slot !== selfSlot && u.status === UnitStatus.OnMap && u.x === cx && u.y === cy);
-    if (free(x, y)) return { x, y };
-    const maxR = g.w + g.h;
-    for (let r = 1; r <= maxR; r++) {
-      for (let dy = -r; dy <= r; dy++) {
-        const dx = r - Math.abs(dy);
-        for (const sx of dx === 0 ? [0] : [-dx, dx]) {
-          if (free(x + sx, y + dy)) return { x: x + sx, y: y + dy };
-        }
+    const self = this.units[selfSlot];
+    const row = self && this.moveTable.length > 0 ? moveCostRow(this.moveTable, self.classId) : null;
+    const taken = occupied ?? ((cx: number, cy: number): boolean => this.units.some((u) => u.slot !== selfSlot && u.status === UnitStatus.OnMap && u.x === cx && u.y === cy));
+    const inMap = (cx: number, cy: number): boolean => cx >= 0 && cy >= 0 && cx < g.w && cy < g.h;
+    const free = (cx: number, cy: number): boolean => {
+      if (!inMap(cx, cy) || taken(cx, cy)) return false;
+      if (!row) return true;
+      return (row[g.terrain[cy * g.w + cx]!] ?? 0xff) !== 0xff;
+    };
+    let cx = x;
+    let cy = y;
+    let valid = inMap(cx, cy);
+    for (let d = 0; d < 4; d++) {
+      if (valid) {
+        if (free(cx, cy)) return { x: cx, y: cy };
+        for (const [dx, dy] of DIR_OFFSETS) if (free(cx + dx, cy + dy)) return { x: cx + dx, y: cy + dy };
       }
+      const [dx, dy] = DIR_OFFSETS[d]!;
+      cx += dx;
+      cy += dy;
+      valid = valid && inMap(cx, cy);
     }
     return { x, y };
   }
 
-  /** 숨김(상태 1) 유닛을 맵에 등장시킨다(op 0x4c UNIT_APPEAR). 이미 맵 위거나 퇴장한 유닛이면 무시. */
-  appear(slot: number): boolean {
+  /**
+   * SORTIE_POS(0x4b, `0x418241`)를 전투 중에 받았을 때: 레코드에 장수가 있고 진영 비트가 0(아군)이면 x·y·방향·숨김을 고친다.
+   * 맵 위 유닛은 움직이지 않는다 — 원작도 레코드만 쓴다. 숨김 유닛이 나중에 UNIT_APPEAR 로 나올 때 이 자리를 쓴다.
+   */
+  setSortiePos(slot: number, x: number, y: number, scriptDir: number, hidden: boolean): boolean {
+    const rec = this.deployRecords[slot];
+    if (!rec || rec.personId === NO_PERSON || rec.faction !== Faction.Player) return false;
+    rec.x = x;
+    rec.y = y;
+    rec.scriptDir = scriptDir & 3;
+    rec.hidden = hidden;
+    return true;
+  }
+
+  /**
+   * 숨김 유닛이 나올 자리(놓기 전, 빈 칸 찾기 전). 모드 1(출진 슬롯)은 같은 번호의 레코드, 모드 0(장수)은 장수 ID 가 같은
+   * 첫 레코드(0~114 차례, `0x459123`~`0x459150`)의 x·y. 레코드가 없으면(옛 세이브) 유닛의 지금 자리.
+   */
+  appearSource(slot: number, byPerson: boolean): { x: number; y: number } {
+    const u = this.units[slot];
+    if (!u) return { x: 0, y: 0 };
+    const rec = byPerson ? this.deployRecords.find((r) => r.personId === u.personId) : this.deployRecords[slot];
+    return rec && rec.personId !== NO_PERSON ? { x: rec.x, y: rec.y } : { x: u.x, y: u.y };
+  }
+
+  /**
+   * 숨김(상태 1) 유닛을 맵에 등장시킨다(op 0x4c UNIT_APPEAR). 이미 맵 위거나 퇴장한 유닛이면 무시.
+   * 자리 = 배치 레코드(appearSource)에서 가장 가까운 빈 칸(`0x444c58` → `0x4411b0`). byPerson = 모드 0.
+   */
+  appear(slot: number, byPerson = false): boolean {
     const u = this.units[slot];
     if (!u || u.status !== UnitStatus.Waiting) return false;
-    const cell = this.nearestFreeCell(u.x, u.y, slot);
+    const src = this.appearSource(slot, byPerson);
+    const cell = this.nearestFreeCell(src.x, src.y, slot);
     u.x = cell.x;
     u.y = cell.y;
     u.status = UnitStatus.OnMap;
@@ -574,7 +628,7 @@ export class BattleSession {
 
   appearPerson(personId: number): boolean {
     const u = this.units.find((v) => v.personId === personId && v.status === UnitStatus.Waiting);
-    return u ? this.appear(u.slot) : false;
+    return u ? this.appear(u.slot, true) : false;
   }
 
   /** 유닛 퇴장. dead = 사망(상태 4), 아니면 퇴각(상태 3). 빈/이미 퇴장 슬롯은 무시. */

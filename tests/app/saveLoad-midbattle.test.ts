@@ -10,7 +10,7 @@ import type { BattleSession } from '../../src/battle/session.js';
 import { NodeGameFiles, type GameFiles } from '../../src/data/fs.js';
 import type { BattleViewState, SceneRenderer } from '../../src/scene/renderer.js';
 import type { BattlePhaseControls } from '../../src/vm/executor.js';
-import { captureBattle } from '../../src/vm/battleSnapshot.js';
+import { captureBattle, restoreBattleSession } from '../../src/vm/battleSnapshot.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
 import { FakeRenderer, type FakeRendererOptions } from '../vm/fakeRenderer.js';
@@ -82,9 +82,18 @@ describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
     expect(slot.title).toBe('조조 거병 - 사수관 전투 - (제 2턴)');
     expect(slot.level).toBeGreaterThanOrEqual(1);
 
+    // 원작은 불러올 때 난수 씨앗을 GetTickCount 로 새로 뿌린다(`0x42e8cb`) — 저장한 씨앗을 쓰지 않으니 이어진 결과는 불러올
+    // 때마다 다르다. 아래 셋째 불러오기가 그것을 본다. 여기서는 테스트 훅으로 저장 순간의 씨앗을 넣어 「나머지 상태가 그대로 이어지는지」만 본다.
+    const noHook = new GameState();
+    deserializeGameState(slot.gameState, noHook);
+    noHook.nextBattleSeed = null; // 이 테스트가 처음에 넣은 훅 값(0x1234)이 저장에 따라온다 — 배포 코드에서는 늘 null
+    const reseeded = restoreBattleSession(slot.battle!, noHook);
+    expect(reseeded.rng.getSeed()).not.toBe(slot.battle!.rngSeed);
+
     const loaded = new GameState();
     deserializeGameState(slot.gameState, loaded);
     loaded.battleResume = slot.battle!;
+    loaded.nextBattleSeed = slot.battle!.rngSeed;
     let resumedAt: ReturnType<typeof dump> | null = null;
     let resumedNext: ReturnType<typeof dump> | null = null;
     const resumed = new FakeRenderer({
