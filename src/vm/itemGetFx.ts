@@ -3,13 +3,14 @@
 //   2) 찾으면 UNIT_ANIM(받는 사람, 1, 0, 0)(`0x45976f`: 칸을 화면 가운데로 → SPC 4 만세 + SE08, 앞뒤 대기 없음)
 //      → SE14 → ITEM.E5[아이템] 32×32 아이콘을 칸 (+8, +7)에서 1px 씩 8틱 올림 → 5틱.
 //   3) 자막 "%s%s 손에 넣었습니다!"(`0x498c14`, 이름 + 을/를 `0x40e9c8`) — `0x431c4c` 모드 2.
-//   4) 창고에 넣기(`0x40deb3`/`0x40dc0a`).
+//   4) 창고에 넣기(`0x40deb3`/`0x40dc0a`) — 레벨 태그73(0 이면 자동), 상한이면 경험치 0xFF.
 //   5) 되돌림(태그 38) ≠ 0 이고 받는 사람이 있으면 유닛을 다시 그린다(`0x441e2a` = 평소 모습).
 // 아이템 번호 0xFFFF 이거나 ≥ 0x68(104) 이면 아무것도 하지 않는다(`0x416870`~`0x416884`).
 import { UnitStatus } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { grantItem } from '../town/inventory.js';
+import { itemGetStoredCopy } from '../town/shop.js';
 import { execBattleFxOp } from './battleFx.js';
 import { itemGetCaption } from './josa.js';
 import type { GameState } from './state.js';
@@ -39,9 +40,12 @@ export async function presentBattleItemGet(state: GameState, r: SceneRenderer, a
     if (r.battleUnitFx) await r.battleUnitFx({ kind: 'itemIcon', slot: u.slot, itemId });
     else await r.wait(13 * TICK);
   }
-  const name = state.items[itemId]?.name;
+  const item = state.items[itemId];
+  const name = item?.name;
   await r.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!', { strip: true });
-  grantItem(state, itemId, 1);
+  // 레벨(태그73, 0 이면 동료 기준 레벨로 자동 `0x4168cb`) → 상한이면 경험치 0xFF(`0x45bc5c`~`0x45bd21`). town/shop.ts itemGetStoredCopy.
+  const copy = item ? itemGetStoredCopy(item, state.partyBaseLevel(), val(args[1]) === NONE ? 0 : val(args[1])) : { level: 1, exp: 0 };
+  grantItem(state, itemId, 1, copy.level, copy.exp);
   // 되돌림은 `0x441e2a` 다시 그리기뿐(화면 맞춤 없음) — UNIT_ANIM 0 그림만.
   if (restore && u && u.status === UnitStatus.OnMap) await r.battleUnitAnim(u.slot, 0);
 }

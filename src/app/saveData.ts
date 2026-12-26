@@ -139,6 +139,11 @@ export function deserializeGameState(data: Record<string, unknown>, state: GameS
       if (Array.isArray(value)) for (const entry of value as [unknown, unknown][]) {
         // 창고 개수 0 항목은 버린다 — 옛 버전 전투 useBagItem 이 다 쓴 소모품을 [id, 0] 으로 남긴 세이브가 있다.
         if (key === 'itemBag' && typeof entry[1] === 'number' && entry[1] <= 0) continue;
+        // 창고 장비 사본: 옛 세이브는 레벨 숫자 목록이었다 → {level, exp: 0}(state.ts itemLevels).
+        if (key === 'itemLevels' && Array.isArray(entry[1])) {
+          cur.set(entry[0], (entry[1] as unknown[]).map((c) => (typeof c === 'number' ? { level: c, exp: 0 } : c)));
+          continue;
+        }
         cur.set(entry[0], entry[1]);
       }
     } else if (key === 'flags' && Array.isArray(value)) {

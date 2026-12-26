@@ -1,6 +1,6 @@
-// 마을 구입/매각/장비 — 파티 공용 창고(state.itemBag + 레벨 state.itemLevels) 모델. ekd5-scene-notes.md 9.10 참고.
+// 마을 구입/매각/장비 — 파티 공용 창고(state.itemBag + 사본별 레벨·경험치 state.itemLevels) 모델. ekd5-scene-notes.md 9.10 참고.
 // VM 상태(GameState)를 직접 변이하되, 규칙(가격·장비 가능 여부)은 items.ts의 순수 함수에 위임한다.
-import type { GameState, PersonEquip } from '../vm/state.js';
+import type { GameState, PersonEquip, StoredEquipCopy } from '../vm/state.js';
 import { inStock } from './shop.js';
 import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice, type EquipSlotKind } from './items.js';
 
@@ -44,52 +44,69 @@ function fail(reason: string): ShopResult {
   return { ok: false, reason };
 }
 
-/** 창고 장비 레벨 목록을 개수에 맞춰 정리한다(개수보다 많으면 낮은 레벨부터 버린다). */
+/** 사본 정렬: 레벨 높은 것부터, 같은 레벨이면 경험치 많은 것부터. */
+const byLevelExp = (a: StoredEquipCopy, b: StoredEquipCopy): number => b.level - a.level || b.exp - a.exp;
+
+/** 창고 장비 사본 목록을 개수에 맞춰 정리한다(개수보다 많으면 낮은 레벨부터 버린다). */
 function trimLevels(state: GameState, itemId: number): void {
   const n = state.itemBag.get(itemId) ?? 0;
   const lv = state.itemLevels.get(itemId);
   if (!lv) return;
-  lv.sort((a, b) => b - a);
+  lv.sort(byLevelExp);
   if (lv.length > n) lv.length = n;
   if (lv.length === 0) state.itemLevels.delete(itemId);
 }
 
 /**
- * 창고의 이 아이템 사본들의 레벨(높은 것부터, 개수만큼). itemLevels 에 없는 사본은 Lv1.
- * 무기·방어구가 아니면 레벨 개념이 없어 전부 1.
+ * 창고의 이 아이템 사본들의 {레벨, 경험치}(레벨 높은 것부터, 개수만큼). itemLevels 에 없는 사본은 Lv1·Exp0.
+ * 원작 창고 칸은 아이템마다 레벨(+0x14)·경험치(+0x15)를 함께 둔다(`0x40dc0a`, 목록 `0x468749` 가 `0x474cd0`·`0x474cf0` 로 읽음).
  */
-export function bagLevels(state: GameState, itemId: number): number[] {
+export function bagCopies(state: GameState, itemId: number): StoredEquipCopy[] {
   const n = state.itemBag.get(itemId) ?? 0;
-  const lv = [...(state.itemLevels.get(itemId) ?? [])].sort((a, b) => b - a).slice(0, n);
-  while (lv.length < n) lv.push(1);
-  return lv;
+  const out = (state.itemLevels.get(itemId) ?? []).map((c) => ({ level: c.level, exp: c.exp })).sort(byLevelExp).slice(0, n);
+  while (out.length < n) out.push({ level: 1, exp: 0 });
+  return out;
 }
 
-/** 창고에 아이템을 더한다(ITEM_GET 0x3d·BATTLE_REWARD 0x59·구입·장비 해제가 쓴다). level > 1 이면 레벨도 기억한다. */
-export function grantItem(state: GameState, itemId: number, qty = 1, level = 1): void {
+/** bagCopies 의 레벨만(높은 것부터, 개수만큼). 무기·방어구가 아니면 레벨 개념이 없어 전부 1. */
+export function bagLevels(state: GameState, itemId: number): number[] {
+  return bagCopies(state, itemId).map((c) => c.level);
+}
+
+/**
+ * 창고에 아이템을 더한다(ITEM_GET 0x3d·BATTLE_REWARD 0x59·구입·장비 해제가 쓴다). Lv1·Exp0 이 아니면 그 레벨·경험치도
+ * 기억한다 — 원작 Storage_Add(`0x40dc0a`, 인자 = 아이템·레벨·경험치)가 빈 칸에 셋을 함께 쓴다.
+ */
+export function grantItem(state: GameState, itemId: number, qty = 1, level = 1, exp = 0): void {
   if (qty <= 0) return;
   const cur = state.itemBag.get(itemId) ?? 0;
   state.itemBag.set(itemId, cur + qty);
-  if (level > 1) {
+  if (level > 1 || exp > 0) {
     const lv = state.itemLevels.get(itemId) ?? [];
-    for (let i = 0; i < qty; i++) lv.push(level);
+    for (let i = 0; i < qty; i++) lv.push({ level, exp });
     state.itemLevels.set(itemId, lv);
   }
 }
 
-/** 창고에서 아이템을 뺀다(level 을 주면 그 레벨 사본을). 보유 수보다 많이 빼려 하면 false. */
-function takeItem(state: GameState, itemId: number, qty = 1, level?: number): boolean {
+/**
+ * 창고에서 아이템을 뺀다(level 을 주면 그 레벨 사본을, exp 도 주면 그 레벨·경험치 사본을). 보유 수보다 많이 빼려 하면 false.
+ * 뺀 사본의 {레벨, 경험치}를 돌려준다(기억해 둔 사본이 아니면 Lv1·Exp0 — 레벨을 주었으면 그 레벨).
+ */
+function takeItem(state: GameState, itemId: number, qty = 1, level?: number, exp?: number): StoredEquipCopy | null {
   const cur = state.itemBag.get(itemId) ?? 0;
-  if (cur < qty) return false;
-  if (level !== undefined && level > 1) {
-    const lv = state.itemLevels.get(itemId);
-    const i = lv ? lv.indexOf(level) : -1;
-    if (lv && i >= 0) lv.splice(i, 1);
+  if (cur < qty) return null;
+  let taken: StoredEquipCopy = { level: level ?? 1, exp: 0 };
+  const lv = state.itemLevels.get(itemId);
+  if (lv && level !== undefined) {
+    lv.sort(byLevelExp);
+    // exp 를 주면 레벨·경험치가 같은 사본, 아니면 그 레벨 중 경험치가 많은 사본. 못 찾으면 목록에 없는 Lv1·Exp0 사본.
+    const i = exp !== undefined ? lv.findIndex((c) => c.level === level && c.exp === exp) : lv.findIndex((c) => c.level === level);
+    if (i >= 0) taken = lv.splice(i, 1)[0]!;
   }
   if (cur === qty) state.itemBag.delete(itemId);
   else state.itemBag.set(itemId, cur - qty);
   trimLevels(state, itemId);
-  return true;
+  return taken;
 }
 
 export function bagCount(state: GameState, itemId: number): number {
@@ -134,14 +151,14 @@ export function buyItem(state: GameState, itemId: number, qty = 1): ShopResult {
 }
 
 /** 매각(대화상자 329, `0x463cf8` mode 1): 보유해야 하고 비매품은 불가. 무기·방어구는 그 사본의 레벨로 값을 매긴다. */
-export function sellItem(state: GameState, itemId: number, qty = 1, level = 1): ShopResult {
+export function sellItem(state: GameState, itemId: number, qty = 1, level = 1, exp?: number): ShopResult {
   const item = state.items[itemId];
   if (!item) return fail('없는 아이템');
   const kind = itemKind(item);
   const lv = kind === 'weapon' || kind === 'armor' ? level : 0;
   const price = sellPrice(item, lv);
   if (price === null) return fail('비매품');
-  if (!takeItem(state, itemId, qty, level)) return fail('보유하지 않은 아이템');
+  if (!takeItem(state, itemId, qty, level, exp)) return fail('보유하지 않은 아이템');
   state.gold = Math.min(999999, state.gold + price * qty);
   return ok;
 }
@@ -152,11 +169,12 @@ export function personClassId(state: GameState, personId: number): number {
 }
 
 /**
- * 장비(대화상자 328, `0x463c90`): 창고에서 꺼내 장수에게 장착한다. 기존에 그 슬롯에 있던 아이템은 그 레벨 그대로
- * 창고로 돌아간다. 장비 가능 여부는 Person_CanEquip(`0x407cf7`, items.ts canPersonClassEquip). level 을 주면 그 레벨
- * 사본을, 아니면 가장 높은 레벨 사본을 꺼낸다. [단순화] 장비 경험치는 창고에서 따로 기억하지 않는다(0으로 시작).
+ * 장비(대화상자 328, `0x463c90`): 창고에서 꺼내 장수에게 장착한다. 기존에 그 슬롯에 있던 아이템은 그 레벨·경험치 그대로
+ * 창고로 돌아간다. 장비 가능 여부는 Person_CanEquip(`0x407cf7`, items.ts canPersonClassEquip). level(·exp) 을 주면 그
+ * 사본을, 아니면 가장 높은 레벨 사본을 꺼낸다. 창고 칸의 경험치도 장수 장비로 옮긴다(목록 줄 `0x468749` = {아이템, 칸,
+ * 레벨, 경험치}, 장비 줄 `0x46db3d`~`0x46db7c` 가 넷을 그대로 옮김).
  */
-export function equipItem(state: GameState, personId: number, itemId: number, level?: number): ShopResult {
+export function equipItem(state: GameState, personId: number, itemId: number, level?: number, exp?: number): ShopResult {
   const item = state.items[itemId];
   if (!item) return fail('없는 아이템');
   const slot = equipSlotOf(item);
@@ -165,15 +183,18 @@ export function equipItem(state: GameState, personId: number, itemId: number, le
   if (!person) return fail('없는 장수');
   if (state.classes.length > 0 && !canPersonClassEquip(state.classes, personClassId(state, personId), item)) return fail('이 병과는 장비할 수 없습니다');
   if (bagCount(state, itemId) <= 0) return fail('보유하지 않은 아이템');
-  const lv = slot === 'aux' ? 1 : (level ?? bagLevels(state, itemId)[0] ?? 1);
-  if (!takeItem(state, itemId, 1, lv)) return fail('보유하지 않은 아이템');
+  const best = bagCopies(state, itemId)[0];
+  const lv = slot === 'aux' ? 1 : (level ?? best?.level ?? 1);
+  const wantExp = slot === 'aux' ? undefined : level === undefined ? best?.exp : exp;
+  const taken = takeItem(state, itemId, 1, lv, wantExp);
+  if (!taken) return fail('보유하지 않은 아이템');
   const cur = effectiveEquip(state, personId);
   if (slot === 'weapon') {
-    if (cur.weaponId !== NONE) grantItem(state, cur.weaponId, 1, cur.weaponLevel);
-    setEquip(state, personId, { weaponId: itemId, weaponLevel: lv, weaponExp: 0 });
+    if (cur.weaponId !== NONE) grantItem(state, cur.weaponId, 1, cur.weaponLevel, cur.weaponExp ?? 0);
+    setEquip(state, personId, { weaponId: itemId, weaponLevel: lv, weaponExp: taken.exp });
   } else if (slot === 'armor') {
-    if (cur.armorId !== NONE) grantItem(state, cur.armorId, 1, cur.armorLevel);
-    setEquip(state, personId, { armorId: itemId, armorLevel: lv, armorExp: 0 });
+    if (cur.armorId !== NONE) grantItem(state, cur.armorId, 1, cur.armorLevel, cur.armorExp ?? 0);
+    setEquip(state, personId, { armorId: itemId, armorLevel: lv, armorExp: taken.exp });
   } else {
     if (cur.accessoryId !== NONE) grantItem(state, cur.accessoryId, 1);
     setEquip(state, personId, { accessoryId: itemId });
@@ -181,14 +202,16 @@ export function equipItem(state: GameState, personId: number, itemId: number, le
   return ok;
 }
 
-/** 해제: 슬롯을 비우고 아이템을 그 레벨 그대로 창고로 되돌린다. */
+/** 해제: 슬롯을 비우고 아이템을 그 레벨·경험치 그대로 창고로 되돌린다(`0x46a414` → Storage_Add `0x40dc0a`(아이템, 레벨, 경험치)). */
 export function unequipItem(state: GameState, personId: number, slot: EquipSlotKind): ShopResult {
   const cur = effectiveEquip(state, personId);
   const curId = slot === 'weapon' ? cur.weaponId : slot === 'armor' ? cur.armorId : cur.accessoryId;
   if (curId === NONE) return fail('장비하지 않음');
   const curItem = state.items[curId];
   if (curItem && itemKind(curItem) !== 'consumable' && equipSlotsUsed(state) >= MAX_EQUIP_SLOTS) return fail('창고가 꽉 차 있습니다.');
-  grantItem(state, curId, 1, slot === 'weapon' ? cur.weaponLevel : slot === 'armor' ? cur.armorLevel : 1);
+  if (slot === 'weapon') grantItem(state, curId, 1, cur.weaponLevel, cur.weaponExp ?? 0);
+  else if (slot === 'armor') grantItem(state, curId, 1, cur.armorLevel, cur.armorExp ?? 0);
+  else grantItem(state, curId, 1);
   if (slot === 'weapon') setEquip(state, personId, { weaponId: NONE, weaponLevel: 0, weaponExp: 0 });
   else if (slot === 'armor') setEquip(state, personId, { armorId: NONE, armorLevel: 0, armorExp: 0 });
   else setEquip(state, personId, { accessoryId: NONE });

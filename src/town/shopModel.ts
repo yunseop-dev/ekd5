@@ -2,7 +2,7 @@
 // 근거: 아이템 목록 클래스의 열 머리(`0x46851c`)·열 너비(`0x468e7b`)·칸 글자(`0x469736`)·목록 채우기(`0x468af9` 무기상,
 // `0x468c53` 도구상, `0x468749`/`0x4688ac` 창고) — ekd5-scene-notes.md 9.10.
 import type { GameState } from '../vm/state.js';
-import { bagCount, bagLevels, personClassId } from './inventory.js';
+import { bagCopies, bagCount, personClassId } from './inventory.js';
 import { buyPrice, canPersonClassEquip, itemKind, maxEquipLevel, sellPrice } from './items.js';
 import { rosterIds } from './personSheet.js';
 import { itemAttrName, itemEffectText, itemEfficacyName, shopStock } from './shop.js';
@@ -60,6 +60,8 @@ export interface ItemRow {
   itemId: number;
   /** 무기·방어구 사본의 레벨(창고 목록). 상점 목록은 1. */
   level: number;
+  /** 무기·방어구 사본의 경험치(창고 칸 +0x15, 창고 목록). 상점 목록·도구는 없음. */
+  exp?: number;
   cells: string[];
   /** 칸별 회색 표시(금 부족 가격, 장비 불가 등). */
   gray: boolean[];
@@ -81,15 +83,15 @@ export function equippedCount(state: GameState, itemId: number): number {
   return n;
 }
 
-function expText(state: GameState, itemId: number, level: number): string {
+function expText(state: GameState, itemId: number, level: number, exp: number): string {
   const item = state.items[itemId];
   if (!item) return '';
   const kind = itemKind(item);
   if (kind !== 'weapon' && kind !== 'armor') return '--';
-  return level >= maxEquipLevel(item) ? 'MAX' : '0';
+  return level >= maxEquipLevel(item) ? 'MAX' : String(exp);
 }
 
-function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number, level: number, extra: { equipOk?: boolean; price?: number | null; sell?: number | null; stock?: number }): string[] {
+function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number, level: number, extra: { equipOk?: boolean; price?: number | null; sell?: number | null; stock?: number; exp?: number }): string[] {
   const item = state.items[itemId]!;
   const kind = itemKind(item);
   return cols.map((c) => {
@@ -105,7 +107,7 @@ function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number,
       case 'lv':
         return kind === 'weapon' || kind === 'armor' ? String(level) : '--';
       case 'exp':
-        return expText(state, itemId, level);
+        return expText(state, itemId, level, extra.exp ?? 0);
       case 'equip':
         return extra.equipOk ? '○' : '×';
       case 'stock':
@@ -147,13 +149,13 @@ export function buyRows(state: GameState, tab: 0 | 1, personId: number): ItemRow
 }
 
 /** 창고의 장비 사본들을 줄로 펼친다(무기·방어구·보조구). 레벨 높은 것부터, 아이템 번호 순. */
-function bagEquipCopies(state: GameState): { itemId: number; level: number }[] {
-  const out: { itemId: number; level: number }[] = [];
+function bagEquipCopies(state: GameState): { itemId: number; level: number; exp: number }[] {
+  const out: { itemId: number; level: number; exp: number }[] = [];
   const ids = [...state.itemBag.keys()].sort((a, b) => a - b);
   for (const id of ids) {
     const item = state.items[id];
     if (!item || itemKind(item) === 'consumable') continue;
-    for (const lv of bagLevels(state, id)) out.push({ itemId: id, level: lv });
+    for (const c of bagCopies(state, id)) out.push({ itemId: id, level: c.level, exp: c.exp });
   }
   return out;
 }
@@ -162,11 +164,11 @@ function bagEquipCopies(state: GameState): { itemId: number; level: number }[] {
 export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
   if (tab === 0) {
     const cols = LIST_COLUMNS.sellWeapons;
-    return bagEquipCopies(state).map(({ itemId, level }) => {
+    return bagEquipCopies(state).map(({ itemId, level, exp }) => {
       const item = state.items[itemId]!;
       const kind = itemKind(item);
       const sell = sellPrice(item, kind === 'weapon' || kind === 'armor' ? level : 0);
-      return { itemId, level, cells: cellsFor(state, cols, itemId, level, { sell }), gray: cols.map((c) => c === 'sell' && sell === null), enabled: sell !== null };
+      return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { sell, exp }), gray: cols.map((c) => c === 'sell' && sell === null), enabled: sell !== null };
     });
   }
   const cols = LIST_COLUMNS.sellTools;
@@ -183,9 +185,9 @@ export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
 export function equipBagRows(state: GameState, personId: number): ItemRow[] {
   const cols = LIST_COLUMNS.equipBag;
   const classId = personClassId(state, personId);
-  return bagEquipCopies(state).map(({ itemId, level }) => {
+  return bagEquipCopies(state).map(({ itemId, level, exp }) => {
     const item = state.items[itemId]!;
     const equipOk = state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
-    return { itemId, level, cells: cellsFor(state, cols, itemId, level, { equipOk }), gray: cols.map((c) => c === 'equip' && !equipOk), enabled: equipOk };
+    return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { equipOk, exp }), gray: cols.map((c) => c === 'equip' && !equipOk), enabled: equipOk };
   });
 }

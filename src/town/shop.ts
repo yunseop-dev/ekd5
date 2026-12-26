@@ -153,6 +153,25 @@ export function battleRewardItemLevel(item: Item, caoLevel: number, requested: n
   return caoLevel >= 36 ? 3 : ((caoLevel % 12) >> 2) + 1;
 }
 
+/**
+ * ITEM_GET(0x3d, `0x4167c1`) 창고에 넣을 {레벨, 경험치} [확인]. 인자는 (태그23 아이템, 태그73 레벨, 태그38 되돌림, 태그2 받는 사람)
+ * — 태그73 레벨이 0(0xFFFF→0, `0x41688d`)이고 무기·방어구(`0x40cbcf`)면 자동: 기준 = 동료 기준 레벨(`0x40c5d2`, state.partyBaseLevel),
+ * 고유(종류 홀수, `0x40cbf1`) min(기준/4+1, 9), 일반 기준 ≥ 36 ? 3 : ((기준 mod 12) >> 2) + 1(`0x416912`~`0x41697d`, 보상과 같은 식이지만
+ * 기준이 조조 레벨이 아니다). 넣을 때(전투 밖 `0x416a17`~`0x416ab7`, 전투 `0x45bc5c`~`0x45bd21` 같은 식): 레벨 ≥ 상한(고유 9·일반 3)이면
+ * 상한 + 경험치 0xFF(최대), 아니면 경험치 0. 보조구(분류 2)는 레벨·경험치가 0xFF 라 여기선 레벨 1·경험치 0(창고 모델 규약).
+ * 태그38 은 전투에서 받는 사람 그림 되돌림(`0x441e2a`)일 뿐 획득 자막과 상관없다 — 자막(`0x431c4c` 모드 2)은 늘 뜬다.
+ */
+export function itemGetStoredCopy(item: Item, partyLevel: number, requested: number): { level: number; exp: number } {
+  const kind = itemKind(item);
+  if (kind !== 'weapon' && kind !== 'armor') return { level: 1, exp: 0 };
+  const req = requested === 0xffff ? 0 : requested & 0xff;
+  const unique = isUniqueType(item.type);
+  let level = req;
+  if (req === 0) level = unique ? Math.min(Math.floor(partyLevel / 4) + 1, 9) : partyLevel >= 36 ? 3 : ((partyLevel % 12) >> 2) + 1;
+  const cap = unique ? 9 : 3;
+  return level >= cap ? { level: cap, exp: 0xff } : { level, exp: 0 };
+}
+
 // ---- 목록 칸 글자(아이템 목록 클래스 `0x469736` 칸 그리기 switch, 표 0x469def) ----
 
 /** 「속성」 칸(`0x40cabd` → 문자열 표 0x495f78) [확인]. 무기·방어구는 type>>1, 보조구 9, 소모품 10. */

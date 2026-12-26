@@ -106,7 +106,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
           void alertBox(host.stage, '장비', '이 장수는 장비할 수 없습니다.');
           return;
         }
-        const res = equipItem(state, roster[personIdx]!, r.itemId, r.level);
+        const res = equipItem(state, roster[personIdx]!, r.itemId, r.level, r.exp);
         if (!res.ok) void alertBox(host.stage, '장비', res.reason ?? '');
         refresh();
       },

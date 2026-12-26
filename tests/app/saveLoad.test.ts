@@ -63,6 +63,22 @@ describe('창고 개수 0 항목', () => {
   });
 });
 
+describe('창고 장비 사본(레벨·경험치)', () => {
+  it('옛 세이브의 레벨 숫자 목록은 {level, exp: 0} 으로 바꾸고, 새 형식은 경험치까지 라운드트립한다', () => {
+    const src = new GameState();
+    src.itemBag.set(1, 2);
+    src.itemLevels.set(1, [{ level: 3, exp: 42 }]);
+    const dst = new GameState();
+    deserializeGameState(JSON.parse(JSON.stringify(serializeGameState(src))), dst);
+    expect(dst.itemLevels.get(1)).toEqual([{ level: 3, exp: 42 }]);
+    const data = serializeGameState(src);
+    (data as unknown as Record<string, unknown>).itemLevels = [[1, [2, 4]]];
+    const old = new GameState();
+    deserializeGameState(data, old);
+    expect(old.itemLevels.get(1)).toEqual([{ level: 2, exp: 0 }, { level: 4, exp: 0 }]);
+  });
+});
+
 describe('serializeGameState/deserializeGameState 라운드트립', () => {
   it('진행 상태 필드가 전부 보존된다(256 이상 스토리 플래그 포함)', () => {
     const src = new GameState();

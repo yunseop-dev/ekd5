@@ -32,6 +32,22 @@ export function noPickCandidateMessage(allies: boolean, picker: BattleUnit, unit
   return allies ? MSG_PICK_NO_ALLY_IN_RANGE : MSG_PICK_NO_ENEMY_IN_RANGE;
 }
 
+/**
+ * 고르기 표시 격자 = 사정 패턴 칸 + (아군 고르기면) 자기 칸. `0x45731d` 는 `0x4573eb`~`0x457411` 에서
+ * Range_EnumPattern(`0x438726`)의 셋째 인자(플래그)를 [ebp-4](아군 고르기) 로 넘기고, `0x43878c`~`0x4387b8` 은
+ * 플래그 비트 0 이면 패턴과 상관없이 먼저 자기 칸(`0x439ba4`, 좌표 = 유닛 +0/+1)을 넣는다. 그래서 회복 책략(모드 3)·
+ * 도구(모드 4)는 자기 자신에게도 쓸 수 있다. patternCells 는 attackCells() 결과(자기 칸 없음)를 받는다.
+ */
+export function pickCellsWithSelf(
+  allies: boolean,
+  picker: { x: number; y: number },
+  patternCells: readonly { x: number; y: number }[],
+): { x: number; y: number }[] {
+  if (!allies) return patternCells.slice();
+  const rest = patternCells.filter((c) => c.x !== picker.x || c.y !== picker.y);
+  return [{ x: picker.x, y: picker.y }, ...rest];
+}
+
 export type TargetPick = { kind: 'ok' } | { kind: 'ignore' } | { kind: 'reject'; message: string };
 
 /**
