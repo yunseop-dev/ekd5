@@ -9,6 +9,13 @@ import {
   buffTierTransition,
   canCast,
   MSG_TACTIC_TERRAIN,
+  MSG_TACTIC_NO_ALLY_IN_RANGE,
+  MSG_TACTIC_NO_ENEMY_IN_RANGE,
+  MSG_TACTIC_OUT_OF_RANGE,
+  MSG_TACTIC_TARGET_IS_ALLY,
+  MSG_TACTIC_TARGET_IS_ENEMY,
+  tacticNoCandidateMessage,
+  tacticPickCell,
   tacticTargetTerrainReject,
   debuffStatIndex,
   mpCost,
@@ -215,5 +222,40 @@ describe('플레이어 대상 칸 지형 검사(0x422aba → 0x43fd67)', () => {
   });
   it('지형을 모르면(격자 밖) 막지 않는다', () => {
     expect(tacticTargetTerrainReject(3, null)).toBeNull();
+  });
+});
+
+describe('플레이어 대상 고르기(`0x45731d`: 모드 2 적 / 3 아군)', () => {
+  const caster = unit({ slot: 0 });
+  const ally = unit({ slot: 20 }); // 우군도 같은 편(`0x406a90` 슬롯 < 35)
+  const enemy = unit({ slot: 40 });
+  const heal = tactic({ effectType: 19, targetFaction: 1 }); // 소보급류(회복 `0x425e25` 모드 3)
+  const rock = tactic({ effectType: 2, targetFaction: 0 }); // 낙석(피해 `0x4257d6` 모드 2)
+
+  it('범위 안 빈 칸은 무시하고 계속 고른다 — 시전(MP 소비)으로 넘어가지 않는다(0x457599)', () => {
+    expect(tacticPickCell(heal, caster, null, true)).toEqual({ kind: 'ignore' });
+    expect(tacticPickCell(rock, caster, null, true)).toEqual({ kind: 'ignore' });
+  });
+  it('범위 밖은 「범위내가 아닙니다.」(0x457665)', () => {
+    expect(tacticPickCell(heal, caster, ally, false)).toEqual({ kind: 'reject', message: MSG_TACTIC_OUT_OF_RANGE });
+    expect(tacticPickCell(rock, caster, null, false)).toEqual({ kind: 'reject', message: MSG_TACTIC_OUT_OF_RANGE });
+  });
+  it('편이 다르면 문구 뒤 계속 고른다: 아군 책략에 적 → 「적군 부대입니다.」, 적 책략에 같은 편 → 「아군 부대는 공격할 수 없습니다.」', () => {
+    expect(tacticPickCell(heal, caster, enemy, true)).toEqual({ kind: 'reject', message: MSG_TACTIC_TARGET_IS_ENEMY });
+    expect(tacticPickCell(rock, caster, ally, true)).toEqual({ kind: 'reject', message: MSG_TACTIC_TARGET_IS_ALLY });
+    expect(tacticPickCell(heal, caster, ally, true)).toEqual({ kind: 'ok' });
+    expect(tacticPickCell(heal, caster, caster, true)).toEqual({ kind: 'ok' });
+    expect(tacticPickCell(rock, caster, enemy, true)).toEqual({ kind: 'ok' });
+  });
+  it('지형은 고르기 단계에서 보지 않는다 — 평지 적도 고를 수 있고, 지형 문구는 처리기(0x422aba)가 낸다', () => {
+    expect(tacticPickCell(rock, caster, enemy, true)).toEqual({ kind: 'ok' });
+    expect(tacticTargetTerrainReject(rock.effectType, 0)).toBe(MSG_TACTIC_TERRAIN);
+  });
+  it('범위 안에 고를 편의 부대(HP > 0)가 없으면 「범위내에 아군/적군 부대가 없습니다.」(0x457461)', () => {
+    expect(tacticNoCandidateMessage(rock, caster, [caster, ally])).toBe(MSG_TACTIC_NO_ENEMY_IN_RANGE);
+    expect(tacticNoCandidateMessage(rock, caster, [unit({ slot: 41, hp: 0 })])).toBe(MSG_TACTIC_NO_ENEMY_IN_RANGE);
+    expect(tacticNoCandidateMessage(rock, caster, [enemy])).toBeNull();
+    expect(tacticNoCandidateMessage(heal, caster, [enemy])).toBe(MSG_TACTIC_NO_ALLY_IN_RANGE);
+    expect(tacticNoCandidateMessage(heal, caster, [caster])).toBeNull();
   });
 });
