@@ -242,11 +242,12 @@ export function initUnit({ slot, rec, person, classes, level, items, classIdOver
     : items
     ? resolveEquip(person.weaponId, person.armorId, classId, level, rec.equip, rec.equipLevel, classes, items)
     : emptyEquipState();
-  // maxHP = HP기본 + equip(5), maxMP = MP기본 + equip(6)(formula-notes 0.3). 장비가 없으면(items 생략) 보정 0.
+  // maxHP = min(HP기본 + equip(5), 500), maxMP = min(MP기본 + equip(6), 250)(formula-notes 0.3, `0x4075bb`/`0x4075ea` 가
+  // `0x481fc0` = min(a + b, 상한) 으로 장비 보정을 더한 뒤 자른다). 장비가 없으면(items 생략) 보정 0.
   const hpBonus = items ? equipBonus(5, buildEquipment(equip, items)) : 0;
   const mpBonus = items ? equipBonus(6, buildEquipment(equip, items)) : 0;
-  const maxHp = s.maxHp + hpBonus;
-  const maxMp = s.maxMp + mpBonus;
+  const maxHp = Math.min(s.maxHp + hpBonus, HP_CAP);
+  const maxMp = Math.min(s.maxMp + mpBonus, MP_CAP);
   return {
     slot,
     personId: rec.personId,

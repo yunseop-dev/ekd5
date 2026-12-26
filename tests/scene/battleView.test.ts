@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { UnitStatus } from '../../src/battle/types.js';
 import {
+  phaseStartFocusCell,
   BATTLE_VIEW_Y,
   battlePalette,
   cellToStage,
@@ -93,5 +95,19 @@ describe('battlePalette', () => {
     expect(pal[0]).toEqual([10, 20, 30]);
     expect(pal[245]).toEqual([0, 0, 0]);
     expect(pal[246]).toEqual([7, 7, 7]); // 246색 파일이면 나머지는 기본 팔레트
+  });
+});
+
+describe('아군 차례 시작 화면 맞춤(0x450130 → 0x44e3e2(…, 1) → 0x45701f)', () => {
+  const u = (slot: number, x: number, y: number, status: number = UnitStatus.OnMap) => ({ slot, x, y, status: status as typeof UnitStatus.OnMap });
+  it('슬롯 0~14 중 맵 위 첫 유닛', () => {
+    expect(phaseStartFocusCell([u(0, 3, 4, UnitStatus.Retreated), u(2, 9, 20), u(16, 1, 1), u(35, 6, 8)])).toEqual({ x: 9, y: 20 });
+  });
+  it('아군 출진 슬롯이 비면 우군(15~34), 그것도 없으면 적군(35~)', () => {
+    expect(phaseStartFocusCell([u(40, 6, 8), u(20, 2, 3)])).toEqual({ x: 2, y: 3 });
+    expect(phaseStartFocusCell([u(40, 6, 8)])).toEqual({ x: 6, y: 8 });
+  });
+  it('하나도 없으면 (0, 0)', () => {
+    expect(phaseStartFocusCell([])).toEqual({ x: 0, y: 0 });
   });
 });

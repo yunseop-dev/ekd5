@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Class, Person } from '../../src/data/master.js';
+import type { Class, Item, Person } from '../../src/data/master.js';
 import { familyOf, FAMILY_NAMES } from '../../src/battle/family.js';
 import {
   aptitudeRank,
@@ -149,6 +149,20 @@ describe('성장 공식(ekd5-analysis.md 3.4)', () => {
     const s = statsAtLevel(big, classes, 2, 50);
     expect(s.maxHp).toBe(500);
     expect(s.maxMp).toBe(250);
+  });
+
+  it('장비 HP·MP 보정을 더한 뒤 500·250 으로 자른다(0x4075bb/0x4075ea → 0x481fc0)', () => {
+    const big: Person = { ...caocao, hpBase: 480, mpBase: 240 };
+    const acc = (type: number, power: number): Item => ({
+      name: '', type, specialEffectCode: 255, price: 0, icon: 0, power, specialEffectValue: 0, powerGrowth: 0, uniqueFlag: 0, raw: new Uint8Array(25),
+    });
+    const items = [acc(0x1d, 30), acc(0x1e, 20)];
+    const rec = { ...emptyDeployRecord(), personId: 0 };
+    const equip = { weaponId: null, weaponLevel: 1, weaponExp: 0, armorId: null, armorLevel: 1, armorExp: 0, accessoryId: 0 };
+    const u = initUnit({ slot: 40, rec, person: big, classes, level: 1, items, equipOverride: equip });
+    expect(u.maxHp).toBe(500); // 480 + 30 → 500
+    const m = initUnit({ slot: 40, rec, person: big, classes, level: 1, items, equipOverride: { ...equip, accessoryId: 1 } });
+    expect(m.maxMp).toBe(250); // 240 + 20 → 250
   });
 
   it('클래스 단계 모드', () => {

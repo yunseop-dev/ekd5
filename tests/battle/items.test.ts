@@ -103,6 +103,16 @@ describe('itemPowerAtLevel/equipBonus', () => {
     expect(equipBonus(3, equip)).toBe(50); // 순발 보정(특수 효과)
   });
 
+  it('보정 합은 1바이트(0x407ffe 의 byte 누적): 255 초과 시 mod 256', () => {
+    const weapon = item({ type: 0, power: 200, powerGrowth: 0 }); // 공격+200
+    const accessory = item({ type: 0x18, power: 100 }); // 공격+100
+    const equip = buildEquipment(
+      { weaponId: 0, weaponLevel: 1, weaponExp: 0, armorId: null, armorLevel: 1, armorExp: 0, accessoryId: 1 },
+      [weapon, accessory],
+    );
+    expect(equipBonus(0, equip)).toBe(44); // 300 & 0xff
+  });
+
   it('hasEquipEffect/equipEffectValue: 고유 무기·방어구 또는 보조구 종류==코드', () => {
     const cavalryBonusWeapon = item({ type: 1, specialEffectCode: 0x2d, specialEffectValue: 50 });
     const equip = buildEquipment({ weaponId: 0, weaponLevel: 1, weaponExp: 0, armorId: null, armorLevel: 1, armorExp: 0, accessoryId: null }, [cavalryBonusWeapon]);

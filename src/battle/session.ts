@@ -346,8 +346,9 @@ export class BattleSession {
     if (u.personId === NO_PERSON || !this.classes[u.classId]) return;
     const equip = buildEquipment(u.equip, this.items);
     const g = (k: number) => unitGrowth(u, this.classes, k);
-    const maxHp = Math.min(u.hpBase + g(5), 500) + equipBonus(5, equip);
-    const maxMp = Math.min(u.mpBase + g(6), 250) + equipBonus(6, equip);
+    // `0x4075bb`/`0x4075ea`: min(기본 + 장비 보정, 500/250) — 장비 보정을 더한 뒤 자른다.
+    const maxHp = Math.min(Math.min(u.hpBase + g(5), 500) + equipBonus(5, equip), 500);
+    const maxMp = Math.min(Math.min(u.mpBase + g(6), 250) + equipBonus(6, equip), 250);
     if (u.hp >= u.maxHp) u.hp = maxHp;
     if (u.mp >= u.maxMp) u.mp = maxMp;
     u.maxHp = maxHp;
