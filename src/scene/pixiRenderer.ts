@@ -10,7 +10,7 @@ import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
 import { TacticEffect, mpCost, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
-import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
+import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
@@ -3489,8 +3489,8 @@ export class PixiRenderer implements SceneRenderer {
     const s = this.battleSession;
     if (!ui || !s || (ui.mode !== 'idle' && ui.mode !== 'selected')) return;
     this.deselectBattleUnit();
-    if (s.controllableUnits().length > 0) this.openBattleConfirm();
-    else ui.endRequested = true;
+    // 툴바·메뉴 「턴 종료」(명령 6)는 남은 유닛이 없어도 늘 확인 상자를 띄운다(`0x4505b6~0x450608`).
+    this.openBattleConfirm();
   }
 
   private onBattleConfirm(yes: boolean): void {
@@ -3542,8 +3542,11 @@ export class PixiRenderer implements SceneRenderer {
           ui.origin = null;
           this.battleNoticeText.text = this.defaultBattleNotice();
           this.updateBattleHud();
-          // 추정: 조작할 유닛이 모두 행동을 마치면 확인 없이 아군 차례를 끝낸다.
-          if (session.controllableUnits().length === 0) break;
+          // 행동 뒤마다 원작(`0x450677~0x450727`)은 슬롯 0~34 중 「행동 안 함(+0xd & 2 = 0)·혼란 아님(+0x1e & 8 = 0)·맵 위·
+          // 사람 조작(AI 7)」 유닛을 세어 0 이면 턴 종료와 같은 확인 상자 「전부대의 명령을 종료하겠습니까?」(문자열 `0x498950`,
+          // `0x431c4c(1, …)`)를 띄우고 그 답을 루프 종료 여부로 쓴다. 바로 끝내지 않는다 — 아니오면 아군 차례가 이어진다.
+          // 환경설정(KANKYOU)에 이를 바꾸는 항목은 없다. 예전에는 확인 없이 바로 끝냈다.
+          if (session.controllableUnits().every((u) => !isAllySide(u.slot) || (u.ailments & Ailment.Confusion) !== 0)) this.openBattleConfirm();
           continue;
         }
         if (ui.endRequested) break;
