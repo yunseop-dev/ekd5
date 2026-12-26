@@ -2419,12 +2419,13 @@ export class PixiRenderer implements SceneRenderer {
     if (!this.battleViewVisible || path.length < 2) return;
     const v = this.battleUnitVisuals.get(slot);
     const start = path[0]!;
-    await this.battleScrollTo(start.x, start.y);
+    // 모델은 이미 도착 칸이다 — 화면을 맞추는 동안 그림이 도착 칸으로 튀지 않게 출발 칸에 묶어 둔다.
     if (v) {
       v.anim = { px: start.x * CELL_PX, py: start.y * CELL_PX, dir: this.battleViewSession?.units[slot]?.dir ?? 2, step: 0 };
       v.lastX = start.x;
       v.lastY = start.y;
     }
+    await this.battleScrollTo(start.x, start.y);
     await this.animateBattleWalk(slot, path);
   }
 
