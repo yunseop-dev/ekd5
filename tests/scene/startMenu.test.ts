@@ -93,6 +93,20 @@ describe('데이터 불러오기 창(대화상자 337)', () => {
     expect(stage.children).toHaveLength(0);
   });
 
+  it('마우스를 올리지 않고 바로 누른 첫 누름도 실행된다(over 가 누름과 같은 차례에 와도 줄을 새로 만들지 않는다, `0x46728d`)', async () => {
+    const stage = new Container();
+    openLoadDialog(stage, () => rows, null);
+    const row = find(stage, 'save-row-2')!;
+    row.emit('pointerover', ev); // 누름과 함께 오는 over(Pixi 는 누를 때 대상이 바뀌면 over 를 먼저 보낸다)
+    await Promise.resolve();
+    await tick();
+    expect(row.destroyed).toBe(false);
+    expect(find(stage, 'save-row-2')).toBe(row);
+    row.emit('pointertap', ev);
+    await tick();
+    expect(stage.children).toHaveLength(2); // 「불러오기」 확인 상자
+  });
+
   it('확인에서 아니오면 목록으로, 취소면 null', async () => {
     const stage = new Container();
     const dlg = openLoadDialog(stage, () => rows, null);
