@@ -37,18 +37,16 @@ export function attackPreview(session: BattleSession, attackerSlot: number, targ
   const as = computeCombatStats(a, classes, items);
   const ts = computeCombatStats(t, classes, items);
   const confused = (t.ailments & Ailment.Confusion) !== 0;
-  const hitRate = confused
-    ? 100
-    : physHitChance(
-        as.agi,
-        ts.agi,
-        isRanged(a.classId),
-        hasEquipEffect(0x38, ts.equipment),
-        false,
-        equipEffectValue(0x27, as.equipment),
-        equipEffectValue(0x35, ts.equipment),
-        equipEffectValue(0x37, ts.equipment),
-      );
+  const hitRate = physHitChance(
+    as.agi,
+    ts.agi,
+    isRanged(a.classId),
+    hasEquipEffect(0x38, ts.equipment),
+    confused,
+    equipEffectValue(0x27, as.equipment),
+    equipEffectValue(0x35, ts.equipment),
+    equipEffectValue(0x37, ts.equipment),
+  );
   const noRng = { percent: () => true, below: () => 0 } as unknown as Parameters<typeof physDamage>[2];
   const d = physDamage(
     { level: a.level, classId: a.classId, stats: as, terrainEff: terrainEffOf(session, a) },
