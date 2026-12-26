@@ -1,7 +1,7 @@
 // 「전장 지도」 자식 창(Pixi). 계산은 minimap.ts. 입력은 PixiRenderer 의 캔버스 DOM 핸들러가 pointerDown/Move/Up 으로 넘긴다
 // (전투 맵 클릭보다 먼저 — 창 위 클릭은 맵으로 새지 않는다).
 import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
-import { MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick } from './minimap.js';
+import { MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick, type MinimapSavedState } from './minimap.js';
 import type { BattleUnit } from '../../battle/types.js';
 
 const FACE = 0xc0c0c0;
@@ -74,6 +74,24 @@ export class MinimapView {
   reset(): void {
     this.hide();
     this.placed = false;
+  }
+
+  /** 전투 중 저장에 담는 창 상태. 한 번도 뜨지 않았으면 자리가 없다(pos null). */
+  savedState(): MinimapSavedState {
+    return { open: this.visible, pos: this.placed ? { x: this.container.x, y: this.container.y } : null };
+  }
+
+  /**
+   * 불러온 전투의 창 상태를 되돌린다: 닫아 둔 창은 닫힌 채, 옮겨 둔 창은 그 자리. 상태가 없는 옛 저장은 전투 시작 때와 같이
+   * 환경설정 「축소 전장도를 자동적으로 표시」(autoShow)를 따른다.
+   */
+  restore(saved: MinimapSavedState | undefined, autoShow: boolean): void {
+    if (saved?.pos) {
+      this.container.position.set(saved.pos.x, saved.pos.y);
+      this.placed = true;
+    }
+    if (saved?.open ?? autoShow) this.show();
+    else this.hide();
   }
 
   private drawFrame(): void {

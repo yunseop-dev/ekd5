@@ -31,7 +31,7 @@ class StopAt implements GameFiles {
 
 const view: SaveViewSource = {
   sceneLabels: () => ({ left: '조조 거병', right: '사수관 조조군 본진' }),
-  captureBattleView: () => ({ scroll: { x: 48, y: 96 }, personGfx: [], bgm: 3, labels: { left: '조조 거병', right: '사수관 조조군 본진' } }),
+  captureBattleView: () => ({ scroll: { x: 48, y: 96 }, personGfx: [], bgm: 3, labels: { left: '조조 거병', right: '사수관 조조군 본진' }, minimap: { open: false, pos: { x: 7, y: 90 } } }),
   modeInput: () => ({ playerInput: true }),
 };
 
@@ -141,6 +141,7 @@ describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
       await runGameLoop(new StopAt('R_02.EEX'), r, loaded, {});
       return got;
     };
+    expect(slot.battle!.view!.minimap).toEqual({ open: false, pos: { x: 7, y: 90 } });
     expect(await restored('저장된 문구')).toBe('저장된 문구');
     expect(await restored(undefined)).toBe('적을 전멸시켜라!');
   }, 60_000);
