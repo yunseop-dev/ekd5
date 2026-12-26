@@ -4,7 +4,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Federated
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, C, type ListColumn, type ListRow, type ListView, NO_LIST_CLICK, WIN_FONT, button, dx, dy, getWindowPattern, label, listClick, makeWindow, patternFill, raised, sunken, textWidth } from './winKit.js';
+import { type Button, C, type ListColumn, type ListRow, type ListView, NO_LIST_CLICK, WIN_FONT, button, dx, dy, getWindowPattern, label, listClick, makeWindow, openGuard, patternFill, raised, sunken, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -500,8 +500,9 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
       win.destroy();
       resolve(r);
     };
-    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => done(v));
-    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null));
+    const accepts = openGuard();
+    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => done(v), accepts);
+    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null), accepts);
   });
 }
 
@@ -516,7 +517,8 @@ export function merchantConfirmBox(stage: Container, x: number, y: number, okTex
       win.destroy();
       resolve(v);
     };
-    button(win.body, dx(7), dy(7), dx(50), dy(14), okText, () => done(true));
-    button(win.body, dx(64), dy(7), dx(50), dy(14), '취소', () => done(false));
+    const accepts = openGuard();
+    button(win.body, dx(7), dy(7), dx(50), dy(14), okText, () => done(true), accepts);
+    button(win.body, dx(64), dy(7), dx(50), dy(14), '취소', () => done(false), accepts);
   });
 }

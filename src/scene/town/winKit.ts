@@ -201,13 +201,26 @@ export interface Button {
   setText(t: string): void;
 }
 
-/** 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. */
-export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void): Button {
+/**
+ * 방금 연 확인·알림 상자의 단추를 잠깐 막는 판정. 상자를 연 클릭이 더블클릭이면 둘째 클릭이 「예」 위에 떨어져 확인 없이 저장·구입이
+ * 되기 때문이다(원작 Win32 에서는 일어나지 않는다). 상자를 열 때 만들고, 돌려받은 함수는 지금 누름을 받아도 되는지를 돌려준다.
+ */
+export function openGuard(delayMs: number = DOUBLE_CLICK_MS): () => boolean {
+  const openedAt = performance.now();
+  return () => performance.now() - openedAt >= delayMs;
+}
+
+/**
+ * 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. accepts(openGuard)를 주면 그것이 참일 때 이 단추에서 시작한 누름만 실행한다
+ * (막힌 때에 누르기 시작했거나 다른 곳에서 눌러 끌고 온 뗌은 버린다).
+ */
+export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void, accepts?: () => boolean): Button {
   const view = new Container();
   view.position.set(x, y);
   const g = new Graphics();
   const t = label(text, 0, Math.round((h - 13) / 2), { align: 'center', w });
   let enabled = true;
+  let armed = false;
   const draw = (pressed: boolean): void => {
     g.clear();
     if (pressed) sunken(g, 0, 0, w, h, C.face).rect(1, 1, w - 2, h - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
@@ -220,13 +233,19 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
   view.hitArea = new Rectangle(0, 0, w, h);
   view.on('pointerdown', (e: FederatedPointerEvent) => {
     e.stopPropagation();
-    if (enabled) draw(true);
+    armed = accepts ? accepts() : true;
+    if (enabled && armed) draw(true);
   });
-  view.on('pointerupoutside', () => draw(false));
+  view.on('pointerupoutside', () => {
+    armed = false;
+    draw(false);
+  });
   view.on('pointerup', (e: FederatedPointerEvent) => {
     e.stopPropagation();
     draw(false);
-    if (enabled) onClick();
+    const pressed = !accepts || armed;
+    armed = false;
+    if (enabled && pressed) onClick();
   });
   parent.addChild(view);
   return {
@@ -680,8 +699,9 @@ export function confirmBox(stage: Container, title: string, message: string): Pr
       win.destroy();
       resolve(v);
     };
-    button(win.body, Math.round(win.w / 2) - 80, by, 72, 22, '예', () => done(true));
-    button(win.body, Math.round(win.w / 2) + 8, by, 72, 22, '아니오', () => done(false));
+    const accepts = openGuard();
+    button(win.body, Math.round(win.w / 2) - 80, by, 72, 22, '예', () => done(true), accepts);
+    button(win.body, Math.round(win.w / 2) + 8, by, 72, 22, '아니오', () => done(false), accepts);
   });
 }
 
@@ -695,7 +715,7 @@ export function alertBox(stage: Container, title: string, message: string): Prom
     button(win.body, Math.round(win.w / 2) - 36, win.h - 30, 72, 22, '확인', () => {
       win.destroy();
       resolve();
-    });
+    }, openGuard());
   });
 }
 
@@ -745,7 +765,8 @@ export function quantityBox(stage: Container, prompt: string, min: number, max: 
       win.destroy();
       resolve(r);
     };
-    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), 'OK', () => done(v));
-    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null));
+    const accepts = openGuard();
+    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), 'OK', () => done(v), accepts);
+    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null), accepts);
   });
 }

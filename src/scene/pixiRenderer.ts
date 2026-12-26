@@ -106,7 +106,7 @@ import { rangeColorIndex, type RangeKind } from './battleUi/rangeTint.js';
 import { moveClickOutcome, reachedCells, rejectStripAnchor } from './battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battleUi/itemList.js';
 import { loadSmlmap } from '../data/battleMap.js';
-import { alertBox, confirmBox, patternFill, setWindowPattern } from './town/winKit.js';
+import { alertBox, confirmBox, openGuard, patternFill, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -2791,8 +2791,12 @@ export class PixiRenderer implements SceneRenderer {
    */
   private confirmButtons: { x: number; y: number; w: number; h: number; yes: boolean }[] = [];
 
+  /** 확인 창을 연 직후의 누름(메뉴를 더블클릭한 둘째 클릭)은 받지 않는다. */
+  private battleConfirmAccepts: () => boolean = () => true;
+
   private openBattleConfirm(): void {
     this.closeBattleConfirm();
+    this.battleConfirmAccepts = openGuard();
     this.hideUnitPopup();
     const W = 248;
     const H = 106;
@@ -2855,7 +2859,9 @@ export class PixiRenderer implements SceneRenderer {
     if (this.battleConfirm.visible) {
       const ox = this.battleConfirm.x;
       const oy = this.battleConfirm.y;
-      for (const b of this.confirmButtons) hits.push({ x: ox + b.x, y: oy + b.y, w: b.w, h: b.h, onClick: () => this.onBattleConfirm(b.yes) });
+      for (const b of this.confirmButtons) hits.push({ x: ox + b.x, y: oy + b.y, w: b.w, h: b.h, onClick: () => {
+        if (this.battleConfirmAccepts()) this.onBattleConfirm(b.yes);
+      } });
       // 확인 창이 떠 있는 동안 다른 곳은 누르지 못한다.
       hits.push({ x: 0, y: 0, w: CANVAS_W, h: CANVAS_H, onClick: () => undefined });
       this.battleHits = hits;
@@ -4120,12 +4126,12 @@ export class PixiRenderer implements SceneRenderer {
         buttons: ['예', '아니오'],
         icon: await this.messageIcon(),
       });
-      this.savePromptButtons = box.buttons;
+      this.savePromptChoose = box.choose;
       const yes = (await box.answer) === 0;
-      this.savePromptButtons = null;
+      this.savePromptChoose = null;
       if (yes) await this.openSaveWindow();
     } finally {
-      this.savePromptButtons = null;
+      this.savePromptChoose = null;
       // 다음 장면이 새로 그릴 때까지 지난 마을 배경·장소 라벨이 비치지 않게 한다.
       this.bgSprite.texture = Texture.EMPTY;
       this.townLabelLeft = '';
@@ -4136,13 +4142,12 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  private savePromptButtons: Container[] | null = null;
+  private savePromptChoose: ((index: number) => void) | null = null;
 
   /** 개발 전용: 저장 묻기 상자의 버튼을 누른다(헤드리스 확인용). */
   debugAnswerSavePrompt(yes: boolean): boolean {
-    const btn = this.savePromptButtons?.[yes ? 0 : 1];
-    if (!btn) return false;
-    btn.emit('pointerup', { stopPropagation: () => undefined } as never);
+    if (!this.savePromptChoose) return false;
+    this.savePromptChoose(yes ? 0 : 1);
     return true;
   }
 
@@ -4206,7 +4211,7 @@ export class PixiRenderer implements SceneRenderer {
       titleCard: this.titleCardBox !== null,
       mapOverlay: this.mapOverlay.visible,
       chapter: this.chapterScreenBox.visible ? (t instanceof Text ? t.text : '') : null,
-      savePrompt: this.savePromptButtons !== null,
+      savePrompt: this.savePromptChoose !== null,
       victories: this.victoryScreens.map((v) => ({ ...v, loot: [...v.loot] })),
     };
   }
