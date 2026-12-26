@@ -19,6 +19,7 @@ import { parseMaster } from '../data/master.js';
 import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
 import { messageBox, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
 import { buildSortieRoster } from '../town/sortieModel.js';
+import { CLASS_NAMES } from '../town/personSheet.js';
 import type { TownScreenHost } from './town/host.js';
 import { openSortieScreen } from './town/sortieScreen.js';
 import { withTownInputBlocked } from './town/townInputGate.js';
@@ -76,7 +77,7 @@ import { paginateDialogBody } from '../vm/dialog.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
-import { levelUpCaption } from '../vm/josa.js';
+import { classUpCaption, levelUpCaption, tacticLearnedCaption } from '../vm/josa.js';
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
@@ -1158,10 +1159,10 @@ export class PixiRenderer implements SceneRenderer {
    * 흰 글상자·모서리·안쪽 꼬리 → 줄마다 타자 효과 + 10틱(`0x4306f7`). 마우스를 올린 줄은 파란 띠(0x3a) + 흰 글자(`0x430998`,
    * 288×18), 클릭으로 확정(D05, 영상 575·1801 s). 위치는 화자를 따라가지 않는다(D06 — 영상 95·575·1711 s 모두 같은 자리).
    */
-  async showChoice(lines: string[], speakerId: number): Promise<number> {
+  async showChoice(lines: string[], speakerId: number, viaScript = true): Promise<number> {
     // 전투 모드(SCENE_SETUP 3) 선택지는 전장 지도를 띄운 채 고르게 하고, 원래 닫혀 있었으면 고른 뒤 닫는다(`0x4142e2~0x41436c`,
-    // S_18 戦前処理 「총공격/군량고/허유」 선택지 등).
-    if (this.battleViewVisible) return this.minimap.duringChoice(() => this.showChoiceWindow(lines, speakerId));
+    // S_18 戦前処理 「총공격/군량고/허유」 선택지 등). 튜토리얼 선택지(`0x435590`·`0x435660`)는 `0x43037f` 를 바로 불러 지도를 열지 않는다.
+    if (this.battleViewVisible && viaScript) return this.minimap.duringChoice(() => this.showChoiceWindow(lines, speakerId));
     return this.showChoiceWindow(lines, speakerId);
   }
 
@@ -1447,6 +1448,8 @@ export class PixiRenderer implements SceneRenderer {
   /** 매 프레임: 띠 모드·툴바 켜짐·간웅도·전투 라벨·전장 지도. */
   private tickFrame(): void {
     this.updateCanvasClip();
+    // [근사] 페이드 덮개는 툴바 아래 층이라 그 위의 전장 지도·팝업은 페이드 동안 숨긴다(원작 팔레트 페이드가 따로 뜬 창에 미치는지는 미확인).
+    this.battleTopLayer.visible = this.battleLayer.visible && this.fadeOverlay.alpha === 0;
     if (this.titleCardBox) {
       // 전투 타이틀 동안 원작은 전투 툴바(끝내기 말고 회색)와 빈 띠가 보인다(B12, 영상 1680~1683.75 s).
       this.frame.setMode(true);
@@ -2093,6 +2096,8 @@ export class PixiRenderer implements SceneRenderer {
   private battleViewSession: BattleSession | null = null;
   private battleViewVisible = false;
   private battleLayer = new Container();
+  /** 툴바(frame) 위: 전장 지도·커서 팝업. 전투 층이 보일 때만, 화면 페이드 중에는 숨긴다. */
+  private battleTopLayer = new Container();
   private battleView = new Container();
   private battleViewMask = new Graphics();
   private battleMapLayer = new Container();
@@ -2218,16 +2223,17 @@ export class PixiRenderer implements SceneRenderer {
       // 맵 위 색조 + 큰 글자(턴 배너·승리 조건·작전 종료)는 맵만 덮는다. 전장 지도는 원작에서 별도 자식 창이라 그 위에 밝게 남는다
       // (영천 영상 339 s 턴 배너·493 s 승리 조건·1051 s 작전 종료 모두 전장 지도가 물들지 않았다).
       this.mapOverlay.layer,
-      // 전장 지도(자식 창)는 커서 팝업보다 아래(D-B5).
-      this.minimap.container,
-      this.unitPopup.container,
-      this.terrainPopup.container,
       this.battleMenu,
       this.battleConfirm,
       this.battleBanner,
       this.battleConditionsWin,
     );
     this.battleLayer.visible = false;
+    // 전장 지도는 본 창 위에 따로 뜬 창이라 툴바·띠까지 덮는다(처음 자리 = 클라이언트 맨 위, `0x44c9cf`). 그래서 툴바(frame)보다
+    // 위 층에 둔다. 전장 지도(자식 창)는 커서 팝업보다 아래(D-B5)라 팝업도 같은 층에 올린다. 보이는 때는 전투 층과 같다(tickFrame).
+    this.battleTopLayer.addChild(this.minimap.container, this.unitPopup.container, this.terrainPopup.container);
+    this.app.stage.addChildAt(this.battleTopLayer, this.app.stage.getChildIndex(this.frame.container) + 1);
+    this.battleTopLayer.visible = false;
   }
 
   /** UNIT_MOV/SPALET/HMxx 를 읽어 팔레트·지형 그림을 준비한다. 못 읽으면 지형 그림 없이(검정) 진행한다. */
@@ -2990,7 +2996,7 @@ export class PixiRenderer implements SceneRenderer {
       if (pick.kind === 'ignore') return;
       if (pick.kind === 'reject') {
         this.playSe(2, 1);
-        void this.showTargetPickMessage(pick.message, cell, 'attack');
+        void this.showTargetPickMessage(pick.message, 'attack');
         return;
       }
       void this.performPlayerAttack(ui.slot!, target!.slot);
@@ -3003,7 +3009,7 @@ export class PixiRenderer implements SceneRenderer {
         if (pick.kind === 'ignore') return;
         if (pick.kind === 'reject') {
           this.playSe(2, 1);
-          void this.showTargetPickMessage(pick.message, cell, 'tactic-target');
+          void this.showTargetPickMessage(pick.message, 'tactic-target');
           return;
         }
       } else if (!inRange) {
@@ -3016,7 +3022,7 @@ export class PixiRenderer implements SceneRenderer {
         this.battleRangeGfx.clear();
         ui.tacticId = null;
         ui.actionCells = null;
-        void this.showTargetPickMessage(reject, cell, 'tactic-list');
+        void this.showTargetPickMessage(reject, 'tactic-list');
         return;
       }
       void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
@@ -3028,7 +3034,7 @@ export class PixiRenderer implements SceneRenderer {
       if (pick.kind === 'ignore') return;
       if (pick.kind === 'reject') {
         this.playSe(2, 1);
-        void this.showTargetPickMessage(pick.message, cell, 'item-target');
+        void this.showTargetPickMessage(pick.message, 'item-target');
         return;
       }
       void this.performPlayerItem(ui.slot!, ui.itemId!, target!.slot);
@@ -3203,7 +3209,7 @@ export class PixiRenderer implements SceneRenderer {
     // 메뉴가 이 경우 공격 단추를 끄므로(openBattleMenu) 평소에는 닿지 않는다.
     const none = this.attackCandidateMessage(s, u);
     if (none) {
-      void this.showTargetPickMessage(none, { x: u.x, y: u.y }, 'menu');
+      void this.showTargetPickMessage(none, 'menu');
       return;
     }
     this.drawBattleRange(cells, 'attack', { x: u.x, y: u.y });
@@ -3250,19 +3256,19 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
-   * 원작 띠 문구(`0x431c4c(2, …)`)는 다 보일 때까지 입력을 받지 않는다. 그동안 ui.mode 를 'busy' 로 두고, 끝나면
+   * 원작 띠 문구(`0x431c4c(2, …)` → `0x431a4d`): 레벨업 띠와 같은 함수라 뷰 가운데(뷰 너비/2, 뷰 높이/2 − 48)에 뜨고
+   * (속도+1)×10틱 보이다가 클릭하면 바로 닫힌다(`0x42ec06`). 칸 옆이 아니다. 그동안 ui.mode 를 'busy' 로 두고, 끝나면
    * 대상 고르기를 이어 가거나(next = 'attack' / 'tactic-target' / 'item-target', `0x45731d` 루프) 호출부 루프로 돌아간다:
    * 책략 창(next = 'tactic-list', `0x43fd67`), 도구 창(next = 'item-list', `0x43fdf9`), 행동 메뉴(next = 'menu', `0x440226`).
    */
   private async showTargetPickMessage(
     message: string,
-    cell: { x: number; y: number },
     next: 'attack' | 'tactic-target' | 'item-target' | 'tactic-list' | 'item-list' | 'menu',
   ): Promise<void> {
     const ui = this.bp;
     if (!ui) return;
     ui.mode = 'busy';
-    await this.showParchment(message, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
+    await this.showStripBanner(message);
     if (this.bp !== ui || ui.mode !== 'busy') return;
     if (next === 'attack' || next === 'tactic-target' || next === 'item-target') {
       ui.mode = next;
@@ -3325,7 +3331,7 @@ export class PixiRenderer implements SceneRenderer {
       const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
       const none = tacticNoCandidateMessage(tactic, u, inRange);
       if (none) {
-        void this.showTargetPickMessage(none, { x: u.x, y: u.y }, 'tactic-list');
+        void this.showTargetPickMessage(none, 'tactic-list');
         return;
       }
     }
@@ -3383,7 +3389,7 @@ export class PixiRenderer implements SceneRenderer {
     const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
     const none = noPickCandidateMessage(pickModeTargetsAllies(PickMode.Item), u, inRange);
     if (none) {
-      void this.showTargetPickMessage(none, { x: u.x, y: u.y }, 'item-list');
+      void this.showTargetPickMessage(none, 'item-list');
       return;
     }
     this.drawBattleRange(cells, 'tactic', { x: u.x, y: u.y });
@@ -3491,8 +3497,11 @@ export class PixiRenderer implements SceneRenderer {
     if (res.clearedAilments) this.spawnBattleFloatText(target.x, target.y, '회복!', 0xffffff);
     if (res.levelUps > 0) await this.showLevelUp(target.personId, target.level);
     if (res.classUpTo !== null) {
+      // `0x41fa2b`: 「%s%s %s%s 클래스가 올라갔다!」 → 새로 쓸 수 있게 된 책략마다 「책략「%s」%s 배웠다!」(둘 다 `0x431c4c` 모드 2).
       this.spawnBattleFloatText(target.x, target.y, '클래스 업!', 0xffe08a);
-      await this.showMessage(`${this.state.personName(target.personId)}의 병과가 올랐습니다!`);
+      await this.showMessage(classUpCaption(this.state.personName(target.personId), CLASS_NAMES[res.classUpTo] ?? ''), { strip: true });
+      const tactics = s.getTactics();
+      for (const id of res.learnedTactics) await this.showMessage(tacticLearnedCaption(tactics[id]?.name ?? ''), { strip: true });
     }
     ui.pendingWait = userSlot;
     this.updateBattleHud();

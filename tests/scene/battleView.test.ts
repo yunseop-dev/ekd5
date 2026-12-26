@@ -53,9 +53,14 @@ describe('battleView 스프라이트 프레임(map 노트 0.8)', () => {
 
 describe('battleView 좌표·스크롤', () => {
   it('스크롤은 맵 안으로 묶이고 작은 맵은 0', () => {
-    expect(clampScroll(-10, 9999, 20, 20)).toEqual({ x: 0, y: 960 - 400 });
+    // 상한 = 왼쪽 위 칸 (W − 13, H − 8)(`0x45701f`) — 끝까지 밀면 오른쪽·아래 16 px 여백.
+    expect(clampScroll(-10, 9999, 20, 20)).toEqual({ x: 0, y: (20 - 8) * 48 });
+    expect(clampScroll(9999, 0, 20, 20)).toEqual({ x: (20 - 13) * 48, y: 0 });
     expect(clampScroll(50, 50, 10, 8)).toEqual({ x: 0, y: 0 });
-    expect(scrollToCenter(10, 10, 20, 20)).toEqual({ x: 10 * 48 + 24 - 320, y: 10 * 48 + 24 - 200 });
+    // 가운데 맞춤: 왼쪽 위 칸 (x − 6, y − 4), 칸 단위.
+    expect(scrollToCenter(10, 10, 20, 20)).toEqual({ x: 4 * 48, y: 6 * 48 });
+    expect(scrollToCenter(19, 19, 20, 20)).toEqual({ x: 7 * 48, y: 12 * 48 });
+    expect(scrollToCenter(2, 1, 20, 20)).toEqual({ x: 0, y: 0 });
   });
   it('화면 ↔ 칸 변환은 맵 뷰 (0,56) 기준', () => {
     const scroll = { x: 96, y: 48 };

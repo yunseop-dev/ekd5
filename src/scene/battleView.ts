@@ -44,16 +44,28 @@ export function stepDirection(fx: number, fy: number, tx: number, ty: number): D
   return null;
 }
 
-/** 스크롤 값(px)을 맵 안으로 묶는다. 맵이 뷰보다 작으면 0. */
+/** 뷰에 통째로 들어가는 칸 수(`0x45701f`: 뷰 너비·높이 / 48 = 13 × 8). 나머지 16 px 는 맵 끝에서 빈 여백으로 남는다. */
+export const VIEW_CELLS_W = Math.floor(BATTLE_VIEW_W / CELL_PX);
+export const VIEW_CELLS_H = Math.floor(BATTLE_VIEW_H / CELL_PX);
+
+/**
+ * 스크롤 값(px)을 맵 안으로 묶는다. 맵이 뷰보다 작으면 0. 상한은 원작 화면 맞춤(`0x45701f`)과 같이 왼쪽 위 칸 ≤ (W − 13, H − 8)
+ * — 끝까지 밀면 오른쪽·아래에 16 px 빈 여백이 보인다.
+ */
 export function clampScroll(x: number, y: number, gridW: number, gridH: number): { x: number; y: number } {
-  const maxX = Math.max(0, gridW * CELL_PX - BATTLE_VIEW_W);
-  const maxY = Math.max(0, gridH * CELL_PX - BATTLE_VIEW_H);
+  const maxX = Math.max(0, (gridW - VIEW_CELLS_W) * CELL_PX);
+  const maxY = Math.max(0, (gridH - VIEW_CELLS_H) * CELL_PX);
   return { x: Math.round(Math.min(Math.max(0, x), maxX)), y: Math.round(Math.min(Math.max(0, y), maxY)) };
 }
 
-/** 칸 (cx, cy)가 화면 가운데 오도록 하는 스크롤 값(맵 안으로 묶음). */
+/**
+ * 칸 (cx, cy)를 화면 가운데로(`0x45701f`): 왼쪽 위 칸 = (cx − 6, cy − 4)(0 아래로는 안 내려감, `0x482020`), 그 칸 + 13 / + 8 이
+ * 맵을 넘으면 W − 13 / H − 8. 스크롤은 칸 단위(× 48)다.
+ */
 export function scrollToCenter(cx: number, cy: number, gridW: number, gridH: number): { x: number; y: number } {
-  return clampScroll(cx * CELL_PX + CELL_PX / 2 - BATTLE_VIEW_W / 2, cy * CELL_PX + CELL_PX / 2 - BATTLE_VIEW_H / 2, gridW, gridH);
+  const left = Math.max(0, Math.min(Math.max(0, cx - (VIEW_CELLS_W >> 1)), gridW - VIEW_CELLS_W));
+  const top = Math.max(0, Math.min(Math.max(0, cy - (VIEW_CELLS_H >> 1)), gridH - VIEW_CELLS_H));
+  return { x: left * CELL_PX, y: top * CELL_PX };
 }
 
 /**

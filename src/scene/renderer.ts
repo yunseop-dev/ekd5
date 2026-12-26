@@ -114,8 +114,11 @@ export interface SceneRenderer {
   chapterScreen(chapter: number, subtitle: string): Promise<void>;
   /** 시간 경과 자막(0x69). */
   timeCaption(text: string): Promise<void>;
-  /** CHOICE(0x12): 줄 목록, 화자 ID. 선택된 0-based 인덱스를 돌려준다. */
-  showChoice(lines: string[], speakerId: number): Promise<number>;
+  /**
+   * CHOICE(0x12): 줄 목록, 화자 ID. 선택된 0-based 인덱스를 돌려준다. viaScript = 스크립트 CHOICE(`0x414189`)인가 — 전투 중
+   * 그 경로만 전장 지도를 잠깐 연다. 튜토리얼 선택지(`0x4354f9` → `0x43037f` 직접)는 false.
+   */
+  showChoice(lines: string[], speakerId: number, viaScript?: boolean): Promise<number>;
   /** 간단한 안내 메시지(참가/아이템 획득/레벨업). */
   /** strip = 원작 `0x431c4c` 모드 2 의 화면 위 양피지 띠(아이템 획득·레벨업). 없으면 일반 안내 자막. */
   showMessage(text: string, opts?: { strip?: boolean }): Promise<void>;
