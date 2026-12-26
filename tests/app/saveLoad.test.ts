@@ -3,7 +3,7 @@
 // 미래에 GameState에 필드가 추가/제거돼도(battle-wire 등) 깨지지 않는지를 확인한다.
 import { describe, expect, it } from 'vitest';
 import { createSaveSlot, deserializeGameState, scenarioFileLabel, serializeGameState } from '../../src/app/saveData.js';
-import { MemoryStorage, deleteSlot, exportSlotToBlob, importSlotFromFile, loadSlot, loadSlots, saveSlot } from '../../src/app/saveStorage.js';
+import { MemoryStorage, deleteSlot, exportSlotToBlob, importSlotFromFile, loadSlot, loadSlots, onSlotsChanged, saveSlot } from '../../src/app/saveStorage.js';
 import { GameState } from '../../src/vm/state.js';
 
 /** 테스트용 GameState: 식별 가능한 값으로 "진행 상태" 필드를 전부 채운다(전투 중 전용 필드는 건드리지 않음 —
@@ -223,6 +223,22 @@ describe('saveStorage(localStorage 10슬롯, MemoryStorage로 주입)', () => {
 
     expect(deleteSlot(3, storage)).toBe(true);
     expect(loadSlot(3, storage)).toBeNull();
+  });
+
+  it('저장·삭제가 성공하면 onSlotsChanged 를 부르고, 실패나 해제 뒤에는 부르지 않는다(HTML 저장 패널 갱신용)', () => {
+    const storage = new MemoryStorage();
+    const slot = createSaveSlot(new GameState());
+    let calls = 0;
+    const off = onSlotsChanged(() => calls++);
+    expect(saveSlot(2, slot, storage)).toBe(true);
+    expect(calls).toBe(1);
+    expect(saveSlot(10, slot, storage)).toBe(false);
+    expect(calls).toBe(1);
+    expect(deleteSlot(2, storage)).toBe(true);
+    expect(calls).toBe(2);
+    off();
+    saveSlot(2, slot, storage);
+    expect(calls).toBe(2);
   });
 
   it('범위 밖 인덱스는 저장/삭제가 실패(false)한다', () => {
