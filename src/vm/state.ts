@@ -40,6 +40,12 @@ export interface PersonEquip {
   armorExp?: number;
 }
 
+/** 창고 장비 사본 한 칸의 레벨·경험치(원작 창고 칸 +0x14/+0x15). */
+export interface StoredEquipCopy {
+  level: number;
+  exp: number;
+}
+
 /** 장비 "미장착" 내부 값(town/inventory.ts NONE 과 같다 — 아이템 0(단검)과 구분). */
 const EQUIP_NONE = -1;
 
@@ -179,11 +185,13 @@ export class GameState {
    * 포함되지 않는다 — "창고 재고"가 아니라 "원래부터 들고 있던 것"이기 때문이다. */
   readonly itemBag = new Map<number, number>();
   /**
-   * 창고에 든 무기·방어구 사본들의 레벨(아이템ID -> 레벨 목록). 원작 창고는 200칸 × {아이템, 레벨, 경험치}(상태+0x13,
-   * `0x474cb0`/`0x474cd0`)라 같은 아이템도 칸마다 레벨이 다르다 — 매각가가 레벨에 따라 달라지므로(`0x40cc2c`) 개수 표
-   * itemBag 옆에 레벨만 따로 둔다. 목록에 없는 사본은 Lv1 로 본다(itemBag 이 권위, town/inventory.ts bagLevels).
+   * 창고에 든 무기·방어구 사본들의 {레벨, 경험치}(아이템ID -> 사본 목록). 원작 창고는 200칸 × {아이템, 레벨, 경험치}
+   * (상태+0x13/+0x14/+0x15, 읽기 `0x474cb0`/`0x474cd0`/`0x474cf0`, 넣기 `0x40dc0a`)라 같은 아이템도 칸마다 레벨·경험치가
+   * 다르고, 장비를 풀어 창고에 넣을 때(`0x46a414` → `0x40dc0a`) 그 경험치도 그대로 들어간다. 개수 표 itemBag 옆에 Lv1·Exp0
+   * 이 아닌 사본만 따로 둔다. 목록에 없는 사본은 Lv1·Exp0 으로 본다(itemBag 이 권위, town/inventory.ts bagCopies).
+   * 옛 세이브는 레벨 숫자만 담았다 — app/saveData.ts deserializeGameState 가 {level, exp: 0} 으로 바꾼다.
    */
-  readonly itemLevels = new Map<number, number[]>();
+  readonly itemLevels = new Map<number, StoredEquipCopy[]>();
   /** DATA.E5 블록2 장별 상점 표(town/shop.ts shopStock). 마스터 데이터라 세이브하지 않는다. */
   shops: Shop[] = [];
 
@@ -369,15 +377,28 @@ export class GameState {
 
   /**
    * 동료 기준 레벨(`0x40c5d2`): 장수 0~25 중 동료(+0x2a == 0)인 사람의 레벨을 내림차순 정렬해 위에서 최대
-   * 15명 평균(버림), 1 이하이거나 동료가 없으면 1 [확인].
+   * 15명 평균(버림), 1 이하이거나 동료가 없으면 1 [확인]. ITEM_GET(0x3d) 자동 장비 레벨도 이 값을 쓴다(`0x4168cb`).
+   * 원작 그대로: 거품 정렬(`0x40c636`~`0x40c6a1`, a[j] < a[j+1] 이면 맞바꿈)의 맞바꿈 임시 변수 [ebp-4] 를 합계 변수로
+   * 다시 쓰면서 0 으로 되돌리지 않는다(`0x40c6a3`~`0x40c6cd`) — 마지막으로 맞바꾼 작은 쪽 레벨이 합계에 더 얹힌다.
+   * 바뀐 적이 없으면(이미 내림차순) 0 이라 보통 평균과 같다.
    */
   partyBaseLevel(): number {
     const lv: number[] = [];
     for (let id = 0; id < 26; id++) if (this.partyMembers.has(id)) lv.push(this.personLevel(id));
-    lv.sort((a, b) => b - a);
-    const top = lv.slice(0, 15);
-    if (top.length === 0) return 1;
-    const avg = Math.floor(top.reduce((a, b) => a + b, 0) / top.length);
+    let sum = 0; // [ebp-4]: 맞바꿈 임시 변수 겸 합계
+    for (let i = 0; i < lv.length; i++) {
+      for (let j = 0; j < lv.length - 1; j++) {
+        if (lv[j]! < lv[j + 1]!) {
+          sum = lv[j]!;
+          lv[j] = lv[j + 1]!;
+          lv[j + 1] = sum;
+        }
+      }
+    }
+    const n = Math.min(lv.length, 15);
+    if (n === 0) return 1;
+    for (let i = 0; i < n; i++) sum += lv[i]!;
+    const avg = Math.floor(sum / n);
     return avg <= 1 ? 1 : avg;
   }
 
@@ -400,11 +421,15 @@ export class GameState {
     const rel = relLevel === 0xffff ? 0 : relLevel;
     if (m === 0xff) {
       const eq = this.currentEquip(personId);
-      const back = (id: number) => {
-        if (id >= 0) this.itemBag.set(id, (this.itemBag.get(id) ?? 0) + 1);
+      // 이탈한 장수의 장비 3칸은 레벨·경험치 그대로 창고로(`0x40c798`~`0x40c822`: `0x40e480` 이 {아이템, 레벨, 경험치}
+      // 3바이트를 꺼내 Storage_Add `0x40dd7e` → `0x40dc0a` 로 넣는다). town/inventory.ts grantItem 과 같은 규약.
+      const back = (id: number, level = 1, exp = 0) => {
+        if (id < 0) return;
+        this.itemBag.set(id, (this.itemBag.get(id) ?? 0) + 1);
+        if (level > 1 || exp > 0) this.itemLevels.set(id, [...(this.itemLevels.get(id) ?? []), { level, exp }]);
       };
-      back(eq.weaponId);
-      back(eq.armorId);
+      back(eq.weaponId, eq.weaponLevel, eq.weaponExp ?? 0);
+      back(eq.armorId, eq.armorLevel, eq.armorExp ?? 0);
       back(eq.accessoryId);
       this.personEquip.set(personId, { weaponId: EQUIP_NONE, weaponLevel: 0, armorId: EQUIP_NONE, armorLevel: 0, accessoryId: EQUIP_NONE });
       this.partyMembers.delete(personId);

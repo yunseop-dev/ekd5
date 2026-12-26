@@ -23,7 +23,7 @@ import { battleTalk, execTalkTo, runTutorial } from './battleTalk.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 import { grantItem } from '../town/inventory.js';
-import { battleRewardGold, battleRewardItemLevel } from '../town/shop.js';
+import { battleRewardGold, battleRewardItemLevel, itemGetStoredCopy } from '../town/shop.js';
 import { battleTitleFor } from '../scene/battleTitle.js';
 import { isFinalReward } from '../scene/victoryScreen.js';
 
@@ -377,19 +377,24 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       break;
     }
     case 0x3d: {
-      // ITEM_GET(태그23 아이템ID, 태그73/38/2 — 수량으로 보이는 필드 포함 나머지 3개는 R/S 파일
-      // 실측상 0·1·0xFFFF·1024~1027 등으로 뒤섞여 있어 의미가 불확실하다[미확인] — "아이템 1개를
-      // 받는다"로 단순화한다(scan_items.ts로 R/S 전체 104건을 훑어 itemId=a(0)이 실제 이름과
-      // 항상 맞음을 확인했다[확인]). args가 비어 있으면(테스트가 표식으로 쓰는 합성 명령) 건너뛴다.
+      // ITEM_GET(`0x4167c1`, 태그23 아이템, 태그73 레벨, 태그38 되돌림, 태그2 받는 사람) [확인]. 아이템 0xFFFF·≥104 면
+      // 아무것도 안 한다(`0x416870`~`0x416884`). 레벨 0 이면 무기·방어구는 동료 기준 레벨로 자동(town/shop.ts itemGetStoredCopy).
+      // 전투 밖은 자막 "%s%s 손에 넣었습니다!"(`0x4169b5`~`0x4169e1`, `0x431c4c` 모드 2)를 늘 띄우고 창고에 넣는다 — 태그38 은
+      // 전투에서 받는 사람 그림을 되돌리는 플래그일 뿐 자막을 끄지 않는다. args 가 비어 있으면(테스트용 합성 명령) 옛 안내만.
       // 전투 중이면 `0x45b8fb`: 받는 사람 만세(UNIT_ANIM 1) → SE14 + 아이콘이 머리 위로 → 자막 → 자세 되돌리기(vm/itemGetFx.ts).
       if (state.battle && args.length > 0) {
         await presentBattleItemGet(state, renderer, args);
         break;
       }
       const itemId = args.length > 0 ? a(0) : undefined;
-      const name = itemId !== undefined ? state.items[itemId]?.name : undefined;
-      if (itemId !== undefined) grantItem(state, itemId, 1);
+      if (itemId !== undefined && (itemId === 0xffff || itemId >= 0x68)) break;
+      const item = itemId !== undefined ? state.items[itemId] : undefined;
+      const name = item?.name;
       await renderer.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!', { strip: true });
+      if (itemId !== undefined) {
+        const copy = item ? itemGetStoredCopy(item, state.partyBaseLevel(), args.length > 1 ? a(1) : 0) : { level: 1, exp: 0 };
+        grantItem(state, itemId, 1, copy.level, copy.exp);
+      }
       break;
     }
     case 0x39: {

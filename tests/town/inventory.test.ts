@@ -116,6 +116,46 @@ describe.skipIf(!hasDataDir)('town/inventory (실제 DATA.E5)', () => {
     expect(equipItem(state, 0, SWORD)).toEqual({ ok: true });
     expect(effectiveEquip(state, 0).weaponLevel).toBe(2);
     expect(unequipItem(state, 0, 'weapon')).toEqual({ ok: true });
-    expect(state.itemLevels.get(SWORD)).toEqual([2]);
+    expect(state.itemLevels.get(SWORD)).toEqual([{ level: 2, exp: 0 }]);
+  });
+
+  it('장비 경험치 보존(Storage_Add `0x40dc0a` 아이템·레벨·경험치): 풀면 Exp 그대로 창고에, 다시 끼면 그 Exp 로', () => {
+    const state = freshState();
+    // 곽가 무명옷 Exp 7 상황: 장수가 Exp 7 인 방어구를 낀 채로 해제.
+    grantItem(state, LEATHER_ARMOR, 1);
+    expect(equipItem(state, 0, LEATHER_ARMOR)).toEqual({ ok: true });
+    state.personEquip.set(0, { ...effectiveEquip(state, 0), armorExp: 7 });
+    expect(unequipItem(state, 0, 'armor')).toEqual({ ok: true });
+    expect(state.itemLevels.get(LEATHER_ARMOR)).toEqual([{ level: 1, exp: 7 }]);
+    // 같은 아이템 Exp0 사본이 하나 더 있어도, 고른 줄(레벨·경험치)의 사본을 꺼낸다.
+    grantItem(state, LEATHER_ARMOR, 1);
+    const before = bagCount(state, LEATHER_ARMOR); // 조조 마스터 기본 방어구도 가죽갑옷일 수 있어 개수는 상대값으로 본다
+    expect(equipItem(state, 0, LEATHER_ARMOR, 1, 7)).toEqual({ ok: true });
+    expect(effectiveEquip(state, 0).armorExp).toBe(7);
+    expect(bagCount(state, LEATHER_ARMOR)).toBe(before - 1);
+    expect(state.itemLevels.get(LEATHER_ARMOR)).toBeUndefined();
+    // 다른 사본으로 바꿔 끼면 끼던 것(Exp 7)이 창고로 돌아간다.
+    expect(equipItem(state, 0, LEATHER_ARMOR, 1, 0)).toEqual({ ok: true });
+    expect(effectiveEquip(state, 0).armorExp).toBe(0);
+    expect(state.itemLevels.get(LEATHER_ARMOR)).toEqual([{ level: 1, exp: 7 }]);
+  });
+
+  it('레벨·경험치를 주지 않고 끼면 가장 높은 레벨·경험치 사본을 꺼낸다', () => {
+    const state = freshState();
+    grantItem(state, SWORD, 1, 2, 30);
+    grantItem(state, SWORD, 1, 2, 50);
+    grantItem(state, SWORD, 1);
+    expect(equipItem(state, 0, SWORD)).toEqual({ ok: true });
+    expect(effectiveEquip(state, 0)).toMatchObject({ weaponId: SWORD, weaponLevel: 2, weaponExp: 50 });
+  });
+
+  it('동료 이탈(0x3b 모드 0xFF, `0x40c798`~`0x40c822`): 장비가 레벨·경험치 그대로 창고로', () => {
+    const state = freshState();
+    state.partyMembers.add(0);
+    grantItem(state, SWORD, 1, 3, 40);
+    expect(equipItem(state, 0, SWORD)).toEqual({ ok: true });
+    state.joinParty(0, 0xff, 0);
+    expect(bagCount(state, SWORD)).toBe(1);
+    expect(state.itemLevels.get(SWORD)).toEqual([{ level: 3, exp: 40 }]);
   });
 });

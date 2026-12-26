@@ -6,7 +6,7 @@
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import type { Item } from '../../data/master.js';
 import { isUniqueType, itemPowerAtLevel } from '../../battle/items.js';
-import { bagLevels, effectiveEquip, personClassId } from '../../town/inventory.js';
+import { bagCopies, effectiveEquip, personClassId } from '../../town/inventory.js';
 import { itemKind } from '../../town/items.js';
 import { CLASS_NAMES, rosterIds } from '../../town/personSheet.js';
 import { itemAttrName, itemEfficacyName, itemSubEffectText } from '../../town/shop.js';
@@ -157,7 +157,7 @@ export function ownedWeaponRows(state: GameState): OwnedWeaponRow[] {
     if (!item) continue;
     const k = itemKind(item);
     if (k !== 'weapon' && k !== 'armor' && k !== 'aux') continue;
-    for (const lv of bagLevels(state, id)) push(id, '', lv, 0);
+    for (const c of bagCopies(state, id)) push(id, '', c.level, c.exp);
   }
   return out;
 }

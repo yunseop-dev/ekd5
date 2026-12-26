@@ -260,7 +260,7 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
         qty = n;
       }
       if (!(await confirmBox(host.stage, '매각', `${item.name}  ${unit * qty}\n매각해도 좋습니까?`))) return;
-      const r = sellItem(state, row.itemId, qty, row.level);
+      const r = sellItem(state, row.itemId, qty, row.level, row.exp);
       if (!r.ok) await alertBox(host.stage, '매각', r.reason ?? '매각할 수 없습니다.');
       refresh();
     };

@@ -9,8 +9,8 @@ import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
-import { PickMode, noPickCandidateMessage, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
+import { TacticEffect, mpCost, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
+import { PickMode, noPickCandidateMessage, pickCellsWithSelf, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
@@ -3291,7 +3291,9 @@ export class PixiRenderer implements SceneRenderer {
     const tactic = s.getTactics()[tacticId];
     this.closeBattleMenu();
     const g = s.grid;
-    const cells = g && tactic ? attackCells(tactic.rangePattern, u.x, u.y, g.w, g.h) : [];
+    const patternCells = g && tactic ? attackCells(tactic.rangePattern, u.x, u.y, g.w, g.h) : [];
+    // 아군 대상 책략(모드 3: 회복·상승·회귀)은 자기 칸도 고를 수 있다(`0x4573eb` → `0x438726` 플래그 비트 0 → `0x439ba4`).
+    const cells = tactic && tacticFiltersByFaction(tacticId) ? pickCellsWithSelf(tacticPicksAllies(tactic), u, patternCells) : patternCells;
     if (tactic && tacticFiltersByFaction(tacticId)) {
       // 범위 안에 고를 수 있는 편의 부대가 없으면 범위를 그리지 않고 문구 뒤 책략 창으로(`0x457450`~`0x457487`).
       const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
@@ -3350,7 +3352,7 @@ export class PixiRenderer implements SceneRenderer {
     const u = s.units[ui.slot]!;
     this.closeBattleMenu();
     const g = s.grid;
-    const cells = g ? attackCells(1, u.x, u.y, g.w, g.h).concat([{ x: u.x, y: u.y }]) : [{ x: u.x, y: u.y }];
+    const cells = pickCellsWithSelf(pickModeTargetsAllies(PickMode.Item), u, g ? attackCells(1, u.x, u.y, g.w, g.h) : []);
     // 아군 고르기라 자기 칸이 늘 후보여서 실제로는 닿지 않지만, 원작 루틴 그대로 후보가 없으면 문구 뒤 도구 창으로(`0x457461`).
     const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
     const none = noPickCandidateMessage(pickModeTargetsAllies(PickMode.Item), u, inRange);

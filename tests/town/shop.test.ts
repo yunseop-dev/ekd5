@@ -8,6 +8,7 @@ import { buyPrice, sellPrice } from '../../src/town/items.js';
 import {
   battleRewardGold,
   battleRewardItemLevel,
+  itemGetStoredCopy,
   itemAttrName,
   itemEffectText,
   itemEfficacyName,
@@ -88,5 +89,17 @@ describe.skipIf(!hasDataDir)('town/shop (실제 DATA.E5)', () => {
     expect(itemSubEffectText(master.items[89]!)).toBe('ALL'); // 회복의 복숭아 255
     expect(itemEfficacyName(master.items[53]!)).toBe('공격 방어 보조');
     expect(itemSubEffectText(master.items[53]!)).toBe('+10%');
+  });
+  it('ITEM_GET 창고 레벨·경험치(`0x416912`~`0x416ab7`): 태그73=0 이면 동료 기준 레벨로 자동, 상한이면 경험치 0xFF', () => {
+    const phoenix = master.items[52]!; // 봉황깃옷(종류 17, 고유 방어구)
+    const sword = master.items[1]!; // 대검(종류 0, 일반 무기)
+    expect(itemGetStoredCopy(phoenix, 16, 0)).toEqual({ level: 5, exp: 0 });
+    expect(itemGetStoredCopy(phoenix, 40, 0)).toEqual({ level: 9, exp: 0xff });
+    expect(itemGetStoredCopy(phoenix, 16, 0xffff)).toEqual({ level: 5, exp: 0 });
+    expect(itemGetStoredCopy(sword, 16, 0)).toEqual({ level: 2, exp: 0 }); // (16 mod 12) >> 2 + 1
+    expect(itemGetStoredCopy(sword, 36, 0)).toEqual({ level: 3, exp: 0xff });
+    expect(itemGetStoredCopy(sword, 5, 2)).toEqual({ level: 2, exp: 0 }); // 지정 레벨
+    expect(itemGetStoredCopy(sword, 5, 7)).toEqual({ level: 3, exp: 0xff }); // 지정해도 상한으로 자른다
+    expect(itemGetStoredCopy(master.items[87]!, 30, 0)).toEqual({ level: 1, exp: 0 }); // 소모품
   });
 });
