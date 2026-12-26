@@ -229,6 +229,34 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     expect([sou.status, enemy.status]).toEqual([UnitStatus.Dead, UnitStatus.Dead]);
   });
 
+  it('UNIT_STORY_EXIT(0x1b, `0x416055`) (장수, 0) 뒤 0x53 퇴장은 퇴각 대사를 건너뛴다 — S_10 전위 전사(`0x3b9c` 대사 → 0x1b → 0x53)', async () => {
+    const { state, session } = await prepareBattle('S_01.EEX');
+    const sou = session.unitOfPerson(0)!;
+    const withdraw: Trigger = { at: 0, label: null, conds: [], body: [[0, 0x53, [[44, 0], [2, 0], [4, 0], [4, 0], [4, 0], [4, 0], [3, 0xffff], [38, 1]]]] };
+    // +0x20 을 끈다(둘째 인자 tag39 = 0) → executor 기본 분기가 battleMiscOps 로 보낸다.
+    const r1 = new FakeRenderer();
+    await runSection([{ at: 0, label: null, conds: [], body: [[0, 0x1b, [[2, 0], [39, 0]]]] }], { state, renderer: r1 });
+    expect(state.unimplemented.has(0x1b)).toBe(false);
+    expect(sou.retreatLine).toBe(false);
+    const r2 = new FakeRenderer();
+    await runSection([withdraw], { state, renderer: r2 });
+    expect(r2.calls.map(brief)).not.toContain('talk0');
+    expect(r2.calls.map(brief)).toContain('se22');
+    expect(sou.status).toBe(UnitStatus.Dead);
+  });
+
+  it('UNIT_STORY_EXIT 둘째 인자 ≠ 0 이면 +0x20 을 다시 켜 퇴각 대사가 나온다. 퇴각 대사가 없는 장수(≥ 26, 조안민 30)는 원래 나오지 않는다', async () => {
+    const { state, session } = await prepareBattle('S_01.EEX');
+    const sou = session.unitOfPerson(0)!;
+    await runSection([{ at: 0, label: null, conds: [], body: [[0, 0x1b, [[2, 0], [39, 0]]], [1, 0x1b, [[2, 0], [39, 1]]]] }], { state, renderer: new FakeRenderer() });
+    expect(sou.retreatLine).toBe(true);
+    sou.hp = 0;
+    const r = new FakeRenderer();
+    await withdrawZeroHpWithFx(state, r);
+    expect(r.calls.map(brief)).toContain('talk0');
+    expect(retreatLineImsgIndex(30)).toBeNull();
+  });
+
   it('필살: 필살 대사(조조 = IMSG[700]) → 화면 맞춤 → SE33 → 준비 그림 하얗게. 필살이 아니면 화면 맞춤만', async () => {
     const { state, session } = await prepareBattle('S_01.EEX');
     const sou = session.unitOfPerson(0)!;

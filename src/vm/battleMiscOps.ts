@@ -150,10 +150,20 @@ export function mapObject2(s: BattleSession, kind: number, action: number, terra
  */
 export async function execBattleMiscOp(op: number, args: Arg[], state: GameState, r: SceneRenderer): Promise<boolean> {
   const a = (i: number) => val(args[i]);
-  const handled = [0x51, 0x55, 0x58, 0x5a, 0x5b, 0x5d, 0x6a];
+  const handled = [0x1b, 0x51, 0x55, 0x58, 0x5a, 0x5b, 0x5d, 0x6a];
   if (!handled.includes(op)) return false;
   const s = state.battle;
   switch (op) {
+    case 0x1b: {
+      // UNIT_STORY_EXIT(장수, 켬 tag39)(디스패처 표 0x4134ff[0x1b] → `0x416055`): 전투 중일 때만(`0x40bd02`) 그 장수의
+      // 유닛(`0x479ccc`) +0x20 = (켬 ≠ 0)(`0x41b1c0`). +0x20 은 배치 때 1(`0x4447b3`)이고, 공용 퇴장 `0x4438a5` 모드 0 이
+      // 이 값이 0 이면 퇴각 대사(`0x443ad0`)를 건너뛴다. S_10 전위 전사(TALK → 0x1b (16, 0) → 0x53)가 이 형태 —
+      // 스크립트 대사 뒤에 「주공―! 죄송합니다―!」가 또 나오지 않는다. 전투 밖에서는 아무것도 하지 않는다.
+      if (!s) return true;
+      const u = s.unitOfPerson(a(0));
+      if (u) u.retreatLine = a(1) !== 0;
+      return true;
+    }
     case 0x5a:
       // BATTLE_START_BANNER(`0x44db19`): 맵 뷰(0x4be9c8)를 어둡게 훑은 뒤 큰 글자 「작전개시」(문자열 `0x498a04`)를 20틱.
       // 모델 변화 없음. 정정(영상 693 s): 예전엔 IMSG 250+k 「OO 전투」를 이 배너 글자로 썼지만, 원작 배너 글자는 늘

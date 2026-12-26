@@ -4,7 +4,7 @@
 // 퇴장 — 공용 루틴 `0x4438a5(a, b)`(맵 위 유닛만):
 //   a ≠ 0(전투 중 0x31 = 이야기상 퇴장, `0x45c7b0(장수, 1, 0)`): 칸이 화면 밖이면 옮김(`0x456ef0`) → SE06 + 앞모습 4틱 →
 //     SE17 + UNIT_SPC 0 을 아래부터 지워 가며 12틱(`0x443b0b(1)`).
-//   a = 0: 아군(진영 0)이고 장수 < 26 이고 유닛 +0x20 이 켜져 있으면 먼저 퇴각 대사 IMSG[650 + 장수](`0x443ad0`, 전투 대사).
+//   a = 0: 아군(진영 0)이고 장수 < 26 이고 유닛 +0x20(BattleUnit.retreatLine, 0x1b 가 끈다)이 켜져 있으면 먼저 퇴각 대사 IMSG[650 + 장수](`0x443ad0`, 전투 대사).
 //     b ≠ 0(0x53 마지막 인자 1): 칸을 화면 가운데로(`0x45701f`) → 지친 모습 깜빡임 → SE22 + 하얗게 → 사라짐(`0x443b0b(2)`).
 //     b = 0(HP 0 일괄 퇴장 0x54·행동 뒤 `0x44ec5a`, 0x53 마지막 인자 0, 제한 턴): 화면 밖이면 옮김 → SE16 → 깜빡 2번(`0x443b0b(0)`).
 //   그 뒤 칸에서 지우고 상태 3, 상태이상 0.
@@ -55,8 +55,9 @@ export async function withdrawWithFx(state: GameState, r: SceneRenderer, s: Batt
       r.playSe(17, 1);
       await r.battleUnitFx?.({ kind: 'withdrawSink', slot: u.slot });
     } else {
-      // 퇴각 대사(`0x443ad0`): 유닛 +0x20(배치 때 켜지고 0x31 이 끈다) — 이 구현은 늘 켜진 것으로 본다 [추정].
-      const idx = u.faction === Faction.Player ? retreatLineImsgIndex(u.personId) : null;
+      // 퇴각 대사(`0x443ad0`): 유닛 +0x20 ≠ 0(`0x4452a0`) 이고 진영 0(`0x4420b5`) 일 때만. +0x20 은 배치 때 켜지고
+      // (`0x4447b3`) UNIT_STORY_EXIT(0x1b, `0x416055`)가 끈다 — BattleUnit.retreatLine(없으면 켜짐).
+      const idx = u.faction === Faction.Player && u.retreatLine !== false ? retreatLineImsgIndex(u.personId) : null;
       const line = idx === null ? null : imsgLine(state, idx);
       if (line) await battleTalk(state, r, u.personId, state.personName(u.personId), line);
       if (how.center) {

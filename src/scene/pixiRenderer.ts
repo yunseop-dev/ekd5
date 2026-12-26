@@ -9,7 +9,7 @@ import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
+import { TacticEffect, mpCost, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
 import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
@@ -2957,20 +2957,27 @@ export class PixiRenderer implements SceneRenderer {
       }
     } else if (ui.mode === 'tactic-target') {
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
-      if (!inRange) {
+      const tactic = s.getTactics()[ui.tacticId!];
+      if (tactic && tacticFiltersByFaction(ui.tacticId!)) {
+        // 대상 고르기 루프(`0x45731d`): 범위 밖·편이 다른 유닛은 SE02 + 띠 문구 뒤 계속 고르고, 범위 안 빈 칸은 무시한다.
+        const pick = tacticPickCell(tactic, s.units[ui.slot!]!, s.unitAt(cell.x, cell.y), inRange);
+        if (pick.kind === 'ignore') return;
+        if (pick.kind === 'reject') {
+          this.playSe(2, 1);
+          void this.showTacticTargetMessage(pick.message, cell, 'tactic-target');
+          return;
+        }
+      } else if (!inRange) {
         this.backToBattleMenu();
         return;
       }
       // 고른 대상 칸 지형이 안 맞으면(`0x422aba`) 원작은 띠 문구만 보이고 MP·행동을 쓰지 않은 채 책략 창으로 돌아간다(`0x43fd67`).
-      const tactic = s.getTactics()[ui.tacticId!];
       const reject = tactic && s.unitAt(cell.x, cell.y) ? tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y)) : null;
       if (reject) {
-        void this.showParchment(reject, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
         this.battleRangeGfx.clear();
         ui.tacticId = null;
         ui.actionCells = null;
-        ui.mode = 'menu';
-        this.onBattleMenuMagic();
+        void this.showTacticTargetMessage(reject, cell, 'tactic-list');
         return;
       }
       void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
@@ -3189,6 +3196,35 @@ export class PixiRenderer implements SceneRenderer {
     this.updateBattleHud();
   }
 
+  /**
+   * 원작 띠 문구(`0x431c4c(2, …)`)는 다 보일 때까지 입력을 받지 않는다. 그동안 ui.mode 를 'busy' 로 두고, 끝나면
+   * 대상 고르기를 이어 가거나(next = 'tactic-target', `0x45731d` 루프) 책략 창으로 돌아간다(next = 'tactic-list', `0x43fd67`).
+   */
+  private async showTacticTargetMessage(message: string, cell: { x: number; y: number }, next: 'tactic-target' | 'tactic-list'): Promise<void> {
+    const ui = this.bp;
+    if (!ui) return;
+    ui.mode = 'busy';
+    await this.showParchment(message, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
+    if (this.bp !== ui || ui.mode !== 'busy') return;
+    if (next === 'tactic-target') {
+      ui.mode = 'tactic-target';
+      return;
+    }
+    ui.mode = 'menu';
+    this.onBattleMenuMagic();
+  }
+
+  /** 대상 고르기를 그만두면(오른쪽 클릭 → `0x45731d` 가 0xff) 처리기는 시전 없이 끝나고 책략 창이 다시 열린다(`0x43fda3` → `0x43fd67`). */
+  private backToTacticList(): void {
+    const ui = this.bp;
+    if (!ui) return;
+    this.battleRangeGfx.clear();
+    ui.tacticId = null;
+    ui.actionCells = null;
+    ui.mode = 'menu';
+    this.onBattleMenuMagic();
+  }
+
   /** 책략을 고르면 사정 범위(HITAREA, tactic.rangePattern)를 보여준다. */
   private onPickTactic(tacticId: number): void {
     const ui = this.bp;
@@ -3199,6 +3235,15 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     const g = s.grid;
     const cells = g && tactic ? attackCells(tactic.rangePattern, u.x, u.y, g.w, g.h) : [];
+    if (tactic && tacticFiltersByFaction(tacticId)) {
+      // 범위 안에 고를 수 있는 편의 부대가 없으면 범위를 그리지 않고 문구 뒤 책략 창으로(`0x457450`~`0x457487`).
+      const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
+      const none = tacticNoCandidateMessage(tactic, u, inRange);
+      if (none) {
+        void this.showTacticTargetMessage(none, { x: u.x, y: u.y }, 'tactic-list');
+        return;
+      }
+    }
     this.drawBattleRange(cells, 'tactic', { x: u.x, y: u.y });
     ui.mode = 'tactic-target';
     ui.tacticId = tacticId;
@@ -3462,7 +3507,9 @@ export class PixiRenderer implements SceneRenderer {
       return;
     }
     if (!ui || !s) return;
-    if (ui.mode === 'attack' || ui.mode === 'tactic-pick' || ui.mode === 'tactic-target' || ui.mode === 'item-pick' || ui.mode === 'item-target') {
+    if (ui.mode === 'tactic-target') {
+      this.backToTacticList();
+    } else if (ui.mode === 'attack' || ui.mode === 'tactic-pick' || ui.mode === 'item-pick' || ui.mode === 'item-target') {
       this.backToBattleMenu();
     } else if (ui.mode === 'menu' && ui.slot !== null && ui.origin) {
       // 이동 취소: 원래 자리·방향으로 되돌리고 다시 이동할 칸을 고르게 한다.

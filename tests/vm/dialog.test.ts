@@ -33,8 +33,19 @@ describe('paginateDialogBody(0x42fa65 Dialog_Show 페이지 넘김, 사용자 �
   it('화자 없음(4줄/페이지)', () => {
     expect(paginateDialogBody('한\n두\n세\n네\n다섯', 4)).toEqual(['한\n두\n세\n네', '다섯']);
   });
-  it('빈 본문은 빈 페이지 1장', () => {
-    expect(paginateDialogBody('', 3)).toEqual(['']);
+  it('빈 본문은 페이지가 없다 — 원작 페이지 루프는 첫 글자가 0 이면 기다리지 않고 끝난다(0x42ffd5·말풍선 0x42f833)', () => {
+    expect(paginateDialogBody('', 3)).toEqual([]);
+    expect(paginateDialogBody('', 4)).toEqual([]);
+  });
+
+  it('「\\n&」로 시작하는 TALK: 앞의 빈 블록(화자 없음)은 페이지 0장, 곽가 블록만 보인다(R_10 0x1d28, TALK 0x415a60)', () => {
+    const blocks = splitTalkBlocks('\n&곽가\n그러나\n&곽가\n지금은');
+    expect(blocks).toEqual([
+      { speakerName: '', body: '' },
+      { speakerName: '곽가', body: '그러나' },
+      { speakerName: '곽가', body: '지금은' },
+    ]);
+    expect(blocks.map((b) => paginateDialogBody(b.body, b.speakerName ? 3 : 4).length)).toEqual([0, 1, 1]);
   });
 
   it('끝의 줄바꿈은 빈 쪽을 만들지 않는다(R_02 병사 대사, 영상 1257 s)', () => {
@@ -49,6 +60,20 @@ describe.skipIf(!hasDataDir)('실제 R_01.EEX 「황제 폐위」 대사(사용�
     it.skip(skipReason(), () => {});
     return;
   }
+
+  it('R_10 0x1d28 「\\n&곽가…」 TALK 는 빈 페이지 없이 곽가 대사 두 블록(각 1쪽)으로 나온다', () => {
+    const buf = readFileSync(`${DATA_DIR}/R_10.EEX`);
+    const d = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    const offs = sections(d);
+    const triggers: Trigger[] = offs.flatMap((off, i) => section(d, off, i + 1 < offs.length ? offs[i + 1]! : d.length, true));
+    const talk = triggers.flatMap((t) => t.body).find((instr) => instr[0] === 0x1d28 && instr[1] === 0x14);
+    expect(talk).toBeDefined();
+    const raw = (talk![2][0] as [number, string])[1];
+    expect(raw.startsWith('\n&곽가')).toBe(true);
+    const pages = splitTalkBlocks(raw).map((b) => paginateDialogBody(b.body, b.speakerName ? 3 : 4));
+    expect(pages.map((p) => p.length)).toEqual([0, 1, 1]);
+    expect(pages.flat().every((p) => p.length > 0)).toBe(true);
+  });
 
   it('조조 대사가 6줄 — 지금까지는 한 번에 다 나와 창을 넘쳤다. 3줄씩 2페이지로 나뉜다', () => {
     const buf = readFileSync(`${DATA_DIR}/R_01.EEX`);

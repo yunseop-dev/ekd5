@@ -204,6 +204,11 @@ export interface BattleUnit {
    * 계산식 Person_CalcGrowth(`0x408dbd`, (L−1) × g)로 그때그때 구한다. 병과가 바뀌면 rebaseGrowth 로 다시 잡는다.
    */
   growthAnchor?: GrowthAnchor;
+  /**
+   * 유닛 +0x20: 공용 퇴장 `0x4438a5` 모드 0 의 퇴각 대사(`0x443ad0`) 허용. 배치 때 켜지고(`0x4447b3`), UNIT_STORY_EXIT
+   * (0x1b, `0x416055`)가 둘째 인자로 켜고 끈다. 없으면 켜짐.
+   */
+  retreatLine?: boolean;
 }
 
 /** 능력치 7종(공격·방어·정신·순발·사기·HP·MP) 누적 성장량. */

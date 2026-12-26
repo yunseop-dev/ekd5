@@ -184,6 +184,8 @@ describe('전투 조건(합성 세션)', () => {
     expect(await ev(I(0x25, [[2, UNIT_REF_ANY_ALLY], [4, 2], [4, 2]]))).toBe(true); // 조조 칸
     expect(await ev(I(0x25, [[2, UNIT_REF_ANY_ALLY], [4, 4], [4, 2]]))).toBe(false); // 적 칸
     expect(await ev(I(0x25, [[2, UNIT_REF_ANY_ALLY], [4, 3], [4, 2]]))).toBe(false); // 숨김 아군은 맵에 없음
+    // 0x401 은 `0x45d36a` 에서 `0x406a90`(슬롯 < 35)만 본다 → 우군(슬롯 15~34, 예 S_09 헌제)도 숨은 아이템 칸 조건을 연다.
+    expect(await ev(I(0x25, [[2, UNIT_REF_ANY_ALLY], [4, 6], [4, 6]]))).toBe(true); // 우군 유비(슬롯 15) 칸
     expect(await ev(I(0x26, [[2, 32], [4, 5], [4, 5], [4, 7], [4, 7]]))).toBe(true);
     expect(await ev(I(0x26, [[2, 32], [4, 0], [4, 0], [4, 3], [4, 3]]))).toBe(false);
 

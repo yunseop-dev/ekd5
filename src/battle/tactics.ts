@@ -86,6 +86,52 @@ export function tacticTargetTerrainReject(effectType: number, terrain: number | 
   return terrainAllowsTarget(effectType, terrain) ? null : MSG_TACTIC_TERRAIN;
 }
 
+// ---- 플레이어 대상 고르기(`0x45731d`, 처리기가 모드 2 = 적 / 3 = 아군으로 부른다) ----
+// 피해 `0x4257d6`·팔진도 `0x426574`·청룡 `0x427536`·하강(`0x4259f3`/`0x425be1` 인자 0)은 모드 2, 상승(인자 1)·회복
+// `0x425e25`·회귀 `0x425ff8` 은 모드 3 — 책략 표 0x0C(targetFaction 0 적 / 1 아군)와 같다. 이 함수를 부르지 않는 처리기
+// (14·58~63·66·67)는 tacticFiltersByFaction 이 false 인 것과 같다.
+// 후보 표시 `0x438726` → `0x439ba4` 는 사정 범위 칸을 지형·점유와 상관없이 모두 표시 격자(0x4b92b0+0x12c0)에 넣고,
+// 같은 칸의 유닛 가운데 HP(+0x10) > 0 이고 편(`0x406a90`)이 모드에 맞는 것만 후보 목록에 넣는다.
+
+export const MSG_TACTIC_NO_ALLY_IN_RANGE = '범위내에 아군 부대가 없습니다.'; // 0x498b54
+export const MSG_TACTIC_NO_ENEMY_IN_RANGE = '범위내에 적군 부대가 없습니다.'; // 0x498b74
+export const MSG_TACTIC_TARGET_IS_ENEMY = '적군 부대입니다.'; // 0x498b94
+export const MSG_TACTIC_TARGET_IS_ALLY = '아군 부대는 공격할 수 없습니다.'; // 0x498ba8
+export const MSG_TACTIC_OUT_OF_RANGE = '범위내가 아닙니다.'; // 0x498bc8
+
+/** 대상 고르기 모드가 아군(모드 3)인가. */
+export function tacticPicksAllies(tactic: Tactic): boolean {
+  return tactic.targetFaction === 1;
+}
+
+/**
+ * 후보가 하나도 없으면(`0x438726` 결과 0xff) 원작은 범위를 그리지 않고 문구만 띄운 뒤 0xff 를 돌려준다(`0x457461`~`0x457487`)
+ * → 처리기는 시전하지 않고 책략 창으로 돌아간다. 후보가 있으면 null.
+ */
+export function tacticNoCandidateMessage(tactic: Tactic, caster: BattleUnit, unitsInRange: readonly BattleUnit[]): string | null {
+  const allies = tacticPicksAllies(tactic);
+  const any = unitsInRange.some((u) => u.hp > 0 && (isAllySide(u.slot) === isAllySide(caster.slot)) === allies);
+  if (any) return null;
+  return allies ? MSG_TACTIC_NO_ALLY_IN_RANGE : MSG_TACTIC_NO_ENEMY_IN_RANGE;
+}
+
+export type TacticPick = { kind: 'ok' } | { kind: 'ignore' } | { kind: 'reject'; message: string };
+
+/**
+ * 대상 고르기 루프(`0x4574f2`~`0x457682`)에서 클릭 한 번의 결과:
+ * - 표시 격자 밖 → SE02 + 「범위내가 아닙니다.」, 계속 고른다(`0x457665`).
+ * - 표시 칸이지만 유닛이 없음 → 아무 일 없이 계속 고른다(`0x457599` → `0x457663`).
+ * - 유닛의 편이 모드와 다름 → SE02 + 「적군 부대입니다.」(모드 3) / 「아군 부대는 공격할 수 없습니다.」(모드 2), 계속 고른다.
+ * - 그 밖 → 그 유닛으로 확정.
+ */
+export function tacticPickCell(tactic: Tactic, caster: BattleUnit, target: BattleUnit | null, inRange: boolean): TacticPick {
+  if (!inRange) return { kind: 'reject', message: MSG_TACTIC_OUT_OF_RANGE };
+  if (!target) return { kind: 'ignore' };
+  const sameSide = isAllySide(caster.slot) === isAllySide(target.slot);
+  if (tacticPicksAllies(tactic)) return sameSide ? { kind: 'ok' } : { kind: 'reject', message: MSG_TACTIC_TARGET_IS_ENEMY };
+  return sameSide ? { kind: 'reject', message: MSG_TACTIC_TARGET_IS_ALLY } : { kind: 'ok' };
+}
+
 /** 사신 책략(64~67 청룡·주작·현무·백호) 전용 보옥·날씨 조건. */
 function dragonGateOk(id: number, weatherKind: number, casterEquip: Equipment): boolean {
   if (id === 64) return hasEquipEffect(0x32, casterEquip) && weatherKind >= 2; // 청룡: 보옥 + 악천후
