@@ -10,7 +10,10 @@
 import { UnitStatus } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
 import type { SceneRenderer, TutorialDemo } from '../scene/renderer.js';
+import { UNIT_REF_ANY } from '../battle/session.js';
 import { execBattleFxOp } from './battleFx.js';
+import { splitTalkBlocks } from './dialog.js';
+import { resolveUnitRef } from './unitRefs.js';
 import type { GameState } from './state.js';
 
 const NONE = 0xffff;
@@ -28,22 +31,56 @@ function onMapUnit(state: GameState, personId: number) {
 }
 
 /**
- * 대사 한 블록(`0x45b63d`). 전투 중이고 화자 유닛이 맵 위에 있으면 먼저 그 칸을 화면 가운데로 옮긴다.
- * 전투가 아니면 그냥 대사창(마을 TALK 와 같다).
+ * 대사 한 블록(`0x45b63d`). 전투 중이고 화자가 있으면 슬롯 0~114 에서 그 장수의 **첫** 유닛을 찾아, 그 유닛이 맵 위(상태 2)일 때만
+ * 그 칸을 화면 가운데로 옮기고 대사창을 띄운다. 유닛이 없거나(출진하지 않은 장수) 맵 위가 아니면(숨음·퇴각·사망) 그 블록은 **건너뛴다**
+ * (`0x45b69e`~`0x45b6b8` → `0x45b751`, 대사창 `0x42fa65` 를 부르지 않음). 화자 없는 블록(0xFFFF)이나 전투가 아니면 그냥 대사창.
+ * 예전에는 전투 중에도 화자가 없는 블록을 그대로 띄워, S_19 매복 대사에 출진하지 않은 이전·우금이 말했다.
  */
 export async function battleTalk(state: GameState, r: SceneRenderer, speakerId: number | undefined, name: string, body: string): Promise<void> {
   if (state.battle && speakerId !== undefined) {
-    const u = onMapUnit(state, speakerId);
-    if (u) await r.battleScrollTo(u.x, u.y);
+    const u = state.battle.units.find((v) => v.personId === speakerId);
+    if (!u || u.status !== UnitStatus.OnMap) return;
+    await r.battleScrollTo(u.x, u.y);
   }
   await r.showDialog(speakerId, name, body);
+}
+
+/**
+ * TALK(0x14, `0x415a60`) 한 번. 블록마다 화자를 정한다:
+ * - 「&이름」: 이름으로 찾은 장수(`0x421470`).
+ * - 전투 중 「&」 바로 뒤가 줄바꿈: 조건이 맞춘 유닛의 장수(`0x45800b`, 없으면 화자 없음).
+ * - 전투 중 「&」 뒤가 숫자(최대 2자리): 그 슬롯의 유닛(`0x4820b0`). 그 유닛이 맵 위가 아니면 **TALK 전체를 그만둔다**(`0x415bd7`, 반환 1).
+ * 그다음 battleTalk(화자가 맵에 없으면 그 블록만 건너뜀).
+ */
+export async function execTalk(state: GameState, r: SceneRenderer, raw: string): Promise<void> {
+  const blocks = splitTalkBlocks(raw);
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i]!;
+    const amp = i > 0 || raw.startsWith('&');
+    let id = state.findPersonByName(blk.speakerName);
+    let name = blk.speakerName;
+    const session = state.battle;
+    if (session && amp && blk.speakerName === '') {
+      id = resolveUnitRef(session, UNIT_REF_ANY) ?? undefined;
+      name = id === undefined ? '' : state.personName(id);
+    } else if (session && amp && /^[0-9]/.test(blk.speakerName)) {
+      const digits = /^[0-9]{1,2}/.exec(blk.speakerName)![0];
+      const u = session.units[Number(digits)];
+      if (!u || u.status !== UnitStatus.OnMap) return;
+      id = u.personId;
+      name = state.personName(id);
+    }
+    await battleTalk(state, r, id, name, blk.body);
+  }
 }
 
 /** TALK_TO(0x15) `0x415d10` → `0x45b757`. */
 export async function execTalkTo(state: GameState, r: SceneRenderer, a: number, b: number, body: string): Promise<void> {
   if (!state.battle || b === NONE) return;
   const speaker = onMapUnit(state, a) ? a : b;
-  await battleTalk(state, r, speaker, state.personName(speaker), body);
+  const u = onMapUnit(state, speaker);
+  if (u) await r.battleScrollTo(u.x, u.y); // 둘 다 맵에 없어도 화자 B 로 대사창은 띄운다(TALK 의 `0x45b63d` 와 다르다)
+  await r.showDialog(speaker, state.personName(speaker), body);
 }
 
 // ---- TUTORIAL(0x10) ----
