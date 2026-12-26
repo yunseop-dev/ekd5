@@ -10,7 +10,7 @@ import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
 import { TacticEffect, mpCost, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
-import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
+import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
@@ -3546,7 +3546,7 @@ export class PixiRenderer implements SceneRenderer {
           // 사람 조작(AI 7)」 유닛을 세어 0 이면 턴 종료와 같은 확인 상자 「전부대의 명령을 종료하겠습니까?」(문자열 `0x498950`,
           // `0x431c4c(1, …)`)를 띄우고 그 답을 루프 종료 여부로 쓴다. 바로 끝내지 않는다 — 아니오면 아군 차례가 이어진다.
           // 환경설정(KANKYOU)에 이를 바꾸는 항목은 없다. 예전에는 확인 없이 바로 끝냈다.
-          if (session.controllableUnits().every((u) => !isAllySide(u.slot) || (u.ailments & Ailment.Confusion) !== 0)) this.openBattleConfirm();
+          if (session.remainingCommandableAllies().length === 0) this.openBattleConfirm();
           continue;
         }
         if (ui.endRequested) break;

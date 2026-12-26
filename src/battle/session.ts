@@ -14,6 +14,7 @@ import { Rng } from './rng.js';
 import { baseLevel, effectiveMovePower, initUnit, unitGrowth, unitGrowth7, unitLevel } from './stats.js';
 import {
   ALLY_NPC_SLOT_END,
+  Ailment,
   type BattleSetup,
   type BattleUnit,
   type DeployRecord,
@@ -440,6 +441,15 @@ export class BattleSession {
   /** 플레이어가 조작할 수 있는(맵 위, AI 7, 행동 전) 유닛. */
   controllableUnits(): BattleUnit[] {
     return this.units.filter((u) => u.status === UnitStatus.OnMap && u.aiMode === 7 && !u.actionDone);
+  }
+
+  /**
+   * 행동 뒤 「전부대의 명령을 종료하겠습니까?」를 띄울지 셀 때의 남은 유닛(`0x450677~0x450701`): 슬롯 0~34(아군측) 중
+   * 행동 안 함(+0xd & 2 = 0) · 혼란 아님(+0x1e & 8 = 0) · 맵 위(+0xc = 2) · 사람 조작(AI 7). 0 개면 확인 상자를 띄운다.
+   * 혼란 유닛은 고를 수 없으므로 세지 않는다. 페이즈 시작 검사(`0x450168~0x4501e3`)는 혼란을 보지 않는다(controllableUnits).
+   */
+  remainingCommandableAllies(): BattleUnit[] {
+    return this.controllableUnits().filter((u) => isAllySide(u.slot) && (u.ailments & Ailment.Confusion) === 0);
   }
 
   // ---- 이동 ----
