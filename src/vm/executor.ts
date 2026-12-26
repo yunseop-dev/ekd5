@@ -18,8 +18,7 @@ import { rememberActor } from './unitRefs.js';
 import { resolvePersonMoveTarget } from './personMove.js';
 import { turnStartWeather } from '../battle/weather.js';
 import { evalCond, showChoiceAndStore } from './cond.js';
-import { splitTalkBlocks } from './dialog.js';
-import { battleTalk, execTalkTo, runTutorial } from './battleTalk.js';
+import { execTalk, execTalkTo, runTutorial } from './battleTalk.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
 import { grantItem } from '../town/inventory.js';
@@ -201,11 +200,8 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
   const s = (i: number) => tagStr(args[i]!);
   switch (op) {
     case 0x14: {
-      // TALK — 전투 중이면 블록마다 화자 유닛 칸을 화면 가운데로 옮긴 뒤 대사창(`0x45b63d`, battleTalk.ts).
-      for (const blk of splitTalkBlocks(s(0))) {
-        const id = state.findPersonByName(blk.speakerName);
-        await battleTalk(state, renderer, id, blk.speakerName, blk.body);
-      }
+      // TALK — 전투 중이면 블록마다 화자 유닛 칸을 화면 가운데로 옮긴 뒤 대사창, 화자가 맵에 없으면 그 블록은 건너뜀(`0x45b63d`, battleTalk.ts).
+      await execTalk(state, renderer, s(0));
       break;
     }
     case 0x15:

@@ -1,8 +1,8 @@
 // TALK_TO(0x15, `0x415d10` → `0x45b757`) 화자 고르기와 전투 중 TALK 의 화면 이동(`0x45b63d`). 합성 세션, 데이터 없이.
 import { describe, expect, it } from 'vitest';
 import { BattleSession } from '../../src/battle/session.js';
-import { type DeployRecord, Faction, emptyDeployRecord } from '../../src/battle/types.js';
-import { battleTalk, execTalkTo } from '../../src/vm/battleTalk.js';
+import { type DeployRecord, Faction, UnitStatus, emptyDeployRecord } from '../../src/battle/types.js';
+import { battleTalk, execTalk, execTalkTo } from '../../src/vm/battleTalk.js';
 import { GameState } from '../../src/vm/state.js';
 import { FakeRenderer } from './fakeRenderer.js';
 
@@ -71,5 +71,45 @@ describe('전투 중 TALK 블록(0x45b63d)', () => {
     const town = setup(false);
     await battleTalk(town.state, town.r, 0, '조조', '가자');
     expect(town.r.calls.map((c) => c.method)).toEqual(['showDialog']);
+  });
+});
+
+describe('전투 중 TALK(0x14, `0x415a60`) — 화자가 맵에 없을 때', () => {
+  /** 장수 0 조조(맵 위), 1 하후돈(맵 위), 2 이전(출진 안 함), 3 우금(숨은 유닛). */
+  function withNames() {
+    const t = setup();
+    const p = (name: string) => ({ name }) as never;
+    t.state.loadPersons([p('조조'), p('하후돈'), p('이전'), p('우금')]);
+    return t;
+  }
+
+  it('출진하지 않은 장수의 블록은 건너뛰고 나머지 블록은 그대로 띄운다(S_19 매복 대사의 이전·우금)', async () => {
+    const { state, r } = withNames();
+    await execTalk(state, r, '&하후돈\n가자!\n&이전\n나갈 때인가.\n&조조\n좋다.');
+    expect(r.calls.filter((c) => c.method === 'showDialog').map((c) => c.args[1])).toEqual(['하후돈', '조조']);
+  });
+
+  it('유닛은 있지만 맵 위가 아니면(숨음) 그 블록도 건너뛴다', async () => {
+    const { state, r } = withNames();
+    const u = state.battle!.unitOfPerson(1)!;
+    u.status = UnitStatus.Waiting;
+    await execTalk(state, r, '&하후돈\n가자!\n&조조\n좋다.');
+    expect(r.calls.filter((c) => c.method === 'showDialog').map((c) => c.args[1])).toEqual(['조조']);
+  });
+
+  it('「&숫자」(슬롯) 화자가 맵 위가 아니면 TALK 전체를 그만둔다(`0x415bd7`)', async () => {
+    const { state, r } = withNames();
+    await execTalk(state, r, '&1\n먼저.\n&조조\n뒤.');
+    expect(r.calls.filter((c) => c.method === 'showDialog').map((c) => c.args[1])).toEqual(['하후돈', '조조']);
+    const b = withNames();
+    await execTalk(b.state, b.r, '&7\n없음.\n&조조\n뒤.');
+    expect(b.r.calls.filter((c) => c.method === 'showDialog')).toEqual([]);
+  });
+
+  it('전투가 아니면 화자가 맵에 없어도 그대로 띄운다', async () => {
+    const t = setup(false);
+    t.state.loadPersons([{ name: '조조' } as never, { name: '이전' } as never]);
+    await execTalk(t.state, t.r, '&이전\n안녕.');
+    expect(t.r.calls.filter((c) => c.method === 'showDialog').map((c) => c.args[1])).toEqual(['이전']);
   });
 });

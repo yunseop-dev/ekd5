@@ -268,10 +268,11 @@ describe('runAiPhase(AI 페이즈 실행 조립)', () => {
     expect(enemy.actionDone).toBe(true); // 혼란도 "행동"으로 처리해 끝낸다(wait).
   });
 
-  it('공격 불가 병과(attackRange 11)가 책략을 쓰면 onTactic 훅이 결과+중심 칸과 함께 불린다(§1 AI 책략 연출 — 렌더러가 이 훅으로 MEFF 를 건다)', async () => {
-    // 병과 attackRange=11(공격 불가 패턴, attackRange.ts PATTERNS[11]=[])로 둬서 AI가 공격이 아니라
-    // 책략을 고르게 만든다(이 병과는 공격 자체가 불가능하므로 bestAttackFromCells 는 항상 null).
-    const magicClass: Class = { move: 4, attackRange: 11, growth: [3, 3, 3, 3, 3, 5, 1], equip: new Array(18).fill(0) };
+  it('책사 계열이 책략을 쓰면 onTactic 훅이 결과+중심 칸과 함께 불린다(§1 AI 책략 연출 — 렌더러가 이 훅으로 MEFF 를 건다)', async () => {
+    // 책사 계열(family 8)은 공격 점수가 75 미만이면 0 이라(formula-notes 0.11) AI 가 공격이 아니라 책략을 고른다.
+    // 예전에는 공격 불가 병과(attackRange 11)를 썼지만, 원작 모드 1 은 「칠 수 있는 적」을 공격 범위 격자(`0x43c37a`)로 찾으므로
+    // (`0x43c8b9` → flags 8) 공격 범위가 없는 병과는 적을 못 찾고 제자리에 머문다 — 그래서 공격 범위 1 로 바꿨다.
+    const magicClass: Class = { move: 4, attackRange: 1, growth: [3, 3, 3, 3, 3, 5, 1], equip: new Array(18).fill(0) };
     const classes: Class[] = new Array(53).fill(null).map(() => CLASS);
     classes[24] = magicClass; // 책사 계열(family 8 = classId/3===8)
     const t = tactic({ effectType: 0, mpCost: 6, rangePattern: 13, areaPattern: 0, animation: 7, learnLevel: new Array(53).fill(0).map((_, i) => (i === 24 ? 1 : 0)) });
