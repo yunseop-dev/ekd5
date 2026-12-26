@@ -20,6 +20,7 @@ import { messageBox, openSaveDialog, type SaveDialogStore } from './saveDialog.j
 import { buildSortieRoster } from '../town/sortieModel.js';
 import type { TownScreenHost } from './town/host.js';
 import { openSortieScreen } from './town/sortieScreen.js';
+import { withTownInputBlocked } from './town/townInputGate.js';
 import { openBuyScreen, openSellScreen } from './town/shopScreen.js';
 import { TownOrderFlags, type TownOrderKind } from '../town/shop.js';
 import { openEquipScreen } from './town/equipScreen.js';
@@ -1489,13 +1490,9 @@ export class PixiRenderer implements SceneRenderer {
   private async runHudWindow(open: () => Promise<unknown>): Promise<void> {
     if (this.hudWindowOpen) return;
     this.hudWindowOpen = true;
-    this.openModal();
-    this.townPanelContainer.eventMode = 'none';
     try {
-      await open();
+      await withTownInputBlocked(this.townPanelContainer, this.modalCounter, open);
     } finally {
-      this.townPanelContainer.eventMode = 'static';
-      this.closeModal();
       this.hudWindowOpen = false;
     }
   }
@@ -1704,6 +1701,9 @@ export class PixiRenderer implements SceneRenderer {
     }
     this.townPanelVisible = true;
     this.townOrderFlags.reset();
+    // 버튼판을 새로 띄울 때는 입력을 연다(앞 장면에서 막힌 채 남은 상태를 끌고 오지 않게). 대화상자가 떠 있는 동안의
+    // 클릭은 onTownButtonClick 의 talkBusy·modalDepth 가드가 막는다.
+    this.townPanelContainer.eventMode = 'static';
     this.townPanelContainer.removeChildren();
     this.townButtons.clear();
     for (const spec of this.townButtonSpecs) {
@@ -1751,28 +1751,27 @@ export class PixiRenderer implements SceneRenderer {
    */
   private async openSortieDialog(): Promise<void> {
     if (!this.freeRoamSession) return;
-    this.openModal();
-    this.townPanelContainer.eventMode = 'none';
-    const roster = buildSortieRoster(this.state);
-    const picked = roster.skipDialog ? roster.candidates.slice(0, roster.forcedCount) : await openSortieScreen(this.townHost(), roster);
-    if (!picked) {
-      this.townPanelContainer.eventMode = 'static';
-      this.closeModal();
-      return;
-    }
-    const session = this.freeRoamSession;
-    this.freeRoamSession = null;
-    await session!.sortie(picked);
-    this.closeModal();
+    // 출진한 뒤에도 버튼판 입력을 되돌린다(withTownInputBlocked 의 finally). 예전에는 취소했을 때만 'static' 으로 돌려,
+    // 출진 → 전투 → 다음 R 파일 마을에서 버튼판이 eventMode 'none' 그대로 남아 출진·장비·구입·매각이 모두 먹통이었다
+    // (말 걸기는 캔버스 핸들러라 됐다). 메뉴·툴바 창(runHudWindow)을 한 번 열고 닫아야만 풀렸다 — R_06 보고,
+    // 재현: R_01 출진 → 승리 → R_02 구입 클릭.
+    const sortied = await withTownInputBlocked(this.townPanelContainer, this.modalCounter, async () => {
+      const roster = buildSortieRoster(this.state);
+      const picked = roster.skipDialog ? roster.candidates.slice(0, roster.forcedCount) : await openSortieScreen(this.townHost(), roster);
+      if (!picked || !this.freeRoamSession) return false;
+      const session = this.freeRoamSession;
+      this.freeRoamSession = null;
+      await session.sortie(picked);
+      return true;
+    });
+    if (!sortied) return;
     this.freeRoamResolve?.();
     this.freeRoamResolve = null;
   }
 
   /** 구입(327)·매각(329)·장비(328) 대화상자 공통: 모달 표시 동안 버튼판·말풍선을 막는다. */
   private async runTownModal(open: (host: TownScreenHost) => Promise<void>, order?: TownOrderKind): Promise<void> {
-    this.openModal();
-    this.townPanelContainer.eventMode = 'none';
-    try {
+    await withTownInputBlocked(this.townPanelContainer, this.modalCounter, async () => {
       // 버튼판을 띄운 뒤 그 버튼의 첫 클릭이면 조조 「%s, 물자를 조달하라!」 → 담당 장수 「예!」(`0x41bd57`~`0x41bef4`, town/shop.ts).
       if (order) {
         for (const l of this.townOrderFlags.take(order, this.state.shops, this.state.scenarioN, (id) => this.state.personName(id))) {
@@ -1780,10 +1779,7 @@ export class PixiRenderer implements SceneRenderer {
         }
       }
       await open(this.townHost());
-    } finally {
-      this.townPanelContainer.eventMode = 'static';
-      this.closeModal();
-    }
+    });
   }
 
   private async openBuyDialog(): Promise<void> {
@@ -1902,6 +1898,9 @@ export class PixiRenderer implements SceneRenderer {
   private closeModal(): void {
     this.modalDepth = Math.max(0, this.modalDepth - 1);
   }
+
+  /** withTownInputBlocked 에 넘기는 모달 카운터(openModal/closeModal). */
+  private readonly modalCounter = { open: () => this.openModal(), close: () => this.closeModal() };
 
   /** 48×64 사각형 히트 테스트, 앞쪽(zIndex 큰 쪽)부터. 말풍선 표시 여부는 hoverTip.ts(순수 로직)가 정한다. */
   private hitTestActorAtStage(x: number, y: number): number | null {
@@ -4186,6 +4185,17 @@ export class PixiRenderer implements SceneRenderer {
   private readonly victoryScreens: { gold: number; loot: string[]; final: boolean; mapView: boolean }[] = [];
 
   /** 개발 전용: 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지 + 지금까지 띄운 결과 화면(작전 종료·보상금) 기록. */
+  /** 개발 전용: 마을 버튼판 입력 상태(R_06 버튼판 먹통 조사용). */
+  debugTownInput(): { panelVisible: boolean; eventMode: string; modalDepth: number; talkBusy: boolean; freeRoam: boolean } {
+    return {
+      panelVisible: this.townPanelVisible,
+      eventMode: String(this.townPanelContainer.eventMode),
+      modalDepth: this.modalDepth,
+      talkBusy: this.talkBusy,
+      freeRoam: this.freeRoamSession !== null,
+    };
+  }
+
   debugOverlay(): { titleCard: boolean; mapOverlay: boolean; chapter: string | null; savePrompt: boolean; victories: { gold: number; loot: string[]; final: boolean; mapView: boolean }[] } {
     const first = this.chapterScreenText.children[0] as Container | undefined;
     const t = first?.children[first.children.length - 1];

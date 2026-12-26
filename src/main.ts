@@ -169,6 +169,8 @@ async function main(): Promise<void> {
       answerSavePrompt: (yes: boolean) => renderer.debugAnswerSavePrompt(yes),
       /** 전투 타이틀·맵 위 큰 글자 연출이 떠 있는지. */
       overlay: () => renderer.debugOverlay(),
+      /** 마을 버튼판 입력 상태(panelVisible·eventMode·modalDepth·talkBusy). */
+      townInput: () => renderer.debugTownInput(),
       /** 전투 결과 화면을 바로 띄운다(헤드리스 확인용 — 실제로는 BATTLE_REWARD 가 부른다). */
       debugVictory: (gold: number, loot: string[] = []) => void renderer.battleVictory(gold, loot, false),
       /** 개발 전용: 일기토 시작 화면(VS)만 띄운다(C09 확인용). sides = [적 쪽 personId·classId, 아군 쪽]. */
