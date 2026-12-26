@@ -7,6 +7,7 @@
 //   옮기고 대사창. 둘 다 없으면 화자 B 로 대사창만. 본문에는 "&이름" 머리가 없다(화자는 인자로 정한다). [확인]
 // - TUTORIAL(0x10, `0x417d1d` → `0x4354f9`): 인자 없음. 허자장(장수 157)이 조조에게 전투 기본을 가르치는 대화. 대사는 스크립트가
 //   아니라 EXE 문자열(`0x496c90`~`0x498740`)에 들어 있고, 흐름은 아래 runTutorial 이 원작 순서 그대로 옮긴 것이다. [확인]
+import { scriptMoveUnit } from '../battle/scriptMove.js';
 import { UnitStatus } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
 import type { SceneRenderer, TutorialDemo } from '../scene/renderer.js';
@@ -120,11 +121,15 @@ export async function runTutorial(state: GameState, r: SceneRenderer): Promise<v
   const choose = (a: string, b: string): Promise<number> => r.showChoice([a, b], PERSON_SOUSOU);
   const kFace = (dir: number): Promise<void> => face(state, r, PERSON_KYOSHISHOU, NONE, dir);
   const kAnim = (n: number): Promise<void> => anim(state, r, PERSON_KYOSHISHOU, n);
-  /** 걷기(`0x45b467` = 전투 중 PERSON_MOVE). 다 걸을 때까지 기다린다 [추정: 원작 대기 방식 미확인]. */
+  /** 걷기(`0x45b467` = 전투 중 PERSON_MOVE, battle/scriptMove.ts). 원작은 다 걸을 때까지 돌아오지 않는다(`0x43ca46`). */
   const walk = async (person: number, x: number, y: number): Promise<void> => {
-    s.moveUnitTo(person, x, y, null);
-    r.movePerson(person, x, y, NONE);
-    await r.waitForActorsIdle();
+    const moved = scriptMoveUnit(s, person, x, y, null);
+    if (!moved || moved.path.length < 2) return;
+    if (r.battleScriptWalk) await r.battleScriptWalk(moved.slot, moved.path);
+    else {
+      r.movePerson(person, x, y, NONE);
+      await r.waitForActorsIdle();
+    }
   };
   // 흰 테두리 위치(`0x4bd390`/`0x4bd391`). 처음엔 허자장 칸(`0x437124`).
   const cur = { x: kyo?.x ?? 0, y: kyo?.y ?? 0 };

@@ -75,6 +75,12 @@ describe.skipIf(!hasDataDir)('PERSON_MOVE 선택 인자(실데이터 S_07)', () 
     const moves = s07Moves(data, 0x29ce, 0x2a4e);
     expect(moves.map((m) => m[0])).toEqual([0x29ce, 0x29ee, 0x2a0e, 0x2a2e, 0x2a4e]);
     for (const slot of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) expect(session.units[slot]!.status).toBe(UnitStatus.OnMap);
+    // 戦前処理 직후 자리에서는 슬롯 5·7·9·10 이 목적지 (22~23, 13~14) 를 차지하고 있다. 원작 `0x45b467` 은 차 있는 목적지면
+    // 가장 가까운 빈 칸으로 가므로(실제 플레이에서는 이때쯤 부대가 흩어져 있다), 남는 슬롯을 목적지 밖으로 비켜 둔다.
+    [[2, 20, 16], [3, 21, 16], [5, 22, 16], [7, 20, 17], [9, 21, 17], [10, 22, 17]].forEach(([slot, x, y]) => {
+      session.units[slot!]!.x = x!;
+      session.units[slot!]!.y = y!;
+    });
     const before = SORTIE.map((_, i) => ({ x: session.units[i]!.x, y: session.units[i]!.y }));
     const r = await runMoves(state, moves);
     const at = (slot: number) => ({ x: session.units[slot]!.x, y: session.units[slot]!.y });
@@ -82,11 +88,13 @@ describe.skipIf(!hasDataDir)('PERSON_MOVE 선택 인자(실데이터 S_07)', () 
     expect(at(1)).toEqual({ x: 22, y: 14 });
     expect(at(4)).toEqual({ x: 23, y: 13 });
     expect(at(6)).toEqual({ x: 23, y: 14 });
-    expect(at(8)).toEqual({ x: 24, y: 14 });
+    // 슬롯 8(이 테스트의 장수 8, 병과 12)은 (24, 14) 지형을 지나갈 수 없다(이동 비용 0xFF). 원작 `0x45b467` 은 빈 목적지를 그대로
+    // 목표로 삼고 AI 홍수(`0x43a4a8`)가 닿지 않으면 움직이지 않는다 — 예전 순간이동은 못 들어가는 칸에도 놓았다.
+    expect(at(8)).toEqual(before[8]);
     for (const slot of [2, 3, 5, 7, 9, 10]) expect(at(slot)).toEqual(before[slot]);
-    // 화면에도 슬롯의 장수 ID 로 걷기를 부른다(0xFFFF 가 아니라).
+    // 화면에도 슬롯의 장수 ID 로 걷기를 부른다(0xFFFF 가 아니라). 걷지 않은 유닛은 부르지 않는다.
     const moved = r.calls.filter((c) => c.method === 'movePerson').map((c) => c.args[0]);
-    expect(moved).toEqual([0, 1, 4, 6, 8].map((slot) => session.units[slot]!.personId));
+    expect(moved).toEqual([0, 1, 4, 6].map((slot) => session.units[slot]!.personId));
     for (const u of session.units) expect(u.dir).toBeGreaterThanOrEqual(0);
     expect(session.units[4]!.dir).toBe(3); // 태그 43 = 3(왼쪽, 런타임 값 그대로)
   });

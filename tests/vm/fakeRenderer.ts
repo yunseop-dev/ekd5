@@ -252,6 +252,10 @@ export class FakeRenderer implements SceneRenderer {
   async battleTitleCard(title: string): Promise<void> {
     this.log('battleTitleCard', [title]);
   }
+  /** 戦前処理 끝, 턴 루프 앞(전장 지도 자동 표시 자리). */
+  battleEntered(): void {
+    this.log('battleEntered', []);
+  }
   /** 턴 배너(kind, 0부터 센 턴, 제한 턴). */
   async battleTurnBanner(kind: 'player' | 'enemy', turn: number, limit: number): Promise<void> {
     this.log('battleTurnBanner', [kind, turn, limit]);

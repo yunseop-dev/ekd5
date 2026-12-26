@@ -177,6 +177,12 @@ export interface SceneRenderer {
   /** 칸 (x, y)를 화면 가운데로(칸 단위, `0x45701f`). 원작 연출 op 대부분이 그리기 전에 부른다. */
   battleScrollTo(x: number, y: number): Promise<void>;
   /**
+   * 전투 중 PERSON_MOVE(0x32, `0x45b467` → `0x43ca46`): 모델은 이미 도착 칸으로 옮겨져 있다. 유닛 칸으로 화면을 맞추고
+   * (`0x45701f`) path(지금 칸 → 도착 칸)대로 한 칸씩 걷는다. 원작은 다 걸을 때까지 다음 명령으로 가지 않는다. 선택 구현 —
+   * 없으면 executor 가 movePerson 으로 대신한다.
+   */
+  battleScriptWalk?(slot: number, path: readonly { x: number; y: number }[]): Promise<void>;
+  /**
    * UNIT_ANIM(0x50) 연출 재생(unitAnim.ts unitAnimPlan: UNIT_SPC/MOV/ATK 프레임 + 효과음). 끝날 때까지 기다린다.
    * 0 = 평소 모습으로 되돌림. 되돌리지 않는 연출은 마지막 장면이 다음 UNIT_ANIM 까지 남는다.
    */
@@ -219,6 +225,12 @@ export interface SceneRenderer {
    * 선택 구현.
    */
   battleTurnBanner?(kind: 'player' | 'enemy', turn: number, limit: number): Promise<void>;
+  /**
+   * 戦前処理가 다 끝나고 턴 루프에 들어가기 직전(`0x451099` → `0x451139`~`0x45117e`, `0x450f0b` 앞). 원작은 여기서 환경설정
+   * 「축소 전장도를 자동적으로 표시」(비트 0x8000)가 켜져 있으면 전장 지도를 연다 — 첫 「아군 차례」 배너보다 먼저다. 불러온
+   * 전투는 restoreBattleView 가 같은 일을 한다. 선택 구현.
+   */
+  battleEntered?(): void;
   /**
    * 전투 결과 화면(BATTLE_REWARD 0x59 → `0x44d5ff`): 「작전 종료」 + 「보상금 %5u」(final 이면 「전작전 종료」 +
    * 「Congratulations!」). loot = 전리품 이름. 없으면 executor 가 showMessage 로 대신한다. 선택 구현.

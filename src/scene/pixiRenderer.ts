@@ -333,6 +333,8 @@ export class PixiRenderer implements SceneRenderer {
       units: () => this.battleViewSession?.units ?? [],
       setScroll: (x, y) => this.setBattleScroll(x, y),
       viewOrigin: () => ({ x: BATTLE_VIEW_X, y: BATTLE_VIEW_Y }),
+      // 원작 전투 상태 +0x520: 아군 차례(`0x450130`) 동안만 1 — 대상 고르기 중에도 받는다.
+      acceptsInput: () => this.bp !== null,
     });
     this.unitPopup = new UnitPopupView({ icon: (name) => this.hudAssets.markIcon(name) });
     this.battleArt = new BattleArt(files);
@@ -2337,7 +2339,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleSession = session;
     this.battleViewSession = session;
     this.resetBattleVisuals();
-    // 전투 전 이벤트 동안은 띠 라벨·날씨가 비어 있고(D17), 전장 지도는 첫 아군 배너 뒤에 뜬다(D18).
+    // 전투 전 이벤트 동안은 띠 라벨·날씨가 비어 있고(D17), 전장 지도는 戦前処理가 끝나면 뜬다(battleEntered).
     this.battleStripReady = false;
     this.lastConditionsText = ''; // 앞 전투의 승리 조건이 남지 않게(이 전투의 0x1a 나 복원이 채운다)
     this.minimap.reset();
@@ -2413,6 +2415,19 @@ export class PixiRenderer implements SceneRenderer {
    * 전투 중 PERSON_MOVE(0x32): executor 가 먼저 session.moveUnitTo 로 모델을 옮겨 두므로, 화면은 마지막으로 그린 칸에서
    * 새 칸까지 걷는 연출만 한다(블로킹 아님 — activeMoves 에 넣어 YIELD_FRAME 이 기다리게 한다).
    */
+  async battleScriptWalk(slot: number, path: readonly { x: number; y: number }[]): Promise<void> {
+    if (!this.battleViewVisible || path.length < 2) return;
+    const v = this.battleUnitVisuals.get(slot);
+    const start = path[0]!;
+    await this.battleScrollTo(start.x, start.y);
+    if (v) {
+      v.anim = { px: start.x * CELL_PX, py: start.y * CELL_PX, dir: this.battleViewSession?.units[slot]?.dir ?? 2, step: 0 };
+      v.lastX = start.x;
+      v.lastY = start.y;
+    }
+    await this.animateBattleWalk(slot, path);
+  }
+
   private moveBattleUnitScripted(personId: number): void {
     const u = this.battleViewSession?.unitOfPerson(personId);
     if (!u || u.status !== UnitStatus.OnMap) return;
@@ -4151,14 +4166,21 @@ export class PixiRenderer implements SceneRenderer {
   /** 턴 배너(`0x44cc86`, turnBanner.ts): HUD 를 먼저 새 턴·페이즈로 고친 뒤 맵 색조 + 큰 글자(D11~D13). */
   async battleTurnBanner(kind: 'player' | 'enemy', turn: number, limit: number): Promise<void> {
     if (!this.battleViewVisible) return;
-    // 전투 띠(전투 이름·턴 수·날씨)는 첫 「아군 차례」 배너와 함께 채워지고(D17, 영상 249s),
-    // 「전장 지도」는 첫 아군 배너 뒤 맵 오른쪽 위에 뜬다(D18, 영상 252s; 환경설정 「축소 전장도를 자동적으로 표시」).
-    const firstPlayer = kind === 'player' && !this.battleStripReady;
+    // 전투 띠(전투 이름·턴 수·날씨)는 첫 「아군 차례」 배너와 함께 채워진다(D17, 영상 249s).
+    // 「전장 지도」 자동 표시는 이 배너보다 앞, 戦前処理가 끝난 때다(battleEntered, `0x451145`~`0x451168`).
     if (kind === 'player') this.battleStripReady = true;
     this.updateBattleHud();
     const plan = turnBannerPlan(kind, turn, limit, BATTLE_VIEW_W);
     if (plan) await this.mapOverlay.play(plan);
-    if (firstPlayer && getSettings().autoMinimap) this.minimap.show();
+  }
+
+  /**
+   * 戦前処理 직후, 턴 루프 앞(`0x451099`): 환경설정 비트 0x8000(「전투시에 축소 전장도를 자동적으로 표시」)이면 전장 지도를
+   * 연다(ShowWindow SW_SHOWNA `0x451168`). 이 밖에 원작이 지도를 여는 곳은 메뉴·툴바 108(`0x44bf07`)과 전투 중 선택지(고른 뒤
+   * 원래대로 닫음, `0x4142e2`~`0x41436c`)뿐이다 — 턴이 바뀔 때 다시 열지 않는다.
+   */
+  battleEntered(): void {
+    if (this.battleViewVisible && getSettings().autoMinimap) this.minimap.show();
   }
 
   /** 전투 결과 화면(`0x44d5ff`, victoryScreen.ts): 「작전 종료」 + 금색 「보상금」, 상자 없음(D15, 영상 1051 s). */

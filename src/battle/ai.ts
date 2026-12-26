@@ -131,6 +131,8 @@ function terrainScoreAt(session: BattleSession, unit: BattleUnit, cell: Cell): n
 interface CellScore {
   cell: Cell;
   score: number;
+  /** 지형 점수를 더하기 전 공격 점수(`0x43ab05` 의 반환 바이트). */
+  raw: number;
   target: BattleUnit;
 }
 
@@ -149,7 +151,7 @@ function bestAttackFromCells(session: BattleSession, mode: number, unit: BattleU
       const atk = attackScoreAgainst(session, mode, unit, target, leaderPerson, cell);
       const terrain = terrainScoreAt(session, unit, cell);
       const total = Math.min(atk + terrain, 255);
-      if (atk > 0 && (!best || total > best.score)) best = { cell, score: total, target };
+      if (atk > 0 && (!best || total > best.score)) best = { cell, score: total, raw: atk & 0xff, target };
     }
   }
   return best;
@@ -182,8 +184,8 @@ function moveCostFn(session: BattleSession, unit: BattleUnit): (x: number, y: nu
  * - 출발 칸 지형을 이 유닛이 못 지나가면(`0x441930` = 0xFF) 아무 칸도 매기지 않는다(`0x43a6c8`~`0x43a6e2`).
  * - limit: 비용 한도(이웃 비용 + 지금 층 > limit 이면 안 넣음, `0x43a91a`). 이동력 또는 0xFF.
  * - 다른 그룹(아군측 ↔ 적측) 유닛 칸은 들어갈 수 없다(`0x43a927`~`0x43a965`). 원작에는 「ZOC 인자 0 + 유닛 +0x0D & 0x80 이면 적 칸도
- *   들어감」 갈래가 있지만, 그 비트는 전투 중 PERSON_MOVE(`0x45b538` 켬 → AI 본체 → `0x45b5c6` 끔)와 퇴장 연출(`0x45c7d3`~`0x45c7f8`)
- *   동안에만 켜져 AI 페이즈에서는 늘 0 이다. 웹의 PERSON_MOVE 는 AI 경로를 쓰지 않으므로(session.moveUnitTo) 이 갈래는 두지 않는다.
+ *   들어감」 갈래가 있다. 그 비트는 전투 중 PERSON_MOVE(`0x45b538` 켬 → AI 본체 → `0x45b5c6` 끔)와 퇴장 연출(`0x45c7d3`~`0x45c7f8`)
+ *   동안에만 켜져 AI 페이즈에서는 늘 0 이다 — scriptMove 인자(scriptMovePath 만 켠다).
  * - stopAtZoc(마지막 인자 1)이면 출발 칸이 아닌 ZOC 칸에서 더 넓히지 않는다(`0x43a7f4`~`0x43a816`).
  * - onSet: 칸 값을 매길 때마다 부른다(`0x43a9e5` 뒤의 flags 8·2·4 검사 자리). 참을 돌려주면 그 자리에서 멈추고 hit = 그 칸.
  */
@@ -195,6 +197,7 @@ function floodCost(
   occ: Occupancy,
   limit = 0xff,
   onSet?: (idx: number) => boolean,
+  scriptMove = false,
 ): { dist: Uint16Array; hit: number } {
   const g = session.grid!;
   const n = g.w * g.h;
@@ -219,7 +222,8 @@ function floodCost(
         const k = cost(nx, ny);
         if (k >= IMPASSABLE || level + k > limit) continue;
         const o = occ[ni]!;
-        if (o !== NO_UNIT && isAllySide(o) !== ally) continue;
+        // 다른 그룹 칸: ZOC 인자 0 이고 유닛 +0x0D & 0x80(전투 중 PERSON_MOVE)이면 들어간다(`0x43a959`~`0x43a963`).
+        if (o !== NO_UNIT && isAllySide(o) !== ally && (stopAtZoc || !scriptMove)) continue;
         dist[ni] = level + k;
         if (level + k > maxSet) maxSet = level + k;
         if (onSet?.(ni)) return { dist, hit: ni };
@@ -311,6 +315,60 @@ function addPathBonus(session: BattleSession, unit: BattleUnit, dest: Cell, bonu
 }
 
 /**
+ * 전투 중 PERSON_MOVE(`0x45b467`)가 걷는 길. 원작은 유닛에 +0x0D 0x80 을 켜고 내부 AI 모드 0·목표 좌표 = 목적지로 바꾼 뒤 AI 본체
+ * (`0x43ce0c`)를 돌린다. 0x80 이면:
+ * - 이동력 대신 100(`0x43ce2a`), 다친 유닛의 총대장 쪽 후퇴는 건너뛴다(`0x43cf0f`).
+ * - 모드 0 갈래(`0x43d171` → `0x43d303`): 지금 칸에서 홍수(한도 0xFF, flags 2 = 목적지에 닿으면 멈춤)를 ZOC 지키며 한 번, 안 닿으면
+ *   ZOC 인자 0(다른 그룹 칸도 들어감)으로 한 번 더. 닿으면 그 목적지로, 아니면 제자리(`0x43d366`).
+ * - 걷기(`0x43ca46` → `0x439fce(지금 칸, 목적지, 0xFF, 0)`): 목적지에서 거꾸로, 이웃 중 홍수 값이 지금까지 본 것보다 작은 칸(방향
+ *   0~3 차례, 같으면 먼저 본 쪽)을 남은 한도(0xFF − 지나온 칸 비용) 안에서 고르며 유닛 칸까지 간다 — 0x80 이면 ZOC 칸도 고른다
+ *   (`0x43a128`). 그 길을 뒤집어 한 칸씩 걷는다. 공격·책략은 하지 않는다(`0x43d457`).
+ * 돌려주는 값은 지금 칸부터 도착 칸까지(양 끝 포함). 못 가면 [지금 칸].
+ */
+export function scriptMovePath(session: BattleSession, unit: BattleUnit, dest: Cell): Cell[] {
+  const g = session.grid;
+  const start: Cell = { x: unit.x, y: unit.y };
+  if (!g || (dest.x === start.x && dest.y === start.y)) return [start];
+  if (dest.x < 0 || dest.y < 0 || dest.x >= g.w || dest.y >= g.h) return [start];
+  const occ = buildOccupancy(g.w, g.h, session.units);
+  const di = dest.y * g.w + dest.x;
+  let r = floodCost(session, unit, start, true, occ, 0xff, (i) => i === di, true);
+  if (r.hit !== di) {
+    r = floodCost(session, unit, start, false, occ, 0xff, (i) => i === di, true);
+    if (r.hit !== di) return [start];
+  }
+  const cost = moveCostFn(session, unit);
+  let budget = 0xff;
+  let cx = dest.x;
+  let cy = dest.y;
+  const back: Cell[] = [{ x: cx, y: cy }];
+  while (cx !== start.x || cy !== start.y) {
+    let curD = r.dist[cy * g.w + cx]!;
+    let best = -1;
+    let bestCost = 0;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_OFFSETS[d]!;
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+      const nd = r.dist[ny * g.w + nx]!;
+      if (curD <= nd) continue;
+      const k = cost(nx, ny);
+      if (budget < k) continue;
+      curD = nd;
+      best = d;
+      bestCost = k;
+    }
+    if (best < 0) return [start];
+    cx += DIR_OFFSETS[best]![0];
+    cy += DIR_OFFSETS[best]![1];
+    budget -= bestCost;
+    back.push({ x: cx, y: cy });
+  }
+  return back.reverse();
+}
+
+/**
  * 공격 가능 격자(`0x43c37a` 앞부분, 전역 `0x4B52E0` 0층): 0xFF 로 지운 뒤 슬롯 0~114 순으로 다른 그룹의 맵 위 유닛마다, 그 유닛 칸을
  * 중심으로 이 유닛의 공격 범위(`0x441a1f`) 칸에 그 유닛 슬롯을 적는다(`0x438726` → `0x439ba4`). 칸마다 하나만 남으므로 여러 적이 겹치면
  * 슬롯이 가장 뒤인 적이 남는다.
@@ -398,7 +456,6 @@ function evalCells(
     if (o && o.slot !== unit.slot) continue;
     const idx = cell.y * g.w + cell.x;
     const terr = terrainScoreAt(session, unit, cell);
-    let score = layer.get(idx) ?? 0;
     let atk: CellScore | null = null;
     let tac: TacticChoice | null = null;
     let atkRaw = 0;
@@ -406,16 +463,14 @@ function evalCells(
     if (grid) {
       if (grid[idx] !== 0xff || isSelf) {
         atk = bestAttackFromCells(session, mode, unit, [cell], enemies);
-        atkRaw = atk ? Math.max(atk.score - terr, 0) : 0;
+        atkRaw = atk ? atk.raw : 0;
       }
       if ((unit.ailments & Ailment.Silence) === 0) {
         tac = bestTacticFromCells(session, unit, [cell]);
-        tacRaw = tac ? Math.max(tac.score - terr, 0) : 0;
+        tacRaw = tac ? tac.raw : 0;
       }
-      score = Math.min(score + Math.max(atkRaw, tacRaw), 255);
     }
-    score = Math.min(score + terr, 255);
-    if (isSelf && atkRaw === 0) score = Math.min(score + 1, 255);
+    let score = cellScoreByte(layer.get(idx) ?? 0, grid ? Math.max(atkRaw, tacRaw) : 0, terr, isSelf && atkRaw === 0);
     if (forbid && forbid.x === cell.x && forbid.y === cell.y) score = 0;
     if (score <= bestScore) continue;
     bestScore = score;
@@ -425,6 +480,27 @@ function evalCells(
     else best = { moveTo, action: 'wait', targetSlot: null };
   }
   return best;
+}
+
+/**
+ * 책략 후보 비교(`0x43b674`~`0x43b68e`): 지금까지의 최고 바이트(처음 0)가 후보 값(최대 255 + 목표 보너스 10)보다 작으면 후보의 낮은
+ * 8 비트를 새 최고로 담는다. 바꾸지 않으면 null. 265 → 9 처럼 넘친 값은 뒤의 더 작은 후보에게 자리를 내준다.
+ */
+export function tacticCandidateByte(bestRaw: number | null, value: number): number | null {
+  if ((bestRaw ?? 0) >= value) return null; // 처음 최고 바이트 = 0(`0x43b38b`), jae = 같으면 안 바꾼다
+  return value & 0xff;
+}
+
+/**
+ * 칸 평가 `0x43c619` 의 점수 바이트(점수판 칸 값에서 시작). 공격·책략 중 큰 값은 바이트에 그냥 더한다(`0x43c76c`~`0x43c774`
+ * add al) — 255 를 넘으면 넘친 만큼 작은 값이 된다. 지형 점수와 「자기 칸인데 공격 점수 0」의 +1 은 255 에서 멈춘다
+ * (`0x43c785`~`0x43c7bc`, `0x43c7e1`~`0x43c819`: min(값, 255 − 점수)).
+ */
+export function cellScoreByte(layerScore: number, actionRaw: number, terrain: number, selfNoAttack: boolean): number {
+  let score = (layerScore + actionRaw) & 0xff;
+  score += Math.min(terrain, 255 - score);
+  if (selfNoAttack) score += Math.min(1, 255 - score);
+  return score;
 }
 
 interface AiCtx {
@@ -786,6 +862,8 @@ interface TacticChoice {
   tacticId: number;
   targetSlot: number;
   score: number;
+  /** `0x43b37c` 의 반환 바이트(지형 점수 전). 후보 값(최대 255 + 10)이 지금까지의 바이트보다 크면 그 낮은 8 비트를 담는다. */
+  raw: number;
 }
 
 /**
@@ -801,7 +879,8 @@ export function bestTacticFromCells(session: BattleSession, unit: BattleUnit, ce
   const tactics = session.getTactics();
   const goal = aiTargetSlot(session, unit);
   const onMap = session.units.filter((u) => u.status === UnitStatus.OnMap && u.slot !== unit.slot);
-  let best: TacticChoice | null = null;
+  // 원작은 칸 하나마다 `0x43b37c` 를 따로 부른다 — 바이트 비교는 칸 안에서만, 칸끼리는 지형까지 더한 점수로 고른다.
+  const perCell = new Map<number, TacticChoice>();
   for (const id of ids) {
     const t = tactics[id]!;
     const candidates = onMap.filter((u) => tacticFactionAllows(t, unit, u));
@@ -828,10 +907,20 @@ export function bestTacticFromCells(session: BattleSession, unit: BattleUnit, ce
         let v = tacticTargetScore(session, unit, u, id, at, cell);
         if (v <= 0) continue;
         v = Math.min(v, 255) + (u.slot === goal ? 10 : 0);
-        const sc = Math.min(v + terrainScoreAt(session, unit, cell), 255);
-        if (!best || sc > best.score) best = { cell, center, tacticId: id, targetSlot: u.slot, score: sc };
+        // 원작(`0x43b674`~`0x43b68e`)은 지금까지의 최고를 바이트로 들고 있다가 「바이트 < 새 값」이면 새 값의 낮은 8 비트를 담는다
+        // — 255 + 10 같은 값은 넘쳐 9 가 되고, 그 뒤 더 작은 후보에게 자리를 내준다.
+        const ck = key(cell.x, cell.y);
+        const prev = perCell.get(ck);
+        const raw = tacticCandidateByte(prev ? prev.raw : null, v);
+        if (raw === null) continue;
+        perCell.set(ck, { cell, center, tacticId: id, targetSlot: u.slot, score: Math.min(raw + terrainScoreAt(session, unit, cell), 255), raw });
       }
     }
+  }
+  let best: TacticChoice | null = null;
+  for (const cell of cells) {
+    const c = perCell.get(cell.y * g.w + cell.x);
+    if (c && (!best || c.score > best.score)) best = c;
   }
   return best;
 }

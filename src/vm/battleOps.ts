@@ -233,6 +233,13 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
     }
     case 0x4b: {
       // SORTIE_POS(슬롯, x, y, 방향, 숨김): 장수가 있고 진영 비트 0(아군)인 슬롯만. 나중 값이 이긴다.
+      // 전투가 이미 시작됐으면(戦前処理의 SCENE_SETUP 3 뒤, 예: S_20 선택지 0x200f~·0x2219~) 세션이 들고 있는 레코드를
+      // 고친다 — 원작 `0x418241` 은 언제 불려도 같은 배치 레코드(`0x49d708`+0x2044)만 쓰고, 숨김 유닛은 UNIT_APPEAR 때
+      // 그 자리로 나온다. 예전에는 이때 빌더가 이미 비어(null) 명령이 아무 일도 안 했다.
+      if (state.battle) {
+        state.battle.setSortiePos(a(0), a(1), a(2), a(3), flagOn(a(4)));
+        return true;
+      }
       const b = state.battleDeploy;
       const slot = a(0);
       const rec = b?.records[slot];
@@ -301,8 +308,9 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
         if (rec) rec.hidden = false;
         return true;
       }
-      if (a(0) === 1) s.appear(a(2));
-      else s.appearPerson(a(1));
+      if (a(0) === 1) {
+        if (a(2) < 15) s.appear(a(2));
+      } else s.appearPerson(a(1));
       return true;
     }
     case 0x53: {
