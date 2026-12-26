@@ -4216,7 +4216,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   captureBattleView(): BattleViewState {
-    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels(), conditions: this.lastConditionsText, minimap: this.minimap.savedState() };
+    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels(), conditions: this.lastConditionsText };
   }
 
   restoreBattleView(view: BattleViewState): void {
@@ -4225,10 +4225,10 @@ export class PixiRenderer implements SceneRenderer {
     this.townLabelLeft = view.labels.left;
     this.townLabelRight = view.labels.right;
     this.lastConditionsText = view.conditions ?? '';
-    // 전투 한복판이므로 띠·날씨는 처음부터 보인다. 전장 지도는 저장할 때의 열림·자리를 되돌린다.
+    // 전투 한복판이므로 띠·날씨는 처음부터 보인다. 전장 지도는 저장과 무관하게 환경설정대로(기본 자리).
     this.battleStripReady = true;
     this.updateBattleHud();
-    this.minimap.restore(view.minimap, getSettings().autoMinimap);
+    this.minimap.restore(getSettings().autoMinimap);
     if (view.bgm >= 0) this.playBgm(view.bgm);
   }
 

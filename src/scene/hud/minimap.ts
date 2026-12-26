@@ -11,12 +11,6 @@ export const MINIMAP_SCALE = 8;
 export const MINIMAP_CELL = CELL_PX / MINIMAP_SCALE;
 export const MINIMAP_TITLE_H = 16;
 
-/** 전투 중 저장에 담는 「전장 지도」 창 상태(열림·창 왼쪽 위 자리). */
-export interface MinimapSavedState {
-  open: boolean;
-  pos: { x: number; y: number } | null;
-}
-
 export const MINIMAP_COLORS = {
   player: 0xe01800,
   ally: 0xff8a00,
