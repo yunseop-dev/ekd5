@@ -79,6 +79,22 @@ export interface DecodedBitmap {
   height: number;
   /** 상단부터 1행씩, RGBA(Uint8ClampedArray, width*height*4). */
   rgba: Uint8ClampedArray;
+  /** 비트맵 리소스(decodeDib)만: 원본 비트수(4/8)와 상단부터의 팔레트 번호(width*height). */
+  bitCount?: number;
+  indices?: Uint8Array;
+}
+
+/**
+ * 이미지 목록 마스크(`0x40a97a(0)`): 원작은 8bpp DIB 일 때만 팔레트 번호 0 인 점을 투명으로 하는 마스크를 만들어
+ * ImageList_Add 에 넘긴다(8bpp 가 아니면 마스크 없음). ItemIcon.dll(작은·큰 그림)과 CmdIcon.dll 목록이 마스크를 쓴다
+ * (`0x40bb4a` 이하 `0x40b631(dll, 개수, 마스크=1, …)`), MgcIcon.dll 작은 그림 목록은 마스크 0.
+ * 마스크를 적용한 RGBA 사본을 돌려준다.
+ */
+export function imageListMaskedRgba(bmp: DecodedBitmap): Uint8ClampedArray {
+  const rgba = new Uint8ClampedArray(bmp.rgba);
+  if (bmp.bitCount !== 8 || !bmp.indices) return rgba;
+  for (let i = 0; i < bmp.indices.length; i++) if (bmp.indices[i] === 0) rgba[i * 4 + 3] = 0;
+  return rgba;
 }
 
 /** BITMAPINFOHEADER(또는 OS/2 호환 12B 헤더는 미지원) + 팔레트 + 픽셀(8bpp/4bpp, BI_RGB, bottom-up)을 RGBA로 디코드. */
@@ -103,6 +119,7 @@ function decodeDib(d: Uint8Array, off: number): DecodedBitmap {
   const pixelsOff = palOff + clrUsed * 4;
   const rowBytes = Math.ceil((width * bitCount) / 32) * 4;
   const rgba = new Uint8ClampedArray(width * height * 4);
+  const indices = new Uint8Array(width * height);
   for (let row = 0; row < height; row++) {
     const srcRow = topDown ? row : height - 1 - row;
     const rowStart = pixelsOff + srcRow * rowBytes;
@@ -115,6 +132,7 @@ function decodeDib(d: Uint8Array, off: number): DecodedBitmap {
         idx = x % 2 === 0 ? byte >> 4 : byte & 0x0f;
       }
       const [r, g, b] = palette[idx] ?? [0, 0, 0];
+      indices[row * width + x] = idx;
       const o = (row * width + x) * 4;
       rgba[o] = r;
       rgba[o + 1] = g;
@@ -122,7 +140,7 @@ function decodeDib(d: Uint8Array, off: number): DecodedBitmap {
       rgba[o + 3] = 255;
     }
   }
-  return { width, height, rgba };
+  return { width, height, rgba, bitCount, indices };
 }
 
 const RT_ICON = 3;

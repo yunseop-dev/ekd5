@@ -10,7 +10,7 @@ import { BufferImageSource, Texture } from 'pixi.js';
 import type { GameFiles } from '../../data/fs.js';
 import type { RGB } from '../../data/gfx.js';
 import { load } from '../../data/ls12.js';
-import { extractBitmapResource, type DecodedBitmap } from '../../data/peResources.js';
+import { extractBitmapResource, imageListMaskedRgba, type DecodedBitmap } from '../../data/peResources.js';
 
 export function rgbaTexture(rgba: Uint8ClampedArray | Uint8Array, w: number, h: number): Texture {
   const buf = rgba instanceof Uint8Array ? rgba : new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
@@ -167,16 +167,15 @@ export class HudAssets {
     });
   }
 
-  /** CMDICON.DLL 100~103(공격·책략·도구·대기). 왼쪽 위 점 색을 투명으로 [추정: ImageList 마스크 색]. */
+  /** CMDICON.DLL 100~103(공격·책략·도구·대기). 이미지 목록 마스크 = 팔레트 번호 0(`0x40a97a(0)`, imageListMaskedRgba). */
   commandIcon(index: number, disabled = false): Texture | null {
     return this.memo(`cmd:${index}:${disabled}`, () => {
       const bmp = this.cmdDll ? extractBitmapResource(this.cmdDll, 100 + index, 1041) : null;
       if (!bmp) return null;
-      const rgba = new Uint8Array(bmp.rgba);
-      const [kr, kg, kb] = [rgba[0], rgba[1], rgba[2]];
+      const rgba = new Uint8Array(imageListMaskedRgba(bmp).buffer);
       for (let i = 0; i < rgba.length; i += 4) {
-        if (rgba[i] === kr && rgba[i + 1] === kg && rgba[i + 2] === kb) rgba[i + 3] = 0;
-        else if (disabled) {
+        if (rgba[i + 3] === 0) continue;
+        if (disabled) {
           const l = Math.round(rgba[i]! * 0.3 + rgba[i + 1]! * 0.59 + rgba[i + 2]! * 0.11);
           const v = Math.round(160 + l * 0.3);
           rgba[i] = v;
