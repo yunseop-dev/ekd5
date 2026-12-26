@@ -73,6 +73,19 @@ export function terrainAllowsTarget(effectType: number, terrain: number): boolea
   return true;
 }
 
+/** 지형이 안 맞을 때 원작이 띄우는 문구(`0x422aba` 메시지 인자 ≠ 0 일 때 `0x431c4c(2, 0x495b24~0x495b84)`, 네 계열 모두 같은 글). */
+export const MSG_TACTIC_TERRAIN = '여기서는 사용할 수 없습니다.';
+
+/**
+ * 플레이어가 고른 대상 칸의 지형 검사(`0x422aba`). 효과 함수(예 `0x4257d6`)는 고른 대상(this+0x0C)만 검사하고, 안 맞으면
+ * this+0x4ac(실행됨)를 0 으로 둔 채 돌아간다 → MP 소비 `0x4255a5` 는 +0x4ac == 0 이면 건너뛰고, `0x43fda9` 는 결과 0 이면
+ * 행동 완료 없이 책략 고르기 루프(`0x43fd67` → 책략 창 `0x46849f`)로 돌아간다. 시전을 막아야 하면 문구, 아니면 null.
+ */
+export function tacticTargetTerrainReject(effectType: number, terrain: number | null): string | null {
+  if (effectType > TacticEffect.Wind || terrain === null) return null;
+  return terrainAllowsTarget(effectType, terrain) ? null : MSG_TACTIC_TERRAIN;
+}
+
 /** 사신 책략(64~67 청룡·주작·현무·백호) 전용 보옥·날씨 조건. */
 function dragonGateOk(id: number, weatherKind: number, casterEquip: Equipment): boolean {
   if (id === 64) return hasEquipEffect(0x32, casterEquip) && weatherKind >= 2; // 청룡: 보옥 + 악천후

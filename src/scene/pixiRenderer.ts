@@ -9,7 +9,7 @@ import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, terrainAllowsTarget } from '../battle/tactics.js';
+import { TacticEffect, mpCost, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
 import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
@@ -2959,8 +2959,23 @@ export class PixiRenderer implements SceneRenderer {
       }
     } else if (ui.mode === 'tactic-target') {
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
-      if (inRange) void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
-      else this.backToBattleMenu();
+      if (!inRange) {
+        this.backToBattleMenu();
+        return;
+      }
+      // 고른 대상 칸 지형이 안 맞으면(`0x422aba`) 원작은 띠 문구만 보이고 MP·행동을 쓰지 않은 채 책략 창으로 돌아간다(`0x43fd67`).
+      const tactic = s.getTactics()[ui.tacticId!];
+      const reject = tactic && s.unitAt(cell.x, cell.y) ? tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y)) : null;
+      if (reject) {
+        void this.showParchment(reject, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
+        this.battleRangeGfx.clear();
+        ui.tacticId = null;
+        ui.actionCells = null;
+        ui.mode = 'menu';
+        this.onBattleMenuMagic();
+        return;
+      }
+      void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
     } else if (ui.mode === 'item-target') {
       const target = s.unitAt(cell.x, cell.y);
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
