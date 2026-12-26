@@ -87,7 +87,7 @@ import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, SceneRenderer, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic } from '../vm/tacticFx.js';
-import { knockbackPx, presentStrikeWindup, strikeReactionSe } from '../vm/attackFx.js';
+import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -2325,20 +2325,19 @@ export class PixiRenderer implements SceneRenderer {
     this.terrainPopup.hide();
   }
 
-  /** 유닛 머리 위 떠오르는 숫자/글자(데미지·회복·명중·레벨업 등, phase 2b). */
-  private spawnBattleFloatText(x: number, y: number, text: string, color: number): void {
-    const t = new Text({ text, style: new TextStyle({ fill: color, fontFamily, fontSize: 18, fontWeight: 'bold', stroke: { color: 0x000000, width: 3 } }) });
-    t.anchor.set(0.5, 1);
-    t.position.set(x * CELL_PX + CELL_PX / 2, y * CELL_PX + 6);
+  /**
+   * 칸 (x, y) 의 피해·회복 숫자(`0x451ad1(유닛, 값, 색, 0x18)`): 값이 0 이면 그리지 않는다. 형식 `"%u"`(`0x498ac8`) 그대로 —
+   * 기호·「필살!」 같은 말머리 없음. 위치는 칸 왼쪽 위(x 는 8px 글자 칸에 맞춤), 색은 팔레트 0x12(HP)·0x45(MP).
+   * 떠오르거나 흐려지지 않고, 다음 화면 다시 그리기(공격 27단계의 마무리, 책략은 대상 평소 모습 되돌리기)까지 그대로 남는다.
+   * 물리 공격 반응 단계(`0x4046b9`/`0x404717`)와 책략 명중 콜백(`0x4249ed` 등)이 같은 함수·같은 인자(0x18)를 쓴다.
+   */
+  private drawCellNumber(x: number, y: number, value: number, mp: boolean): Text | null {
+    if (value <= 0) return null;
+    const color = mp ? this.battlePalColor(0x45, 0x60a5fa) : this.battlePalColor(0x12, 0xffffff);
+    const t = new Text({ text: String(value), style: new TextStyle({ fill: color, fontFamily, fontSize: 16, fontWeight: 'bold', stroke: { color: 0x000000, width: 3 } }) });
+    t.position.set(Math.floor((x * CELL_PX) / 8) * 8, y * CELL_PX);
     this.battleFloatLayer.addChild(t);
-    void (async () => {
-      for (let i = 0; i < 16 && t.parent; i++) {
-        t.y -= 2;
-        t.alpha = Math.max(0, 1 - i / 16);
-        await sleep(40);
-      }
-      t.destroy();
-    })();
+    return t;
   }
 
   /** 전투 세션 시작(戦前処理 SCENE_SETUP 모드 3 직전): 그래픽을 읽고 첫 아군 유닛 쪽으로 화면을 맞춘다. */
@@ -3544,22 +3543,20 @@ export class PixiRenderer implements SceneRenderer {
         if (back !== null) s.setDir(result.targetSlot, back);
       }
       this.playSe(strikeReactionSe(strike), 1);
-      if (!strike.hit) {
-        this.spawnBattleFloatText(target.x, target.y, '빗나감', 0xcccccc);
-      } else if (strike.damage > 0 || strike.mpDamage > 0) {
+      // 반응 단계(27단계 중 17, `0x404684`~`0x40475f`): HP 피해면 숫자(팔레트 0x12), 아니고 MP 피해면 숫자(0x45), 둘 다 0 이면
+      // (빗나감·막음) 효과음만 낸다. 「빗나감」「방어」「상태이상!」「필살!」 같은 글자는 원작에 없다 — 필살은 대사·SE33·하얗게·8px 밀림으로만 보인다.
+      let number: Text | null = null;
+      const shown = strike.hit ? strikeNumber(strike) : null;
+      if (shown) {
         // 반응 그림(`0x4040e5`): SPC 3 을 대상 방향의 반대쪽으로 밀어 그린다 — 위를 보면 아래로, 오른쪽을 보면 왼쪽으로.
         await this.showTacticPose(result.targetSlot, 3);
         const k = knockbackPx(strike.critical);
         const push = [[0, k], [-k, 0], [0, -k], [k, 0]][target.dir] ?? [0, 0];
         this.battleFx.nudgeOverride(result.targetSlot, push[0]!, push[1]!);
-        const amount = strike.damage > 0 ? strike.damage : strike.mpDamage;
-        const label = strike.critical ? `필살! ${amount}` : strike.mpDamage > 0 ? `MP−${amount}` : `${amount}`;
-        this.spawnBattleFloatText(target.x, target.y, label, strike.critical ? 0xff8a3d : 0xffe08a);
-      } else {
-        this.spawnBattleFloatText(target.x, target.y, '방어', 0xaaaaaa);
+        number = this.drawCellNumber(target.x, target.y, shown.value, shown.mp);
       }
-      if (strike.ailmentsApplied) this.spawnBattleFloatText(target.x, target.y, '상태이상!', 0xc084fc);
       await sleep(180 / devTimeScale);
+      number?.destroy();
       this.battleFx.clearOverride(result.attackerSlot);
       this.battleFx.clearOverride(result.targetSlot);
     }
@@ -4078,13 +4075,8 @@ export class PixiRenderer implements SceneRenderer {
           for (const h of step.hits) {
             const anim = h.pose === 'hit' ? 3 : h.pose === 'cheer' ? 1 : h.pose === 'guard' ? 2 : null;
             if (anim !== null) await this.showTacticPose(h.slot, anim);
-            if (h.value > 0) {
-              const color = h.mp ? this.battlePalColor(0x45, 0x60a5fa) : this.battlePalColor(0x12, 0xffffff);
-              const t = new Text({ text: String(h.value), style: new TextStyle({ fill: color, fontFamily, fontSize: 16, fontWeight: 'bold', stroke: { color: 0x000000, width: 3 } }) });
-              t.position.set(Math.floor((h.x * CELL_PX) / 8) * 8, h.y * CELL_PX);
-              this.battleFloatLayer.addChild(t);
-              this.tacticNumbers.push(t);
-            }
+            const t = this.drawCellNumber(h.x, h.y, h.value, h.mp);
+            if (t) this.tacticNumbers.push(t);
           }
         };
         const plays = visible.map((h) => this.battleFx.playMeff(step.id, h.x, h.y));
@@ -4447,8 +4439,9 @@ export class PixiRenderer implements SceneRenderer {
     await this.duelView.run(cmd, this.battlePal);
     if (cmd.kind === 'end' && cmd.exp) {
       // `0x452964` 경험치 표시 → `0x408d42` 경험치 쓰기(모델은 VM 이 이미 바꿈).
+      // 원작 `0x452964` 는 공격 경험치(Attack_GiveExp `0x405ffc`)와 같은 경험치 창이다 — 떠오르는 「EXP+n」 글자는 없다.
       const u = this.battleViewSession?.units[cmd.exp.slot];
-      if (u) this.spawnBattleFloatText(u.x, u.y, `EXP+${cmd.exp.exp}`, 0x9effa0);
+      if (u) await this.showExpPopup(u.slot, 0, 0);
       if (cmd.exp.levelUps > 0 && u) await this.showLevelUps(u.slot, u.level - cmd.exp.levelUps);
     }
   }

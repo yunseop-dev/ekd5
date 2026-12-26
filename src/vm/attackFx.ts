@@ -23,6 +23,17 @@ export function strikeReactionSe(strike: Pick<StrikeResult, 'damage' | 'mpDamage
   return strike.damage > 0 || strike.mpDamage > 0 ? 0x23 + crit : 0x1e + crit;
 }
 
+/**
+ * 반응 단계에서 대상 칸에 그릴 숫자(`0x404684`~`0x40475f` → `0x451ad1`). HP 피해(+0x84)가 있으면 그 값을 HP 색(팔레트 0x12)으로,
+ * 아니고 MP 피해(+0x254)가 있으면 MP 색(0x45)으로, 둘 다 0(빗나감·막음·필살 방어)이면 null — 효과음만 나고 글자는 없다.
+ * 형식은 `"%u"`(`0x498ac8`) 하나뿐이라 필살이어도 숫자만 그린다(「필살!」 말머리·「빗나감」 등은 원작에 없다).
+ */
+export function strikeNumber(strike: Pick<StrikeResult, 'damage' | 'mpDamage'>): { value: number; mp: boolean } | null {
+  if (strike.damage > 0) return { value: strike.damage, mp: false };
+  if (strike.mpDamage > 0) return { value: strike.mpDamage, mp: true };
+  return null;
+}
+
 /** 맞은 대상이 밀리는 거리(`0x4043a2`: 필살 8px, 아니면 4px). */
 export function knockbackPx(critical: boolean): number {
   return critical ? 8 : 4;

@@ -19,7 +19,9 @@ function formatDate(iso: string): string {
 
 function slotSummary(slot: SaveSlot | null): string {
   if (!slot) return '(빈 슬롯)';
-  return `${slot.fileLabel} · ${slot.chapterLabel} · 금 ${slot.gold} · 간웅도 ${slot.kanyuudo} · ${formatDate(slot.savedAt)}`;
+  // 게임 안 「데이터 보존」 창과 같은 설명(전투 중이면 「… - (제 n턴)」, saveTitle.ts)을 앞에 둔다. 옛 세이브에는 없다.
+  const head = slot.title ? `${slot.title} · ` : '';
+  return `${head}${slot.fileLabel} · ${slot.chapterLabel} · 금 ${slot.gold} · 간웅도 ${slot.kanyuudo} · ${formatDate(slot.savedAt)}`;
 }
 
 export interface SaveUIHandle {
