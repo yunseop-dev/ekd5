@@ -72,12 +72,31 @@ function poisonTick(u: BattleUnit): void {
 }
 
 /**
+ * 턴 시작 지형·장비 처리(`0x43eeed`) 한 유닛의 표시거리. 원작은 HP/MP 회복량(상한까지 자름)·매턴 경험치·무기·방어구 경험치
+ * (`val × expMult / 10`) 중 하나라도 0 보다 크면 칸을 화면 가운데로(`0x45701f`) 옮기고 결과 창 `0x452964` 를 띄운 뒤 값을 쓰고,
+ * 경험치는 Person_AddExp(표시 1, `0x43f19b`)라 레벨이 오르면 레벨업 연출이 나온다.
+ */
+export interface TurnStartEvent {
+  slot: number;
+  hp: number;
+  mp: number;
+  exp: number;
+  weaponExp: number;
+  armorExp: number;
+  /** 경험치를 받기 전 레벨과 오른 레벨 수. */
+  fromLevel: number;
+  levelUps: number;
+}
+
+/**
  * 한 진영의 턴 시작 처리. side 'ally' = 슬롯 0~34(아군 페이즈 시작), 'enemy' = 35~114(적군 페이즈 시작).
  * 맵 위(OnMap) 유닛만. 난수는 session.rng 를 쓴다(소비 순서는 유닛 슬롯 순 [추정]).
+ * 돌려주는 값 = 결과 창을 띄울 유닛(슬롯 순서) — 모델은 이미 바뀌었다. 표시는 renderer.battleTurnStartResults.
  */
-export function runTurnStart(session: BattleSession, side: 'ally' | 'enemy'): void {
+export function runTurnStart(session: BattleSession, side: 'ally' | 'enemy'): TurnStartEvent[] {
   const classes = session.getClasses();
   const items = session.getItems();
+  const events: TurnStartEvent[] = [];
   for (const u of session.units) {
     if (u.status !== UnitStatus.OnMap || u.personId === NO_PERSON) continue;
     if (isAllySide(u.slot) !== (side === 'ally')) continue;
@@ -92,26 +111,43 @@ export function runTurnStart(session: BattleSession, side: 'ally' | 'enemy'): vo
     let heal = Math.floor((terrainHealPercent(session.terrainAt(u.x, u.y)) * u.maxHp) / 100);
     const hpRegen = equipEffectValue(0x12, eq);
     if (hpRegen !== null && hpRegen > 0) heal += Math.floor(u.maxHp / hpRegen);
-    if (heal > 0 && u.hp > 0) u.hp = Math.min(u.maxHp, u.hp + heal);
+    const ev: TurnStartEvent = { slot: u.slot, hp: 0, mp: 0, exp: 0, weaponExp: 0, armorExp: 0, fromLevel: u.level, levelUps: 0 };
+    if (heal > 0 && u.hp > 0) {
+      const before = u.hp;
+      u.hp = Math.min(u.maxHp, u.hp + heal);
+      ev.hp = u.hp - before;
+    }
     const mpRegen = equipEffectValue(0x13, eq);
-    if (mpRegen !== null && mpRegen > 0) u.mp = Math.min(u.maxMp, u.mp + mpRegen);
+    if (mpRegen !== null && mpRegen > 0) {
+      const before = u.mp;
+      u.mp = Math.min(u.maxMp, u.mp + mpRegen);
+      ev.mp = u.mp - before;
+    }
     // 플레이어 부대: 매턴 경험치·무기·방어구 경험치(0x15/0x16/0x17, val × expMult/10).
     if (u.faction === 0) {
       const mult = stats.expMult;
       const expVal = equipEffectValue(0x15, eq);
-      if (expVal !== null && expVal > 0 && addExp(u, Math.floor((expVal * mult) / 10)) > 0) session.refreshMaxHpMp(u);
+      if (expVal !== null && expVal > 0) {
+        ev.exp = Math.floor((expVal * mult) / 10);
+        ev.levelUps = addExp(u, ev.exp);
+        if (ev.levelUps > 0) session.refreshMaxHpMp(u);
+      }
       const wv = equipEffectValue(0x16, eq);
       if (wv !== null && wv > 0 && u.equip.weaponId !== null && items[u.equip.weaponId]) {
-        const r = addItemExp(items[u.equip.weaponId]!, u.equip.weaponLevel, u.equip.weaponExp, Math.floor((wv * mult) / 10));
+        ev.weaponExp = Math.floor((wv * mult) / 10);
+        const r = addItemExp(items[u.equip.weaponId]!, u.equip.weaponLevel, u.equip.weaponExp, ev.weaponExp);
         u.equip.weaponLevel = r.level;
         u.equip.weaponExp = r.exp;
       }
       const av = equipEffectValue(0x17, eq);
       if (av !== null && av > 0 && u.equip.armorId !== null && items[u.equip.armorId]) {
-        const r = addItemExp(items[u.equip.armorId]!, u.equip.armorLevel, u.equip.armorExp, Math.floor((av * mult) / 10));
+        ev.armorExp = Math.floor((av * mult) / 10);
+        const r = addItemExp(items[u.equip.armorId]!, u.equip.armorLevel, u.equip.armorExp, ev.armorExp);
         u.equip.armorLevel = r.level;
         u.equip.armorExp = r.exp;
       }
     }
+    if (ev.hp > 0 || ev.mp > 0 || ev.exp > 0 || ev.weaponExp > 0 || ev.armorExp > 0 || ev.levelUps > 0) events.push(ev);
   }
+  return events;
 }

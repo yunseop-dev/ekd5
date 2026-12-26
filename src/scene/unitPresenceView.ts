@@ -10,6 +10,8 @@ import type { UnitFxStep } from './renderer.js';
 import { CELL_PX } from './battleView.js';
 
 const TICK = 50;
+/** 도구 사용 아이콘 그림의 sprites 키(사용자 칸 = 키 + 슬롯, 대상 칸 = 키 + 200 + 슬롯). 아이템 획득 아이콘(1000 + 슬롯)과 겹치지 않게. */
+const ITEM_USE_ICON_KEY = 2000;
 
 function indexedToTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number): Texture {
   const rgba = toRGBA(indexed, pal, 0);
@@ -151,6 +153,16 @@ export class UnitPresenceView {
         return this.classUpFade(step.slot, step.classId, classUpOldLevels());
       case 'classUpNew':
         return this.classUpFade(step.slot, step.classId, classUpNewLevels());
+      case 'itemUseFront':
+        return this.itemUseFront(step.userSlot, step.itemId);
+      case 'itemUseRaise':
+        return this.itemUseRaise(step.userSlot, step.targetSlot, step.itemId);
+      case 'itemUseEnd':
+        this.undraw(ITEM_USE_ICON_KEY + step.userSlot);
+        this.undraw(ITEM_USE_ICON_KEY + 200 + step.targetSlot);
+        this.undraw(step.userSlot);
+        this.hidden.delete(step.userSlot);
+        return;
       case 'classUpEnd': {
         const sp = this.sprites.get(step.slot);
         const fl = sp && Array.isArray(sp.filters) ? [...sp.filters] : [];
@@ -336,6 +348,49 @@ export class UnitPresenceView {
     }
     await this.hooks.sleep(5 * TICK);
     this.undraw(key);
+  }
+
+  /** 도구 사용 `0x41ecb2` 앞부분(`0x41ee4d`~`0x41ef04`): 사용자 앞모습 정지(UNIT_MOV 6) + 아이콘 칸 (+8, +16) → 5틱. */
+  private async itemUseFront(userSlot: number, itemId: number): Promise<void> {
+    await this.ensureItems();
+    const c = this.cell(userSlot);
+    const t = this.itemTexture(itemId);
+    if (c) {
+      this.hidden.add(userSlot);
+      this.draw(userSlot, this.hooks.mov(userSlot, 6), c.x, c.y);
+      if (t) this.draw(ITEM_USE_ICON_KEY + userSlot, { texture: t, flip: false, size: 32 }, c.x + 8, c.y + 16);
+    }
+    await this.hooks.sleep(5 * TICK);
+  }
+
+  /**
+   * 도구 사용 `0x41ecb2` 뒷부분: 사용자 SPC 4(만세) + 아이콘 (+8, +0) 10틱(`0x41ef17`~`0x41efb7`) → 만세만(`0x41efbc`~`0x41f017`) →
+   * 대상 칸 (+8, +0) 에 i = 0..15 마다 대상 평소 모습(`0x441e2a`) 위로 아이콘을 배경과 i/16 섞어(`0x43230a`) 1틱(`0x41f093`~`0x41f191`).
+   */
+  private async itemUseRaise(userSlot: number, targetSlot: number, itemId: number): Promise<void> {
+    await this.ensureItems();
+    const c = this.cell(userSlot);
+    const t = this.itemTexture(itemId);
+    const frame: FxFrame | null = t ? { texture: t, flip: false, size: 32 } : null;
+    const userKey = ITEM_USE_ICON_KEY + userSlot;
+    if (c) {
+      this.hidden.add(userSlot);
+      this.draw(userSlot, this.hooks.spc(userSlot, 4), c.x, c.y);
+      if (frame) this.draw(userKey, frame, c.x + 8, c.y);
+    }
+    await this.hooks.sleep(10 * TICK);
+    this.undraw(userKey);
+    const tc = this.cell(targetSlot);
+    if (tc && targetSlot === userSlot) {
+      // 대상을 평소 모습으로 다시 그리므로(`0x441e2a`) 자기 자신에게 쓰면 만세 모습이 지워진다.
+      this.undraw(userSlot);
+      this.hidden.delete(userSlot);
+    }
+    const targetKey = ITEM_USE_ICON_KEY + 200 + targetSlot;
+    for (let i = 0; i < 16; i++) {
+      if (tc && frame) this.draw(targetKey, frame, tc.x + 8, tc.y).alpha = 1 - i / 16;
+      await this.hooks.sleep(TICK);
+    }
   }
 
   /**

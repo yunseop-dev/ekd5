@@ -150,6 +150,9 @@ describe.skipIf(!hasDataDir)('S_01 사수관: 화웅 대각선 공격 → 「내
 
   it('1턴 적군 차례에 화웅이 아군에 붙으면(대각선 포함) 2턴 전에 화웅 대사가 나온다', async () => {
     const { files, state } = await setup(3);
+    // 시드 고정: 기본 시드는 Date.now() 라 실행마다 AI 행동(난수)이 달라진다. 시드 40개를 돌리면 2개(79191, 293004)에서
+    // 화웅이 1턴에 아군 옆으로 오지 않아 이 테스트가 가끔 실패했다. 원작 영상(195~198 s)과 같은 모양이 나오는 시드 하나로 고정한다.
+    state.nextBattleSeed = 1;
     let session: BattleSession | null = null;
     let huaTurn: number | null = null;
     let huaDiag = false;
