@@ -83,6 +83,8 @@ export function buildEquipment(equip: EquipState, items: readonly Item[]): Equip
  * Person_GetEquipBonus(k)(0x407ffe): 장비 3칸의 능력치 k 보정 합.
  * slot 0(무기)·1(방어구): 종류가 k 에 해당하면 레벨 보정 위력을, 고유면 특수 효과값도 더한다.
  * slot 2(보조구): 종류(=효과 코드) 가 k 에 해당하면 위력을 그대로 더한다(레벨 없음).
+ * 합은 1바이트 지역 변수([ebp-0xc], `add cl, al`)에 쌓고 al 로 돌려주며 호출부는 전부 `and eax, 0xff` 로
+ * 받으므로(0x4074dc 등) 255 를 넘으면 mod 256 으로 줄어든다.
  */
 export function equipBonus(k: number, equip: Equipment): number {
   let sum = 0;
@@ -95,7 +97,7 @@ export function equipBonus(k: number, equip: Equipment): number {
     }
   }
   if (equip.accessory && statOf(equip.accessory.type) === k) sum += equip.accessory.power;
-  return sum;
+  return sum & 0xff;
 }
 
 /**
