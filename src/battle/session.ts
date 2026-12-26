@@ -456,14 +456,22 @@ export class BattleSession {
   // ---- 이동 ----
 
   /** 이 유닛의 이동 범위(맵·병과 표가 없으면 null). */
-  moveRangeOf(slot: number): MoveRangeResult | null {
+  /** 유닛의 이번 턴 이동력(병과 이동력 + 장비 0x20 + 순발 증감 단계, 부동이면 0). 병과 마스터가 없으면 null. */
+  movePowerOf(slot: number): number | null {
     const u = this.units[slot];
-    if (!u || !this.grid || u.status !== UnitStatus.OnMap) return null;
+    if (!u) return null;
     const cls = this.classes[u.classId];
     if (!cls) return null;
     // phase 2a: 장비 이동력 보조(0x20)까지 반영(equipBonus(7, ...)).
     const equipMoveBonus = equipBonus(7, buildEquipment(u.equip, this.items));
-    const power = effectiveMovePower(cls.move, equipMoveBonus, u.buffs[5], (u.ailments & 0x02) !== 0);
+    return effectiveMovePower(cls.move, equipMoveBonus, u.buffs[5], (u.ailments & 0x02) !== 0);
+  }
+
+  moveRangeOf(slot: number): MoveRangeResult | null {
+    const u = this.units[slot];
+    if (!u || !this.grid || u.status !== UnitStatus.OnMap) return null;
+    const power = this.movePowerOf(slot);
+    if (power === null) return null;
     const occ = buildOccupancy(this.grid.w, this.grid.h, this.units);
     return moveRange(this.grid, occ, u, power, moveCostRow(this.moveTable, u.classId), {
       ignoreZoc: u.chargeMove,

@@ -6,7 +6,7 @@ import { physDamage } from './combat.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { familyOf, isMageFamily } from './family.js';
 import { equipEffectValue } from './items.js';
-import { type MoveRangeResult } from './move.js';
+import { IMPASSABLE, type MoveRangeResult, type Occupancy, buildOccupancy, inZoc, moveCostRow } from './move.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import {
@@ -19,7 +19,7 @@ import {
   terrainAllowsTarget,
   weatherKindOf,
 } from './tactics.js';
-import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from './types.js';
+import { Ailment, type BattleUnit, DIR_OFFSETS, NO_PERSON, NO_UNIT, UnitStatus, isAllySide } from './types.js';
 
 /**
  * 내부 AI 모드(스크립트 0~6 → types.ts scriptAiToInternal 로 이미 변환됨). AI 본체 `0x43ce0c` 의 switch 표 `0x43d4fc`
@@ -113,12 +113,19 @@ function attackScoreAgainst(session: BattleSession, mode: number, attacker: Batt
   return score;
 }
 
-/** Ai_TerrainScore(0x43c5af): 성·관문·요새·마을·병영(8), 아니면 TerrainEff-10. */
+/**
+ * Ai_TerrainScore(0x43c5af): 후보 칸이 성·관문·요새·마을·병영(18~22)이면 8, 아니면 max(TerrainEff − 10, 0).
+ * 이때 TerrainEff 는 `0x4419ae` = **유닛이 지금 서 있는 칸**의 지형 효과다(`0x4036c0` 현재 위치 → `0x437b31` 지형 →
+ * 계열 이동표 앞 30B). 후보 칸 지형이 아니고, 10 이하(평지·숲 등)면 0 이라 음수가 되지 않는다. 예전 재구현은 후보 칸 지형
+ * 효과 − 10 을 그대로 써서 숲(9·8) 칸에 −1·−2 를 주었다.
+ */
 function terrainScoreAt(session: BattleSession, unit: BattleUnit, cell: Cell): number {
   const terrain = session.terrainAt(cell.x, cell.y);
-  if (terrain === null) return 0;
-  if (terrain === 18 || terrain === 19 || terrain === 20 || terrain === 21 || terrain === 22) return 8;
-  return terrainEffect(unit.classId, terrain, session.getMoveTable()) - 10;
+  if (terrain !== null && terrain >= 18 && terrain <= 22) return 8;
+  const here = session.terrainAt(unit.x, unit.y);
+  if (here === null) return 0;
+  const eff = terrainEffect(unit.classId, here, session.getMoveTable());
+  return eff > 10 ? eff - 10 : 0;
 }
 
 interface CellScore {
@@ -148,39 +155,249 @@ function bestAttackFromCells(session: BattleSession, mode: number, unit: BattleU
   return best;
 }
 
-function moveTowardNearest(moveRange: MoveRangeResult, self: Cell, targets: readonly Cell[]): Cell | null {
-  let bestCell: Cell | null = null;
-  let bestDist = Infinity;
-  for (const cell of moveRange.reachable) {
-    for (const t of targets) {
-      const d = Math.abs(cell.x - t.x) + Math.abs(cell.y - t.y);
-      if (d < bestDist) {
-        bestDist = d;
-        bestCell = cell;
-      }
-    }
-  }
-  if (!bestCell || (bestCell.x === self.x && bestCell.y === self.y)) return null;
-  return bestCell;
-}
-
 function finalize(unit: BattleUnit, cs: CellScore): AiPlan {
   const moveTo = cs.cell.x === unit.x && cs.cell.y === unit.y ? null : cs.cell;
   return { moveTo, action: 'attack', targetSlot: cs.target.slot };
 }
 
-function planChaseNoAttack(session: BattleSession, unit: BattleUnit): AiPlan {
-  const moveRange = session.moveRangeOf(unit.slot);
-  const waitPlan: AiPlan = { moveTo: null, action: 'wait', targetSlot: null };
-  if (!moveRange) return waitPlan;
-  let targets: Cell[] = [];
-  if (unit.aiTargetPerson !== NO_PERSON && unit.aiTargetPerson !== 0xffff) {
-    const t = session.unitOfPerson(unit.aiTargetPerson);
-    if (t && t.status === UnitStatus.OnMap) targets = [{ x: t.x, y: t.y }];
+// ---- 목적지 쪽 이동(경로 거리) — 0x43a4a8 flags 2 · 0x439fce · 0x43a318 ----
+//
+// 원작은 목표 쪽으로 갈 때 맨해튼 거리가 아니라 **이동 비용 경로**를 쓴다. 예전 재구현(moveTowardNearest)은 도달 가능한 칸 중
+// 목표와 맨해튼 거리가 가장 짧은 칸으로 갔기 때문에, 울타리(지형 14)·절벽 뒤에 있는 유닛이 벽에 붙은 채 몇 턴이고 멈춰 있었다
+// (S_18 관도: 5턴째 (15,30) 으로 진격 명령을 받은 심배·곽도·궁병4 가 원소 진영 안 (9,10)~(10,11) 에서 끝까지 나오지 않음).
+
+/** 이 유닛 기준 지형 이동 비용(255 = 불가). 험로 이동(0x22)이면 통과 가능한 칸은 1(0x441930). */
+function moveCostFn(session: BattleSession, unit: BattleUnit): (x: number, y: number) => number {
+  const row = moveCostRow(session.getMoveTable(), unit.classId);
+  return (x, y) => {
+    const t = session.terrainAt(x, y);
+    const c = t === null ? IMPASSABLE : (row[t] ?? IMPASSABLE);
+    return unit.roughMove && c !== IMPASSABLE ? 1 : c;
+  };
+}
+
+/**
+ * 이동 비용 홍수 채우기(`0x43a4a8`, 한도 0xFF). start 에서 비용 층별로 넓히며 [y*w+x] = 비용(못 가면 0xFFFF).
+ * - 다른 그룹(아군측 ↔ 적측) 유닛 칸은 들어갈 수 없다(`0x43a927`~`0x43a965`, +0x0D&0x80 갈래는 미구현).
+ * - stopAtZoc(마지막 인자 1)이면 출발 칸이 아닌 ZOC 칸에서 더 넓히지 않는다(`0x43a7f4`~`0x43a816`).
+ */
+function floodCost(session: BattleSession, unit: BattleUnit, start: Cell, stopAtZoc: boolean, occ: Occupancy): Uint16Array {
+  const g = session.grid!;
+  const n = g.w * g.h;
+  const dist = new Uint16Array(n).fill(0xffff);
+  const cost = moveCostFn(session, unit);
+  const ally = isAllySide(unit.slot);
+  dist[start.y * g.w + start.x] = 0;
+  let maxSet = 0; // 지금까지 매긴 가장 큰 비용 — 그 너머 층은 빈 층이라 그만 돈다
+  for (let level = 0; level <= 0xff && level <= maxSet; level++) {
+    for (let c = 0; c < n; c++) {
+      if (dist[c] !== level) continue;
+      const cx = c % g.w;
+      const cy = (c - cx) / g.w;
+      if (stopAtZoc && !unit.chargeMove && !(cx === start.x && cy === start.y) && inZoc(g, occ, cx, cy, unit.slot)) continue;
+      for (const [dx, dy] of DIR_OFFSETS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+        const ni = ny * g.w + nx;
+        if (dist[ni] !== 0xffff) continue;
+        const k = cost(nx, ny);
+        if (k >= IMPASSABLE || level + k > 0xff) continue;
+        const o = occ[ni]!;
+        if (o !== NO_UNIT && isAllySide(o) !== ally) continue;
+        dist[ni] = level + k;
+        if (level + k > maxSet) maxSet = level + k;
+      }
+    }
   }
-  if (targets.length === 0) targets = [{ x: unit.aiTargetX, y: unit.aiTargetY }];
-  const cell = moveTowardNearest(moveRange, unit, targets);
-  return cell ? { moveTo: cell, action: 'wait', targetSlot: null } : waitPlan;
+  return dist;
+}
+
+/**
+ * 목적지 가중(`0x43a318`, 재귀): w < 9 면 끝. 칸 점수가 0 이고 그 칸이 비었거나 자기 칸이면 w 를 넣는다. 병과 15·16(포차 1·2단계)이
+ * 아니면 4방향 이웃에 w > 10 ? w − 10 : w − 1 로 다시 부른다 → 20 이면 중심 20 / 이웃 10 / 그 다음 9, 10 이면 중심 10 / 이웃 9.
+ */
+function addDestWeight(session: BattleSession, unit: BattleUnit, bonus: Map<number, number>, x: number, y: number, w: number): void {
+  if (w < 9) return;
+  const g = session.grid!;
+  const idx = y * g.w + x;
+  if ((bonus.get(idx) ?? 0) === 0) {
+    const o = session.unitAt(x, y);
+    if (!o || o.slot === unit.slot) bonus.set(idx, w);
+  }
+  if (unit.classId === 15 || unit.classId === 16) return;
+  for (const [dx, dy] of DIR_OFFSETS) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+    addDestWeight(session, unit, bonus, nx, ny, w > 10 ? w - 10 : w - 1);
+  }
+}
+
+/**
+ * 경로 걷기(`0x439fce`, 마지막 인자 1): 지금 칸에서 홍수 비용(목적지 기준)이 **더 작은** 이웃(방향 0~3 중 가장 작은 것, 같으면 먼저 본
+ * 방향)으로, 남은 이동력이 그 칸 비용 이상일 때만 한 칸씩 간다. 목적지가 아닌 ZOC 칸은 건너뛴다(돌격 이동이면 무시). 목적지에
+ * 닿기 전에 멈추면 그 칸에 가중을 준다 — 칸에 유닛이 있으면(자기 자신 포함) 20, 비었으면 10(`0x43a213`~`0x43a262`).
+ */
+function walkTowardDest(session: BattleSession, unit: BattleUnit, dest: Cell, dist: Uint16Array, occ: Occupancy, bonus: Map<number, number>): void {
+  const g = session.grid!;
+  const cost = moveCostFn(session, unit);
+  let budget = session.movePowerOf(unit.slot) ?? 0;
+  let cx = unit.x;
+  let cy = unit.y;
+  let reached = cx === dest.x && cy === dest.y;
+  while (!reached) {
+    let curD = dist[cy * g.w + cx]!;
+    let best = -1;
+    let bestCost = 0;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIR_OFFSETS[d]!;
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+      const isDest = nx === dest.x && ny === dest.y;
+      if (!isDest && !unit.chargeMove && inZoc(g, occ, nx, ny, unit.slot)) continue;
+      const nd = dist[ny * g.w + nx]!;
+      if (curD <= nd) continue;
+      const k = cost(nx, ny);
+      if (budget < k) continue;
+      curD = nd;
+      best = d;
+      bestCost = k;
+    }
+    if (best < 0) break;
+    cx += DIR_OFFSETS[best]![0];
+    cy += DIR_OFFSETS[best]![1];
+    budget -= bestCost;
+    reached = cx === dest.x && cy === dest.y;
+  }
+  if (!reached) addDestWeight(session, unit, bonus, cx, cy, session.unitAt(cx, cy) || (cx === unit.x && cy === unit.y) ? 20 : 10);
+}
+
+/**
+ * 목적지까지 경로가 있으면 걷기 가중을 넣고 true(`0x43d21e`~`0x43d2b6`, `0x43c981`~`0x43ca07`): 먼저 ZOC 를 지키는 홍수(인자 1)로
+ * 지금 칸에 닿는지 보고, 안 닿으면 ZOC 를 무시한 홍수(인자 0)로 다시 본다. 그래도 못 닿으면 false.
+ */
+function addPathBonus(session: BattleSession, unit: BattleUnit, dest: Cell, bonus: Map<number, number>): boolean {
+  const g = session.grid;
+  if (!g || dest.x < 0 || dest.y < 0 || dest.x >= g.w || dest.y >= g.h) return false;
+  const occ = buildOccupancy(g.w, g.h, session.units);
+  const self = unit.y * g.w + unit.x;
+  let dist = floodCost(session, unit, dest, true, occ);
+  if (dist[self] === 0xffff) {
+    dist = floodCost(session, unit, dest, false, occ);
+    if (dist[self] === 0xffff) return false;
+  }
+  walkTowardDest(session, unit, dest, dist, occ, bonus);
+  return true;
+}
+
+/**
+ * 탐색 flags 8(`0x43a4a8`): 지금 칸에서 이동 비용 순(같은 비용은 위→아래, 왼→오른쪽)으로 넓혀 가며, 처음으로 「그 칸에서 공격 사정에
+ * 드는 적」이 있는 칸을 만나면 그 적을 돌려준다. 한도(maxCost)는 이동력 또는 0xFF. 없으면 null.
+ * [단순화] 원작은 공격 가능 격자(0x4B52E0, `0x43c37a` 가 채움)에 칸마다 적 하나만 적어 두는데, 여기서는 그 칸에서 칠 수 있는 적 중
+ * 슬롯이 가장 앞인 것을 고른다.
+ */
+function nearestAttackableEnemy(session: BattleSession, unit: BattleUnit, enemies: readonly BattleUnit[], maxCost: number): BattleUnit | null {
+  const g = session.grid;
+  if (!g) return null;
+  const occ = buildOccupancy(g.w, g.h, session.units);
+  const dist = floodCost(session, unit, unit, true, occ);
+  const pattern = attackPatternOf(session, unit, statsOf(session, unit));
+  for (let level = 0; level <= maxCost; level++) {
+    for (let c = 0; c < dist.length; c++) {
+      if (dist[c] !== level) continue;
+      const x = c % g.w;
+      const y = (c - x) / g.w;
+      if (occ[c] !== NO_UNIT && occ[c] !== unit.slot) continue;
+      const cells = attackCells(pattern, x, y, g.w, g.h);
+      for (const e of enemies) if (cells.some((p) => p.x === e.x && p.y === e.y)) return e;
+    }
+  }
+  return null;
+}
+
+/**
+ * 칸 평가 `0x43c619`(flags 4)를 목적지 가중과 함께: 칸 점수 = 가중 + max(공격, 책략)(모드 4 는 둘 다 0) + 지형 점수, 상한 255.
+ * 자기 칸이고 공격 점수가 0 이면 +1. 가장 높은 칸(같으면 먼저 본 칸)을 고르고, 그 칸의 책략 점수가 공격보다 크면 책략.
+ */
+function bestCellWithBonus(
+  session: BattleSession,
+  mode: number,
+  unit: BattleUnit,
+  cells: readonly Cell[],
+  enemies: readonly BattleUnit[],
+  bonus: Map<number, number>,
+): AiPlan | null {
+  const g = session.grid!;
+  let best: { score: number; plan: AiPlan } | null = null;
+  for (const cell of cells) {
+    const terr = terrainScoreAt(session, unit, cell);
+    let atk: CellScore | null = null;
+    let tac: TacticChoice | null = null;
+    if (mode !== AiMode.ChaseTargetNoAttack) {
+      atk = bestAttackFromCells(session, mode, unit, [cell], enemies);
+      tac = bestTacticFromCells(session, unit, [cell]);
+    }
+    const atkRaw = atk ? Math.max(atk.score - terr, 0) : 0;
+    const tacRaw = tac ? Math.max(tac.score - terr, 0) : 0;
+    let score = Math.min((bonus.get(cell.y * g.w + cell.x) ?? 0) + Math.max(atkRaw, tacRaw), 255);
+    score = Math.min(score + terr, 255);
+    const isSelf = cell.x === unit.x && cell.y === unit.y;
+    if (isSelf && atkRaw === 0) score = Math.min(score + 1, 255);
+    if (best && score <= best.score) continue;
+    const moveTo = isSelf ? null : cell;
+    let plan: AiPlan;
+    if (tac && tacRaw > atkRaw) plan = { moveTo, action: 'tactic', targetSlot: tac.targetSlot, tacticId: tac.tacticId, tacticCenter: tac.center };
+    else if (atk) plan = { moveTo, action: 'attack', targetSlot: atk.target.slot };
+    else plan = { moveTo, action: 'wait', targetSlot: null };
+    best = { score, plan };
+  }
+  return best ? best.plan : null;
+}
+
+/**
+ * 내부 모드 1 의 「칠 적이 없을 때」(`0x43c8b9` 뒷부분): 한도 0xFF 로 가장 가까운 공격 가능 적을 찾아 그 칸까지 경로 가중을 넣고 칸
+ * 평가. 경로가 없으면 제자리(`0x43ca2f`).
+ */
+function planAggressiveApproach(session: BattleSession, unit: BattleUnit, moveRange: MoveRangeResult, enemies: readonly BattleUnit[]): AiPlan {
+  const waitPlan: AiPlan = { moveTo: null, action: 'wait', targetSlot: null };
+  const target = nearestAttackableEnemy(session, unit, enemies, 0xff);
+  if (!target) return waitPlan;
+  const bonus = new Map<number, number>();
+  if (!addPathBonus(session, unit, { x: target.x, y: target.y }, bonus)) return waitPlan;
+  return bestCellWithBonus(session, AiMode.Aggressive, unit, moveRange.reachable, enemies, bonus) ?? waitPlan;
+}
+
+/**
+ * 내부 모드 0·4(`0x43d0c4`). 목적지 = 목표 유닛 칸(+0x08) 또는 목표 좌표(+0x09/+0x0A).
+ * - 목표 유닛이 있고 flags 8(이동력 한도)로 찾은 「가장 가까운 칠 수 있는 적」이 그 유닛이면 목적지 가중 20(`0x43d1ce`).
+ * - 아니면 목적지 가중 10 + 경로 걷기 가중. 경로가 아예 없으면 모드 1 길(`0x43c8b9`).
+ * 그다음 칸 평가(모드 4 는 공격·책략 점수 없이 가중·지형만). 이 함수가 고른 칸에서 공격·책략까지 정한다.
+ */
+function planChase(session: BattleSession, unit: BattleUnit, mode: number, moveRange: MoveRangeResult, enemies: readonly BattleUnit[]): AiPlan {
+  const waitPlan: AiPlan = { moveTo: null, action: 'wait', targetSlot: null };
+  const hasUnitTarget = unit.aiTargetPerson !== NO_PERSON && unit.aiTargetPerson !== 0xffff;
+  const target = hasUnitTarget ? session.unitOfPerson(unit.aiTargetPerson) : null;
+  if (hasUnitTarget && (!target || target.status !== UnitStatus.OnMap)) {
+    // 목표 유닛 소실 → 원작은 행동 전(`0x43cea4`)에 모드 1 로 바꾼다. dropLostAiTarget 을 거치지 않은 호출 대비.
+    const best = bestActionFromCells(session, AiMode.Aggressive, unit, moveRange.reachable, enemies);
+    return best ? best.plan : planAggressiveApproach(session, unit, moveRange, enemies);
+  }
+  const dest: Cell = target ? { x: target.x, y: target.y } : { x: unit.aiTargetX, y: unit.aiTargetY };
+  const bonus = new Map<number, number>();
+  const movePower = session.movePowerOf(unit.slot) ?? 0;
+  if (target && nearestAttackableEnemy(session, unit, enemies, movePower)?.slot === target.slot) {
+    addDestWeight(session, unit, bonus, dest.x, dest.y, 20);
+  } else {
+    addDestWeight(session, unit, bonus, dest.x, dest.y, 10);
+    if (!addPathBonus(session, unit, dest, bonus)) {
+      if (mode === AiMode.ChaseTargetNoAttack) return waitPlan; // [추정] 모드 1 길의 공격·책략은 끝(`0x43d468`)에서 모드 4 라 건너뛴다
+      const best = bestActionFromCells(session, AiMode.Aggressive, unit, moveRange.reachable, enemies);
+      return best ? best.plan : planAggressiveApproach(session, unit, moveRange, enemies);
+    }
+  }
+  return bestCellWithBonus(session, mode, unit, moveRange.reachable, enemies, bonus) ?? waitPlan;
 }
 
 /**
@@ -199,7 +416,11 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
   if (enemies.length === 0) return waitPlan;
   const mode = unit.aiMode;
 
-  if (mode === AiMode.ChaseTargetNoAttack) return planChaseNoAttack(session, unit);
+  // 0·4(`0x43d0c4`): 목적지 가중 + 경로 걷기 + 칸 평가(planChase). 부동이면 이동 범위가 자기 칸뿐이다.
+  if (mode === AiMode.ChaseTarget || mode === AiMode.ChaseTargetNoAttack) {
+    const moveRange = session.moveRangeOf(unitSlot);
+    return moveRange ? planChase(session, unit, mode, moveRange, enemies) : waitPlan;
+  }
 
   const moveRange = mode === AiMode.StationaryAttackOnly ? null : session.moveRangeOf(unitSlot);
   const cells: Cell[] = moveRange ? moveRange.reachable : [{ x: unit.x, y: unit.y }];
@@ -209,27 +430,8 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
   // 3(스크립트 0): 이동력 안에서 칠 적이 없으면 목적지 = 자기 칸(`0x43d3f6`). 2: 원래 제자리.
   if (mode === AiMode.AttackIfReachable || mode === AiMode.StationaryAttackOnly) return waitPlan;
 
-  if (mode === AiMode.Aggressive) {
-    if (!moveRange) return waitPlan;
-    const cell = moveTowardNearest(moveRange, unit, enemies);
-    return cell ? { moveTo: cell, action: 'wait', targetSlot: null } : waitPlan;
-  }
-
-  if (mode === AiMode.ChaseTarget) {
-    if (!moveRange) return waitPlan;
-    // 목표 유닛(+0x08)이 있으면 그 칸, 없으면(0xFF) 목표 좌표(+0x09/+0x0A, `0x43d162`). 목표 유닛이 맵에서 사라지면
-    // 원작은 목표를 지우고 모드를 1로 바꾼다(`0x43cea4` → `0x4447be(1)`) — 여기서는 그 턴만 1처럼 가장 가까운 적을 쫓는다
-    // [단순화: 모드 값 자체는 바꾸지 않는다]. 목적지 가중(`0x43a318`, 목표 칸 보너스 10/20)은 근사(공격 우선 → 목표 쪽 이동).
-    const hasUnitTarget = unit.aiTargetPerson !== NO_PERSON && unit.aiTargetPerson !== 0xffff;
-    const target = hasUnitTarget ? session.unitOfPerson(unit.aiTargetPerson) : null;
-    const goals = hasUnitTarget
-      ? target && target.status === UnitStatus.OnMap
-        ? [{ x: target.x, y: target.y }]
-        : enemies
-      : [{ x: unit.aiTargetX, y: unit.aiTargetY }];
-    const cell = moveTowardNearest(moveRange, unit, goals);
-    return cell ? { moveTo: cell, action: 'wait', targetSlot: null } : waitPlan;
-  }
+  // 1(`0x43c8b9`): 칠 적이 없으면 가장 가까운(경로 비용) 공격 가능 적 쪽으로 경로 가중 + 칸 평가.
+  if (mode === AiMode.Aggressive && moveRange) return planAggressiveApproach(session, unit, moveRange, enemies);
 
   return waitPlan;
 }
