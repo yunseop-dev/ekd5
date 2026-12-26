@@ -88,7 +88,7 @@ import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, SceneRenderer, StartMenuChoice, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic } from '../vm/tacticFx.js';
-import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
+import { attackDisplayStart, knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -3530,6 +3530,32 @@ export class PixiRenderer implements SceneRenderer {
   private async playAttackResult(result: AttackResult): Promise<void> {
     const s = this.battleSession;
     if (!s) return;
+    // 원작 순서(타격마다 휘두름 → 결과 창 → HP 쓰기, 반격은 그 뒤)대로 보이게 화면 HP/MP 를 타격 전 값으로 되돌렸다가 타격마다
+    // 맞춘다. 끝나면(중간에 끊겨도) resolveAttack 이 정한 최종값으로 돌려놓는다(vm/attackFx.ts attackDisplayStart).
+    const start = attackDisplayStart(result);
+    const finals = new Map<number, { hp: number; mp: number }>();
+    for (const [slot, v] of start) {
+      const u = s.units[slot];
+      if (!u) continue;
+      finals.set(slot, { hp: u.hp, mp: u.mp });
+      u.hp = v.hp;
+      u.mp = v.mp;
+    }
+    try {
+      await this.playAttackStrikes(result);
+    } finally {
+      for (const [slot, v] of finals) {
+        const u = s.units[slot];
+        if (!u) continue;
+        u.hp = v.hp;
+        u.mp = v.mp;
+      }
+    }
+  }
+
+  private async playAttackStrikes(result: AttackResult): Promise<void> {
+    const s = this.battleSession;
+    if (!s) return;
     const attacker = s.units[result.attackerSlot];
     const target = s.units[result.targetSlot];
     if (!attacker || !target) return;
@@ -3560,10 +3586,17 @@ export class PixiRenderer implements SceneRenderer {
       number?.destroy();
       this.battleFx.clearOverride(result.attackerSlot);
       this.battleFx.clearOverride(result.targetSlot);
+      // 타격 뒤 결과 창(`0x405e18` `0x452964(대상, 공격자, −HP, −MP, 0, 0, 방어구 경험치, 1)`) → HP/MP 쓰기(`0x405e5d`·`0x405e9f`).
+      // 모두 0 이면 창은 뜨지 않는다(적이 빗나간 경우 등). 대상이 플레이어 부대면 경험치 막대 창(방어구 경험치).
+      target.hp = strike.targetHpAfter;
+      target.mp = strike.targetMpAfter;
+      if (this.battleViewVisible && !this.battleAiFastForward) {
+        await this.showResultPopup(result.targetSlot, -strike.damage, -strike.mpDamage, { exp: 0, weaponExp: 0, armorExp: strike.armorExp });
+      }
     }
     // 경험치: 떠오르는 「EXP+n」 글자 대신 원작 경험치 팝업(D24).
     if (result.attackerExp > 0 && attacker.faction === Faction.Player) await this.showExpPopup(result.attackerSlot, result.weaponExp, 0);
-    if (result.counter) await this.playAttackResult(result.counter);
+    if (result.counter) await this.playAttackStrikes(result.counter);
     // 맞은 자세(SPC 3)·휘두른 자세(ATK)가 다음 공격/행동까지 그대로 남지 않게(결함 3): 공격자·대상 모두 여기서 지운다.
     this.battleFx.clearOverride(result.attackerSlot);
     this.battleFx.clearOverride(result.targetSlot);

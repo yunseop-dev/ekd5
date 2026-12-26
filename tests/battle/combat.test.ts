@@ -10,6 +10,7 @@ import { computeCombatStats } from '../../src/battle/combatStats.js';
 import { BattleSession } from '../../src/battle/session.js';
 import { ScriptedRng } from '../../src/battle/rng.js';
 import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
+import { attackDisplayStart } from '../../src/vm/attackFx.js';
 
 // ---- 노트 0.12 의 조조/황건적1 자질·장비(실측 DATA.E5 값)를 그대로 쓴 합성 마스터 데이터 ----
 
@@ -216,6 +217,22 @@ describe('resolveAttack — 전체 시퀀스(명중/분산/필살/연속공격/�
     expect(result.strikes[0]!.hit).toBe(false);
     expect(result.attackerExp).toBe(6);
     expect(result.weaponExp).toBe(1); // 무기 경험치만 빗나감 1(0x403cdd)
+  });
+
+  it('타격마다 대상 HP 앞뒤 값을 남기고, 화면 출발값은 반격 피해 전 HP(원작은 공격 타격 → 결과 창 → HP 쓰기 → 그 뒤 반격, `0x406851`)', () => {
+    const s = session00();
+    const cao = s.units[0]!;
+    const hb = s.units[35]!;
+    const caoBefore = cao.hp;
+    const hbBefore = hb.hp;
+    const result = resolveAttack(s, 0, 35, new ScriptedRng([0, 0, 99, 99, 0, 0, 99]));
+    expect(result.strikes[0]).toMatchObject({ targetHpBefore: hbBefore, targetHpAfter: hbBefore - 42 });
+    expect(result.counter!.strikes[0]).toMatchObject({ targetHpBefore: caoBefore, targetHpAfter: caoBefore - 9 });
+    // 모델은 반격까지 이미 반영됐다 — 연출은 이 출발값으로 되돌렸다가 타격 순서대로 깎는다.
+    expect(cao.hp).toBe(caoBefore - 9);
+    const start = attackDisplayStart(result);
+    expect(start.get(35)).toEqual({ hp: hbBefore, mp: hb.mp });
+    expect(start.get(0)).toEqual({ hp: caoBefore, mp: cao.mp });
   });
 
   it('처치 시 경험치 24(La 3 > Lt 1 → max(32 − 4·2, 10))', () => {
