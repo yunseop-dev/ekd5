@@ -62,7 +62,10 @@ function terrainEffAt(session: BattleSession, unit: BattleUnit, m: CombatMaster)
   return terrainEffect(unit.classId, t, m.moveTable);
 }
 
-/** Calc_PhysHitChance(A,T)(0x43d61d). */
+/**
+ * Calc_PhysHitChance(A,T)(0x43d61d). 순서: ① A 가 간접 계열이고 T 에게 0x38 → 0 ② T 혼란(+0x1e & 8) → 100
+ * ③ 순발 사다리(0x441792 = 버프 적용 순발) ④ A 의 0x27 가산(상한 100, 0x481fc0) ⑤ T 의 0x35·0x37 감산(0 하한).
+ */
 export function physHitChance(
   attackerAgi: number,
   targetAgi: number,
@@ -101,18 +104,18 @@ export function physDamage(
   const atk = Math.floor((attacker.stats.atk * attacker.terrainEff) / 10);
   const def = Math.floor((target.stats.def * target.terrainEff) / 10);
   if (random) {
-    const chance = target.confused
-      ? 100
-      : physHitChance(
-          attacker.stats.agi,
-          target.stats.agi,
-          isRangedFamily(familyOf(attacker.classId)),
-          hasEquipEffect(0x38, target.stats.equipment),
-          false,
-          equipEffectValue(0x27, attacker.stats.equipment),
-          equipEffectValue(0x35, target.stats.equipment),
-          equipEffectValue(0x37, target.stats.equipment),
-        );
+    // 혼란 100% 는 간접 방어(0x38) 판정 뒤에 온다(0x43d6c7 → 0x43d6e8): 궁·궁기·포차가 거울갑옷 대상을
+    // 치면 대상이 혼란이어도 0%.
+    const chance = physHitChance(
+      attacker.stats.agi,
+      target.stats.agi,
+      isRangedFamily(familyOf(attacker.classId)),
+      hasEquipEffect(0x38, target.stats.equipment),
+      target.confused ?? false,
+      equipEffectValue(0x27, attacker.stats.equipment),
+      equipEffectValue(0x35, target.stats.equipment),
+      equipEffectValue(0x37, target.stats.equipment),
+    );
     // RNG ①: 혼란 대상이어도 Rand_Percent(100) 호출 자체는 소비한다(항상 true).
     if (!rng.percent(chance)) return { hit: false, value: 0 };
   }
@@ -278,8 +281,7 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
     const attackerStats = statsOf(attacker, m);
     const targetStats = statsOf(target, m);
     const targetConfused = (target.ailments & Ailment.Confusion) !== 0;
-    // 혼란 대상이면 명중 100%(formula-notes 0.4) — physHitChance 는 공통식이라 여기서 분기 전달 대신
-    // target 쪽 agi 를 그대로 넘기고, 혼란이면 hitLadder 결과를 무시하도록 physDamage 호출 전에 처리한다.
+    // 혼란 대상이면 명중 100%(formula-notes 0.4). 단 간접 방어(0x38) 0% 가 먼저다 — physHitChance 참고.
     const terrA = terrainEffAt(session, attacker, m);
     const terrT = terrainEffAt(session, target, m);
     const phys = physDamage(

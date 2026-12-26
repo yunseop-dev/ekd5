@@ -31,8 +31,10 @@ export interface CombatStats {
 }
 
 /**
- * 유닛의 전투용 파생 능력치. ATK/DEF/SPI/AGI/MOR = min(Buff(min(자질+누적성장+장비보정, cap), 버프단계), cap)
- * (cap 400, 사기만 300). maxHp/maxMp 는 버프 영향을 받지 않는다(0.3 에 Buff() 적용 언급 없음).
+ * 유닛의 전투용 파생 능력치. ATK/DEF/SPI/AGI/MOR = min(Buff(min(자질+누적성장+장비보정, 기본 상한), 버프단계), 400).
+ * 기본 상한은 공격·방어·정신 400(0x4074c6/0x4074f7/0x407528), 순발·사기 300(0x407559/0x40758a 의 push 0x12c).
+ * 버프 뒤 상한은 다섯 능력 모두 400(0x44165f/0x4416f6/0x441744/0x441792/0x4417e0 의 cmp 0x190).
+ * maxHp/maxMp 는 버프 영향을 받지 않는다(0.3 에 Buff() 적용 언급 없음).
  */
 export function computeCombatStats(unit: BattleUnit, classes: readonly Class[], items: readonly Item[]): CombatStats {
   const equipment = buildEquipment(unit.equip, items);
@@ -41,7 +43,7 @@ export function computeCombatStats(unit: BattleUnit, classes: readonly Class[], 
   const atkBase = base(0, 400);
   const defBase = base(1, 400);
   const spiBase = base(2, 400);
-  const agiBase = base(3, 400);
+  const agiBase = base(3, 300);
   const morBase = Math.min(unit.aptitudes[4]! + g(4) + equipBonus(4, equipment), 300);
   const cls = classes[unit.classId];
   const immobile = (unit.ailments & 0x02) !== 0;
@@ -54,7 +56,7 @@ export function computeCombatStats(unit: BattleUnit, classes: readonly Class[], 
     def: Math.min(applyBuff(defBase, unit.buffs[1]), 400),
     spi: Math.min(applyBuff(spiBase, unit.buffs[2]), 400),
     agi: Math.min(applyBuff(agiBase, unit.buffs[3]), 400),
-    mor: Math.min(applyBuff(morBase, unit.buffs[4]), 300),
+    mor: Math.min(applyBuff(morBase, unit.buffs[4]), 400),
     movePower,
     maxHp: unit.maxHp,
     maxMp: unit.maxMp,
