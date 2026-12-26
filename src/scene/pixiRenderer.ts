@@ -3207,11 +3207,11 @@ export class PixiRenderer implements SceneRenderer {
     const g = s.grid;
     const pattern = this.attackPatternOf(s, u);
     const cells = g ? attackCells(pattern, u.x, u.y, g.w, g.h) : [];
-    // 후보가 없으면 범위를 그리지 않고 문구 뒤 행동 메뉴로(`0x457478` → `0x43fc35` → 메뉴 루프 `0x440226`).
+    // 후보가 없으면 범위를 보이며 문구 → SE01 뒤 행동 메뉴로(`0x457478` → `0x43fc35` → 메뉴 루프 `0x440226`).
     // 메뉴가 이 경우 공격 단추를 끄므로(openBattleMenu) 평소에는 닿지 않는다.
     const none = this.attackCandidateMessage(s, u);
     if (none) {
-      void this.showTargetPickMessage(none, 'menu');
+      void this.showTargetPickMessage(none, 'menu', { cells, kind: 'attack' });
       return;
     }
     this.drawBattleRange(cells, 'attack', { x: u.x, y: u.y });
@@ -3266,11 +3266,20 @@ export class PixiRenderer implements SceneRenderer {
   private async showTargetPickMessage(
     message: string,
     next: 'attack' | 'tactic-target' | 'item-target' | 'tactic-list' | 'item-list' | 'menu',
+    noCandidate?: { cells: readonly { x: number; y: number }[]; kind: 'attack' | 'tactic' },
   ): Promise<void> {
     const ui = this.bp;
     if (!ui) return;
     ui.mode = 'busy';
-    await this.showStripBanner(message);
+    // 후보가 없을 때(`0x45731d`): 고르기 범위를 먼저 그리고(`0x45743a` `0x4559bc` → `0x457442` 다시 그림) 띠 문구(`0x457461`~`0x457484`)
+    // → 범위를 지우고(`0x457698`) → 고르기를 그만둔 소리 SE01(`0x4576c7` `0x4768a0(1, 1)`, 오른쪽 클릭 취소와 같은 끝) 뒤 0xff 로 돌아간다.
+    if (noCandidate) this.drawBattleRange(noCandidate.cells, noCandidate.kind);
+    try {
+      await this.showStripBanner(message);
+    } finally {
+      if (noCandidate) this.battleRangeGfx.clear();
+    }
+    if (noCandidate) this.playSe(1, 1);
     if (this.bp !== ui || ui.mode !== 'busy') return;
     if (next === 'attack' || next === 'tactic-target' || next === 'item-target') {
       ui.mode = next;
@@ -3329,11 +3338,12 @@ export class PixiRenderer implements SceneRenderer {
     // 아군 대상 책략(모드 3: 회복·상승·회귀)은 자기 칸도 고를 수 있다(`0x4573eb` → `0x438726` 플래그 비트 0 → `0x439ba4`).
     const cells = tactic && tacticFiltersByFaction(tacticId) ? pickCellsWithSelf(tacticPicksAllies(tactic), u, patternCells) : patternCells;
     if (tactic && tacticFiltersByFaction(tacticId)) {
-      // 범위 안에 고를 수 있는 편의 부대가 없으면 범위를 그리지 않고 문구 뒤 책략 창으로(`0x457450`~`0x457487`).
+      // 범위 안에 고를 수 있는 편의 부대가 없으면 범위를 보이며 문구 → SE01 뒤 책략 창으로(`0x45743a`·`0x457450`~`0x4576c7`).
+      // 목록에서 미리 회색으로 막지 않는다 — 판정은 고른 뒤 고르기 루틴 안에서 한다.
       const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
       const none = tacticNoCandidateMessage(tactic, u, inRange);
       if (none) {
-        void this.showTargetPickMessage(none, 'tactic-list');
+        void this.showTargetPickMessage(none, 'tactic-list', { cells, kind: 'tactic' });
         return;
       }
     }
@@ -3391,7 +3401,7 @@ export class PixiRenderer implements SceneRenderer {
     const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
     const none = noPickCandidateMessage(pickModeTargetsAllies(PickMode.Item), u, inRange);
     if (none) {
-      void this.showTargetPickMessage(none, 'item-list');
+      void this.showTargetPickMessage(none, 'item-list', { cells, kind: 'tactic' });
       return;
     }
     this.drawBattleRange(cells, 'tactic', { x: u.x, y: u.y });
