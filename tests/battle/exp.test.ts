@@ -87,8 +87,16 @@ describe('책략 경험치(Exp_Tactic 0x423593)', () => {
     expect(tacticExp(1, 5, 'hpDamageNonKill', false)).toBe(26); // 4*4+10
     expect(tacticExp(5, 1, 'hpDamageNonKill', false)).toBe(8); // sat(10-2)=8
   });
-  it('날씨 등(진영2): 고정 20', () => {
-    expect(tacticExp(1, 1, 'other', false)).toBe(20);
+  it('날씨(진영2, 0x4238f0): 고정 20', () => {
+    expect(tacticExp(1, 1, 'weather', false)).toBe(20);
+    expect(tacticExp(9, 1, 'weather', false)).toBe(20);
+  });
+  it('회복·능력 증감·상태이상(진영0 비피해·진영1)은 20 이 아니라 지원 식(0x4237b8·0x423876)', () => {
+    expect(tacticExp(5, 5, 'other', false)).toBe(10);
+    expect(tacticExp(7, 3, 'other', false)).toBe(8); // sat(10-2)
+    expect(tacticExp(20, 3, 'other', false)).toBe(5); // 하한 5
+    expect(tacticExp(3, 6, 'other', false)).toBe(22); // 4*3+10
+    expect(tacticExp(1, 40, 'other', false)).toBe(100); // 상한 100
   });
 });
 

@@ -41,21 +41,23 @@ export function physArmorExp(attackerLevel: number, defenderLevel: number, hit: 
 }
 
 /**
- * Exp_Tactic(0x423593): 진영 0 + HP 피해 책략(첩보 제외)은 물리 kill 식과 같다.
- * 그 밖(진영0 비피해·진영1 지원): La<Lt? min(4Δ+10,100): max(sat(10-⌊Δ/2⌋,0),5). 진영2(날씨 등): 20.
+ * Exp_Tactic(0x423593): 책략 표 +0x0B(= DATA.E5 0x0C, Tactic.targetFaction, 접근자 `0x428140`)로 셋으로 나뉜다.
+ * - 진영 0(적 대상) + HP 피해 책략(첩보 22 제외, `0x44bd2c`) + 피해 ≥ 대상 HP: 물리 kill 식(총대장 ×2, `0x423689~0x42373c`).
+ * - 진영 0 의 그 밖(빗나감·살아남음·상태이상·능력 하강·첩보)과 진영 1(회복·능력 상승·각성·회귀 등):
+ *   La<Lt ? min(4Δ+10,100) : max(sat(10−⌊Δ/2⌋),5)(`0x42373e~0x4237b3`, `0x4237b8~0x42382d`, `0x423876~0x4238eb`).
+ * - 진영 2(호우·맑음·흐림): 20(`0x4238f0`). 날씨 처리기(`0x4262c8`)는 날씨가 바뀌든 안 바뀌든 `0x426323` 에서 이 값을 받는다.
+ * 'other' 를 예전에는 20 으로 줬다(회복·능력 증감이 같은 레벨에서 10 대신 20) — 'weather' 만 20 이다.
  */
 export function tacticExp(
   attackerLevel: number,
   targetLevel: number,
-  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other',
+  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other' | 'weather',
   isEnemyLeader: boolean,
 ): number {
   const d = Math.abs(attackerLevel - targetLevel);
   if (kind === 'hpDamageKill') return physAttackExp(attackerLevel, targetLevel, true, isEnemyLeader);
-  if (kind === 'hpDamageNonKill') {
-    return attackerLevel < targetLevel ? Math.min(4 * d + 10, 100) : Math.max(sat(10, Math.floor(d / 2)), 5);
-  }
-  return 20;
+  if (kind === 'weather') return 20;
+  return attackerLevel < targetLevel ? Math.min(4 * d + 10, 100) : Math.max(sat(10, Math.floor(d / 2)), 5);
 }
 
 /** Exp_TacticWeapon(0x423923): 무기 보정 능력치가 정신(선·보검)일 때만(호출부 gate). 3(La>Lt면2). */

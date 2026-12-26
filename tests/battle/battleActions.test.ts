@@ -113,6 +113,29 @@ describe('resolveTacticCast(책략 시전 조립)', () => {
     expect(result.targets[0]!.heal).toBeGreaterThan(0);
     expect(target.hp).toBe(Math.min(target.maxHp, hpBefore + result.targets[0]!.heal));
   });
+
+  it('회복 책략 경험치는 20 이 아니라 지원 식(같은 레벨 10, Exp_Tactic 0x423876)', () => {
+    const t = tactic({ effectType: 19, mpCost: 6, targetFaction: 1 });
+    const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], targetFaction: Faction.Player, tactics: new Array(40).fill(t) });
+    const caster = s.unitOfPerson(0)!;
+    const target = s.unitOfPerson(1)!;
+    target.hp = Math.max(1, target.maxHp - 50);
+    caster.exp = 0;
+    const result = resolveTacticCast(s, caster.slot, 39, [{ x: 5, y: 6 }], new Rng(1));
+    expect(caster.level).toBe(target.level);
+    expect(result.casterExpGained).toBe(10);
+    expect(caster.exp).toBe(10);
+  });
+
+  it('날씨 책략(id58 호우)은 날씨가 안 바뀌어도 경험치 20 을 준다(진영 2, 0x4262c8 → 0x426323)', () => {
+    const t = tactic({ effectType: 23, mpCost: 16, targetFaction: 2 });
+    const s = makeSession({ casterXY: [5, 5], targetXY: [5, 6], tactics: new Array(61).fill(t) });
+    const caster = s.unitOfPerson(0)!;
+    caster.exp = 0;
+    const result = resolveTacticCast(s, caster.slot, 58, [{ x: 5, y: 5 }], new Rng(1));
+    expect(result.casterExpGained).toBe(20);
+    expect(caster.exp).toBe(20);
+  });
 });
 
 describe('resolveItemUse(도구 조립)', () => {

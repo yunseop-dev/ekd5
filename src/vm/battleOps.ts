@@ -212,13 +212,16 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
       return true;
     }
     case 0x47: {
-      // ENEMY_UNITS80(테이블 이름 UNIT_TABLE80): 80행 × 12인자, 슬롯 35~114. 둘째 인자 1 = 우군, 그 밖 = 적군.
+      // ENEMY_UNITS80(테이블 이름 UNIT_TABLE80): 80행 × 12인자, 슬롯 35~114. 둘째 인자가 0 이 아니면 제3세력, 그 밖 = 적군.
+      // 핸들러 `0x414d74` 가 플래그 = (둘째 인자 ? 2 : 0) | 1 | (숨김 ? 4 : 0) 로 쓰고(`0x4150ac~0x4150cf`), 진영 변환
+      // `0x44bcfb` 은 bit0·bit1 이 다 서면 3(제3세력)을 준다. 배치(`0x44ecdc`)도 bit0 이 서 있으면 적 쪽 슬롯(35~)으로 보낸다
+      // (`0x44edb4`). 예전 「1 = 우군」 해석은 틀렸다 — S_05 유비·관우·장비·조운이 주황(우군)으로 우리 편 슬롯에 들어갔다.
       const b = builder(state);
       for (let r = 0; r < 80; r++) {
         const cells = row(args[r]);
         const rec = emptyDeployRecord();
         const side = val(cells[1]);
-        fillUnitRecord(rec, cells, side, side === 1 ? Faction.Ally : Faction.Enemy);
+        fillUnitRecord(rec, cells, side, flagOn(side) ? Faction.Third : Faction.Enemy);
         b.records[ALLY_NPC_SLOT_END + r] = rec;
       }
       return true;
