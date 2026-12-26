@@ -85,6 +85,14 @@ export function resolveTacticCast(
       weatherChange(session.setup, session.rng, next);
       result.weatherChangedTo = next;
     }
+    // 날씨 처리기는 바뀌었든 아니든(`0x4262cd`·`0x42627b` 둘 다 `0x426323` 으로 간다) Exp_Tactic(진영 2) = 20 × expMult/10 을 준다.
+    const levelBefore = caster.level;
+    const exp = tacticExpFor(caster, caster, 'weather', false, casterStats);
+    if (exp > 0) {
+      result.casterExpGained = exp;
+      if (addExp(caster, exp) > 0) session.refreshMaxHpMp(caster);
+    }
+    result.casterLevelUps = Math.max(0, caster.level - levelBefore);
     return result;
   }
 

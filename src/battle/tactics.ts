@@ -375,7 +375,7 @@ export function tacticWeatherChange(id: number, climate: number): number | null 
 export function applyTacticExp(
   caster: BattleUnit,
   target: BattleUnit,
-  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other',
+  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other' | 'weather',
   isEnemyLeader: boolean,
   casterStats: CombatStats,
 ): number {
@@ -388,7 +388,7 @@ export function applyTacticExp(
 export function tacticExpFor(
   caster: BattleUnit,
   target: BattleUnit,
-  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other',
+  kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other' | 'weather',
   isEnemyLeader: boolean,
   casterStats: CombatStats,
 ): number {
