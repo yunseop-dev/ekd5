@@ -11,6 +11,7 @@ import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { hitLadder } from './combat.js';
 import { Ailment, type BattleUnit, NO_PERSON, isAllySide } from './types.js';
+import { type TargetPick, noPickCandidateMessage, pickTargetCell } from './targetPick.js';
 
 const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
 
@@ -93,11 +94,14 @@ export function tacticTargetTerrainReject(effectType: number, terrain: number | 
 // 후보 표시 `0x438726` → `0x439ba4` 는 사정 범위 칸을 지형·점유와 상관없이 모두 표시 격자(0x4b92b0+0x12c0)에 넣고,
 // 같은 칸의 유닛 가운데 HP(+0x10) > 0 이고 편(`0x406a90`)이 모드에 맞는 것만 후보 목록에 넣는다.
 
-export const MSG_TACTIC_NO_ALLY_IN_RANGE = '범위내에 아군 부대가 없습니다.'; // 0x498b54
-export const MSG_TACTIC_NO_ENEMY_IN_RANGE = '범위내에 적군 부대가 없습니다.'; // 0x498b74
-export const MSG_TACTIC_TARGET_IS_ENEMY = '적군 부대입니다.'; // 0x498b94
-export const MSG_TACTIC_TARGET_IS_ALLY = '아군 부대는 공격할 수 없습니다.'; // 0x498ba8
-export const MSG_TACTIC_OUT_OF_RANGE = '범위내가 아닙니다.'; // 0x498bc8
+// 문구·클릭 판정은 공격(모드 1)·도구(모드 4)와 같은 루틴이라 battle/targetPick.ts 에 모았다.
+export {
+  MSG_PICK_NO_ALLY_IN_RANGE as MSG_TACTIC_NO_ALLY_IN_RANGE,
+  MSG_PICK_NO_ENEMY_IN_RANGE as MSG_TACTIC_NO_ENEMY_IN_RANGE,
+  MSG_PICK_TARGET_IS_ENEMY as MSG_TACTIC_TARGET_IS_ENEMY,
+  MSG_PICK_TARGET_IS_ALLY as MSG_TACTIC_TARGET_IS_ALLY,
+  MSG_PICK_OUT_OF_RANGE as MSG_TACTIC_OUT_OF_RANGE,
+} from './targetPick.js';
 
 /** 대상 고르기 모드가 아군(모드 3)인가. */
 export function tacticPicksAllies(tactic: Tactic): boolean {
@@ -109,27 +113,14 @@ export function tacticPicksAllies(tactic: Tactic): boolean {
  * → 처리기는 시전하지 않고 책략 창으로 돌아간다. 후보가 있으면 null.
  */
 export function tacticNoCandidateMessage(tactic: Tactic, caster: BattleUnit, unitsInRange: readonly BattleUnit[]): string | null {
-  const allies = tacticPicksAllies(tactic);
-  const any = unitsInRange.some((u) => u.hp > 0 && (isAllySide(u.slot) === isAllySide(caster.slot)) === allies);
-  if (any) return null;
-  return allies ? MSG_TACTIC_NO_ALLY_IN_RANGE : MSG_TACTIC_NO_ENEMY_IN_RANGE;
+  return noPickCandidateMessage(tacticPicksAllies(tactic), caster, unitsInRange);
 }
 
-export type TacticPick = { kind: 'ok' } | { kind: 'ignore' } | { kind: 'reject'; message: string };
+export type TacticPick = TargetPick;
 
-/**
- * 대상 고르기 루프(`0x4574f2`~`0x457682`)에서 클릭 한 번의 결과:
- * - 표시 격자 밖 → SE02 + 「범위내가 아닙니다.」, 계속 고른다(`0x457665`).
- * - 표시 칸이지만 유닛이 없음 → 아무 일 없이 계속 고른다(`0x457599` → `0x457663`).
- * - 유닛의 편이 모드와 다름 → SE02 + 「적군 부대입니다.」(모드 3) / 「아군 부대는 공격할 수 없습니다.」(모드 2), 계속 고른다.
- * - 그 밖 → 그 유닛으로 확정.
- */
+/** 책략 대상 고르기 클릭 한 번의 결과(battle/targetPick.ts pickTargetCell, 모드 2/3). */
 export function tacticPickCell(tactic: Tactic, caster: BattleUnit, target: BattleUnit | null, inRange: boolean): TacticPick {
-  if (!inRange) return { kind: 'reject', message: MSG_TACTIC_OUT_OF_RANGE };
-  if (!target) return { kind: 'ignore' };
-  const sameSide = isAllySide(caster.slot) === isAllySide(target.slot);
-  if (tacticPicksAllies(tactic)) return sameSide ? { kind: 'ok' } : { kind: 'reject', message: MSG_TACTIC_TARGET_IS_ENEMY };
-  return sameSide ? { kind: 'reject', message: MSG_TACTIC_TARGET_IS_ALLY } : { kind: 'ok' };
+  return pickTargetCell(tacticPicksAllies(tactic), caster, target, inRange);
 }
 
 /** 사신 책략(64~67 청룡·주작·현무·백호) 전용 보옥·날씨 조건. */

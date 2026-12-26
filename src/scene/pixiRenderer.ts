@@ -10,6 +10,7 @@ import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
 import { TacticEffect, mpCost, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
+import { PickMode, noPickCandidateMessage, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
 import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
@@ -2746,8 +2747,10 @@ export class PixiRenderer implements SceneRenderer {
       const items = s.getItems();
       // 도구: 소모품(itemCategory Consumable)만 — 태평청령서 같은 보조구는 UNIT_EQUIP 몫이라 여기 올리지 않는다.
       const canItem = [...s.itemBag].some(([id, n]) => n > 0 && items[id] && isBattleUsableItem(items[id]!));
+      // 공격 단추는 공격 범위 안에 적 후보가 있을 때만 켠다(`0x43ff9e` → `0x440383` → `0x438726` 적 모드, 없으면 `0x4405b0(0)` 그대로).
+      const canAttack = this.attackCandidateMessage(s, s.units[ui.slot]!) === null;
       const children = buildActionMenu(this.menuArt(), {
-        attack: () => this.onBattleMenuAttack(),
+        attack: canAttack ? () => this.onBattleMenuAttack() : null,
         tactic: canTactic ? () => this.onBattleMenuMagic() : null,
         item: canItem ? () => this.onBattleMenuItem() : null,
         wait: () => this.onBattleMenuWait(),
@@ -2954,13 +2957,17 @@ export class PixiRenderer implements SceneRenderer {
         if (other && other.aiMode === 7 && !other.actionDone) this.trySelectBattleUnit(cell.x, cell.y);
       }
     } else if (ui.mode === 'attack') {
+      // 공격도 같은 고르기 루프(`0x45731d` 모드 1 = 적): 범위 안 빈 칸 무시, 범위 밖·같은 편은 SE02 + 띠 문구 뒤 계속 고른다.
       const target = s.unitAt(cell.x, cell.y);
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
-      if (target && inRange && target.status === UnitStatus.OnMap && isAllySide(target.slot) !== isAllySide(ui.slot!)) {
-        void this.performPlayerAttack(ui.slot!, target.slot);
-      } else {
-        this.backToBattleMenu();
+      const pick = pickTargetCell(pickModeTargetsAllies(PickMode.Attack), s.units[ui.slot!]!, target, inRange);
+      if (pick.kind === 'ignore') return;
+      if (pick.kind === 'reject') {
+        this.playSe(2, 1);
+        void this.showTargetPickMessage(pick.message, cell, 'attack');
+        return;
       }
+      void this.performPlayerAttack(ui.slot!, target!.slot);
     } else if (ui.mode === 'tactic-target') {
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
       const tactic = s.getTactics()[ui.tacticId!];
@@ -2970,7 +2977,7 @@ export class PixiRenderer implements SceneRenderer {
         if (pick.kind === 'ignore') return;
         if (pick.kind === 'reject') {
           this.playSe(2, 1);
-          void this.showTacticTargetMessage(pick.message, cell, 'tactic-target');
+          void this.showTargetPickMessage(pick.message, cell, 'tactic-target');
           return;
         }
       } else if (!inRange) {
@@ -2983,15 +2990,22 @@ export class PixiRenderer implements SceneRenderer {
         this.battleRangeGfx.clear();
         ui.tacticId = null;
         ui.actionCells = null;
-        void this.showTacticTargetMessage(reject, cell, 'tactic-list');
+        void this.showTargetPickMessage(reject, cell, 'tactic-list');
         return;
       }
       void this.performPlayerTactic(ui.slot!, ui.tacticId!, cell.x, cell.y);
     } else if (ui.mode === 'item-target') {
+      // 도구도 같은 고르기 루프(`0x45731d` 모드 4 = 아군): 적을 고르면 「적군 부대입니다.」 뒤 계속 고른다.
       const target = s.unitAt(cell.x, cell.y);
       const inRange = ui.actionCells?.some((c) => c.x === cell.x && c.y === cell.y) ?? false;
-      if (target && inRange) void this.performPlayerItem(ui.slot!, ui.itemId!, target.slot);
-      else this.backToBattleMenu();
+      const pick = pickTargetCell(pickModeTargetsAllies(PickMode.Item), s.units[ui.slot!]!, target, inRange);
+      if (pick.kind === 'ignore') return;
+      if (pick.kind === 'reject') {
+        this.playSe(2, 1);
+        void this.showTargetPickMessage(pick.message, cell, 'item-target');
+        return;
+      }
+      void this.performPlayerItem(ui.slot!, ui.itemId!, target!.slot);
     }
   }
 
@@ -3159,10 +3173,17 @@ export class PixiRenderer implements SceneRenderer {
     const g = s.grid;
     const pattern = this.attackPatternOf(s, u);
     const cells = g ? attackCells(pattern, u.x, u.y, g.w, g.h) : [];
+    // 후보가 없으면 범위를 그리지 않고 문구 뒤 행동 메뉴로(`0x457478` → `0x43fc35` → 메뉴 루프 `0x440226`).
+    // 메뉴가 이 경우 공격 단추를 끄므로(openBattleMenu) 평소에는 닿지 않는다.
+    const none = this.attackCandidateMessage(s, u);
+    if (none) {
+      void this.showTargetPickMessage(none, { x: u.x, y: u.y }, 'menu');
+      return;
+    }
     this.drawBattleRange(cells, 'attack', { x: u.x, y: u.y });
     ui.mode = 'attack';
     ui.actionCells = cells;
-    this.setBattleNotice(cells.length ? '공격할 대상을 고르십시오(우클릭/Esc: 돌아가기).' : '공격할 수 없는 부대입니다.', 0);
+    this.setBattleNotice('공격할 대상을 고르십시오(우클릭/Esc: 돌아가기).', 0);
     this.updateBattleHud();
   }
 
@@ -3204,20 +3225,50 @@ export class PixiRenderer implements SceneRenderer {
 
   /**
    * 원작 띠 문구(`0x431c4c(2, …)`)는 다 보일 때까지 입력을 받지 않는다. 그동안 ui.mode 를 'busy' 로 두고, 끝나면
-   * 대상 고르기를 이어 가거나(next = 'tactic-target', `0x45731d` 루프) 책략 창으로 돌아간다(next = 'tactic-list', `0x43fd67`).
+   * 대상 고르기를 이어 가거나(next = 'attack' / 'tactic-target' / 'item-target', `0x45731d` 루프) 호출부 루프로 돌아간다:
+   * 책략 창(next = 'tactic-list', `0x43fd67`), 도구 창(next = 'item-list', `0x43fdf9`), 행동 메뉴(next = 'menu', `0x440226`).
    */
-  private async showTacticTargetMessage(message: string, cell: { x: number; y: number }, next: 'tactic-target' | 'tactic-list'): Promise<void> {
+  private async showTargetPickMessage(
+    message: string,
+    cell: { x: number; y: number },
+    next: 'attack' | 'tactic-target' | 'item-target' | 'tactic-list' | 'item-list' | 'menu',
+  ): Promise<void> {
     const ui = this.bp;
     if (!ui) return;
     ui.mode = 'busy';
     await this.showParchment(message, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
     if (this.bp !== ui || ui.mode !== 'busy') return;
-    if (next === 'tactic-target') {
-      ui.mode = 'tactic-target';
+    if (next === 'attack' || next === 'tactic-target' || next === 'item-target') {
+      ui.mode = next;
       return;
     }
+    if (next === 'tactic-list') {
+      ui.mode = 'menu';
+      this.onBattleMenuMagic();
+    } else if (next === 'item-list') {
+      this.backToItemList();
+    } else {
+      this.backToBattleMenu();
+    }
+  }
+
+  /** 공격 범위 안에 적 후보(HP > 0, 다른 편)가 없으면 「범위내에 적군 부대가 없습니다.」, 있으면 null(`0x440383`·`0x457450`). */
+  private attackCandidateMessage(s: BattleSession, u: BattleUnit): string | null {
+    const g = s.grid;
+    const cells = g ? attackCells(this.attackPatternOf(s, u), u.x, u.y, g.w, g.h) : [];
+    const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
+    return noPickCandidateMessage(pickModeTargetsAllies(PickMode.Attack), u, inRange);
+  }
+
+  /** 도구 대상 고르기를 그만두거나 사용이 안 되면(`0x4201f7` 결과 0) 도구 창이 다시 열린다(`0x43fe35` → `0x43fdf9` → `0x43fe3b`). */
+  private backToItemList(): void {
+    const ui = this.bp;
+    if (!ui) return;
+    this.battleRangeGfx.clear();
+    ui.itemId = null;
+    ui.actionCells = null;
     ui.mode = 'menu';
-    this.onBattleMenuMagic();
+    void this.openBattleItemList();
   }
 
   /** 대상 고르기를 그만두면(오른쪽 클릭 → `0x45731d` 가 0xff) 처리기는 시전 없이 끝나고 책략 창이 다시 열린다(`0x43fda3` → `0x43fd67`). */
@@ -3246,7 +3297,7 @@ export class PixiRenderer implements SceneRenderer {
       const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
       const none = tacticNoCandidateMessage(tactic, u, inRange);
       if (none) {
-        void this.showTacticTargetMessage(none, { x: u.x, y: u.y }, 'tactic-list');
+        void this.showTargetPickMessage(none, { x: u.x, y: u.y }, 'tactic-list');
         return;
       }
     }
@@ -3300,6 +3351,13 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     const g = s.grid;
     const cells = g ? attackCells(1, u.x, u.y, g.w, g.h).concat([{ x: u.x, y: u.y }]) : [{ x: u.x, y: u.y }];
+    // 아군 고르기라 자기 칸이 늘 후보여서 실제로는 닿지 않지만, 원작 루틴 그대로 후보가 없으면 문구 뒤 도구 창으로(`0x457461`).
+    const inRange = cells.map((c) => s.unitAt(c.x, c.y)).filter((t): t is BattleUnit => t !== null);
+    const none = noPickCandidateMessage(pickModeTargetsAllies(PickMode.Item), u, inRange);
+    if (none) {
+      void this.showTargetPickMessage(none, { x: u.x, y: u.y }, 'item-list');
+      return;
+    }
     this.drawBattleRange(cells, 'tactic', { x: u.x, y: u.y });
     ui.mode = 'item-target';
     ui.itemId = itemId;
@@ -3395,8 +3453,9 @@ export class PixiRenderer implements SceneRenderer {
     if (!res) {
       // 쓸 수 없는 아이템(0x41ea39 범위 밖 — 보조구/무기·방어구, 또는 인수처럼 조건 미충족)은 턴을 쓰지
       // 않고 메뉴로 되돌아간다(아이템도 그대로 보존 — resolveItemUse 가 useBagItem 을 안 불렀다).
+      // 원작은 처리기 결과 0 이면 행동 완료 없이 도구 창을 다시 연다(`0x43feb8` → `0x43fe35` → `0x43fdf9`).
       this.setBattleNotice('쓸 수 없는 도구입니다.');
-      this.backToBattleMenu();
+      this.backToItemList();
       return;
     }
     if (res.healedHp > 0) this.spawnBattleFloatText(target.x, target.y, `+${res.healedHp}`, 0x4ade80);
@@ -3515,7 +3574,10 @@ export class PixiRenderer implements SceneRenderer {
     if (!ui || !s) return;
     if (ui.mode === 'tactic-target') {
       this.backToTacticList();
-    } else if (ui.mode === 'attack' || ui.mode === 'tactic-pick' || ui.mode === 'item-pick' || ui.mode === 'item-target') {
+    } else if (ui.mode === 'item-target') {
+      // 도구 대상 고르기 취소(`0x45731d` 0xff) → 처리기 0 → 도구 창(`0x43fdf9` 루프).
+      this.backToItemList();
+    } else if (ui.mode === 'attack' || ui.mode === 'tactic-pick' || ui.mode === 'item-pick') {
       this.backToBattleMenu();
     } else if (ui.mode === 'menu' && ui.slot !== null && ui.origin) {
       // 이동 취소: 원래 자리·방향으로 되돌리고 다시 이동할 칸을 고르게 한다.

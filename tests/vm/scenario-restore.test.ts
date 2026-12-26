@@ -67,4 +67,28 @@ describe.skipIf(!hasDataDir)('restoreStateForScenarioJump', () => {
     expect(state.kanyuudo).toBe(77);
     expect(state.flags[10]).toBe(true);
   });
+
+  // 동료 복원: 이탈은 JOIN_PARTY(0x3b) 모드 0xFF(`0x40c70f`)로만 한다. S 파일의 UNIT_STORY_EXIT(0x1b, `0x416055`)는
+  // 전투 밖에서는 아무 일도 하지 않으므로 동료 목록에 영향이 없다.
+  // 데이터: R_04 (16 전위, 0) 합류 → S_06·S_10 0x1b(16, 0) → R_11 (16, 0xFF) 이탈.
+  it('전위(16)는 S_06 의 0x1b 를 지나도 동료로 남는다(n=14, R_07 직전)', async () => {
+    const state = new GameState();
+    await restoreStateForScenarioJump(files, state, 14);
+    expect(state.partyMembers.has(16)).toBe(true);
+  });
+
+  it('R_11 의 (16, 0xFF) 뒤로는 전위가 빠진다 — 모드 0xFF 를 합류로 읽지 않는다(n=24, R_12 직전)', async () => {
+    const state = new GameState();
+    await restoreStateForScenarioJump(files, state, 24);
+    expect(state.partyMembers.has(16)).toBe(false);
+    expect(state.partyMembers.has(0)).toBe(true);
+  });
+
+  // 9 는 R_39 에서 빠졌다가 R_46 섹션 11 에 (9, 0) 이 다시 있어 정적 스캔으로는 돌아온다(조건 미평가 한계).
+  it('이탈한 16·22·6 은 끝까지 빠져 있고, 합류만 한 장수는 남는다(n=116)', async () => {
+    const state = new GameState();
+    await restoreStateForScenarioJump(files, state, 116);
+    for (const p of [16, 22, 6]) expect(state.partyMembers.has(p)).toBe(false);
+    for (const p of [0, 1, 5, 10, 11, 12, 4, 19]) expect(state.partyMembers.has(p)).toBe(true);
+  });
 });

@@ -1,6 +1,6 @@
 // 시나리오 직접 점프(마을 출진 절차 없이 S 파일부터 시작) 시 출진 목록이 비어 조조(또는 그 전투의
 // 아군 총대장)가 미출진 상태로 전투가 시작되는 결함의 회귀 테스트(과제 b-3).
-// - restoreStateForScenarioJump(scenarioRestore.ts)가 JOIN_PARTY(0x3b)/UNIT_STORY_EXIT(0x1b)를 훑어
+// - restoreStateForScenarioJump(scenarioRestore.ts)가 JOIN_PARTY(0x3b, 모드 0 합류 / 0xFF 이탈)를 훑어
 //   partyMembers를 복원하고,
 // - BATTLE_INIT(0x44, battleOps.ts)이 state.sortieListBuilt == false(마을 SORTIE_DLG/SORTIE_LIST를
 //   거치지 않음)일 때 map 노트 0.3 규칙(조조 + 강제(알 수 없어 생략) + 합류 순 동료, 최대 15칸)대로
