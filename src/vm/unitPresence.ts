@@ -44,7 +44,8 @@ export interface WithdrawHow {
 
 /**
  * 맵 위 유닛 하나를 연출과 함께 퇴장시킨다(`0x4438a5`). 맵 위가 아니면(숨김 유닛의 이야기상 퇴장 등) 연출 없이 모델만 바꾼다.
- * dead = 모델 상태(사망 4 / 퇴각 3). 원작 루틴은 늘 3 을 적지만 이 구현은 기존 모델 규칙(0x53 마지막 인자 1 = 사망)을 따른다.
+ * dead = 모델 상태(사망 4 / 퇴각 3). 원작 퇴장 루틴은 방식과 상관없이 늘 상태 3(퇴각)을 적으므로(`0x4439d1` push 3 →
+ * `0x4452c0` Unit_SetState — 상태 4 를 적는 호출처는 없다) 원작 경로의 호출부는 모두 false 를 넘긴다.
  */
 export async function withdrawWithFx(state: GameState, r: SceneRenderer, s: BattleSession, u: BattleUnit, how: WithdrawHow, dead: boolean): Promise<boolean> {
   if (u.status === UnitStatus.OnMap) {
@@ -82,7 +83,7 @@ export async function withdrawZeroHpWithFx(state: GameState, r: SceneRenderer): 
   let n = 0;
   for (const u of s.units) {
     if (u.status !== UnitStatus.OnMap || u.hp > 0) continue;
-    if (await withdrawWithFx(state, r, s, u, { story: false, center: false }, true)) n++;
+    if (await withdrawWithFx(state, r, s, u, { story: false, center: false }, false)) n++;
   }
   return n;
 }
@@ -155,7 +156,8 @@ export async function execUnitPresenceOp(op: number, args: Arg[], state: GameSta
       // (선택모드, 장수, x1, y1, x2, y2, 진영, 방식 tag38) → `0x45c7b0(장수, 0, 방식)`(사각형은 `0x45c808` 이 같은 인자로).
       const center = a(7) === 1;
       for (const u of selectUnits(s, a(0), a(1), [a(2), a(3), a(4), a(5)], a(6))) {
-        await withdrawWithFx(state, r, s, u, { story: false, center }, center);
+        // 방식(태그 38)은 연출만 고른다(1 = 하얗게 사라짐, 0 = 깜빡) — 상태는 늘 퇴각(3, `0x4439d1`). 예전엔 1 을 사망(4)으로 적었다.
+        await withdrawWithFx(state, r, s, u, { story: false, center }, false);
       }
       return true;
     }

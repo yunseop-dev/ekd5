@@ -52,8 +52,9 @@ describe.skipIf(!hasDataDir)('S_00 헤드리스 승리 → R_01 진행', () => {
 
     expect(outcomes).toEqual(['win']);
     expect(battleUnitsAtEnd).toEqual([
-      { id: 146, status: UnitStatus.Dead },
-      { id: 147, status: UnitStatus.Dead },
+      // 원작 퇴장은 방식과 상관없이 상태 3(`0x4439d1` push 3 → `0x4452c0`).
+      { id: 146, status: UnitStatus.Retreated },
+      { id: 147, status: UnitStatus.Retreated },
     ]);
     expect(turnsSeen).toEqual([0]); // 첫 턴 안에서 끝났다(우군 페이즈 시작 트리거 검사에서 승리 확정)
     expect(state.flags[600]).toBe(true); // 승리 본문 FLAG_SET 600(스토리 플래그)

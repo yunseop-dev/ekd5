@@ -31,7 +31,8 @@ export interface UnitPresenceHooks {
   still(slot: number): FxFrame | null;
   /** 유닛 세트의 UNIT_MOV / UNIT_SPC 프레임(48×48). */
   mov(slot: number, frame: number): FxFrame | null;
-  spc(slot: number, frame: number): FxFrame | null;
+  /** classId 를 주면 그 병과의 세트(인수 변신의 옛·새 병과 그림). */
+  spc(slot: number, frame: number, classId?: number): FxFrame | null;
   /** 필살 준비 그림(UNIT_ATK 64×64, 방향 반영). */
   critWindup(slot: number): FxFrame | null;
   /** 칸이 화면 밖이면 옮긴다(`0x456ef0`). */
@@ -53,6 +54,26 @@ export function whitenFractions(levels: readonly number[]): number[] {
 /** 단계 i 의 밝히기 양 i/2 + 1(`0x443fa5`·`0x404e01`). */
 export function whitenLevels(count: number): number[] {
   return Array.from({ length: count }, (_, i) => (i >> 1) + 1);
+}
+
+/**
+ * `0x432970(n)`: 0 이 아닌 화소의 4비트 색 성분(0~15, 팔레트 `0x4a1ee8`)에 n 을 더하고 15 에서 자른다(`0x482000`). 0~1 로 n/15 를
+ * 더하는 행렬. 원작은 그 뒤 가장 가까운 팔레트 색으로 다시 맞추는데(`0x4bc2a0`) 그 단계는 생략한다.
+ */
+function addMatrix(n: number): ColorMatrix {
+  const o = n / 15;
+  return [1, 0, 0, 0, o, 0, 1, 0, 0, o, 0, 0, 1, 0, o, 0, 0, 0, 1, 0];
+}
+
+/** 인수 변신 앞 16틱의 누적 더하기 양((i >> 1) + 1 의 합, `0x41fe13`). */
+export function classUpOldLevels(): number[] {
+  let sum = 0;
+  return whitenLevels(16).map((n) => (sum += n));
+}
+
+/** 인수 변신 뒤 16틱의 더하기 양((16 − i) >> 1, `0x41ff1a` — 매 틱 원본 그림에서 다시). */
+export function classUpNewLevels(): number[] {
+  return Array.from({ length: 16 }, (_, i) => (16 - i) >> 1);
 }
 
 function whiteMatrix(f: number): ColorMatrix {
@@ -126,6 +147,19 @@ export class UnitPresenceView {
         return this.itemIcon(step.slot, step.itemId);
       case 'critWindup':
         return this.critWindup(step.slot);
+      case 'classUpOld':
+        return this.classUpFade(step.slot, step.classId, classUpOldLevels());
+      case 'classUpNew':
+        return this.classUpFade(step.slot, step.classId, classUpNewLevels());
+      case 'classUpEnd': {
+        const sp = this.sprites.get(step.slot);
+        const fl = sp && Array.isArray(sp.filters) ? [...sp.filters] : [];
+        if (sp) sp.filters = [];
+        for (const f of fl) f.destroy();
+        this.undraw(step.slot);
+        this.hidden.delete(step.slot);
+        return;
+      }
     }
   }
 
@@ -302,6 +336,27 @@ export class UnitPresenceView {
     }
     await this.hooks.sleep(5 * TICK);
     this.undraw(key);
+  }
+
+  /**
+   * 인수 변신 한 단계(`0x41fa2b`): 칸 배경을 다시 그리고(`0x403a59`) SPC 4(만세, UNIT_SPC +0x2400)를 levels[i] 만큼 밝혀
+   * 유닛 칸에 그린 뒤 1틱(`0x4036a0(1)` + `0x42eaa0`). 마지막 그림은 다음 단계·classUpEnd 까지 남는다.
+   */
+  private async classUpFade(slot: number, classId: number, levels: readonly number[]): Promise<void> {
+    const c = this.cell(slot);
+    const f = this.hooks.spc(slot, 4, classId);
+    if (!c || !f) {
+      await this.hooks.sleep(levels.length * TICK);
+      return;
+    }
+    this.hidden.add(slot);
+    const s = this.draw(slot, f, c.x, c.y);
+    const filter = new ColorMatrixFilter();
+    s.filters = [filter];
+    for (const n of levels) {
+      filter.matrix = addMatrix(n);
+      await this.hooks.sleep(TICK);
+    }
   }
 
   /** 필살 준비(`0x404d57`~`0x404e5d`): 준비 그림(64×64, 칸 −8)을 6틱 동안 `0x432970(i/2 + 1)` 누적으로 하얗게. */

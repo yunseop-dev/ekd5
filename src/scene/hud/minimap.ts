@@ -21,9 +21,12 @@ export function minimapSize(gridW: number, gridH: number): { w: number; h: numbe
   return { w: gridW * MINIMAP_CELL, h: gridH * MINIMAP_CELL };
 }
 
-/** 지금 보이는 맵 영역(축소 좌표). */
+/**
+ * 지금 보이는 맵 영역(축소 좌표). 원작 `0x44c7ab`~`0x44c851`: 왼쪽 위 = 스크롤 × 6 / 48(idiv, 버림), 오른쪽·아래(포함) = 왼쪽 위 +
+ * 뷰 너비·높이 × 6 / 48 − 1 — 곧 w·h 는 뷰 640×400 의 1/8 인 80×50(오른쪽 끝 = x + w − 1).
+ */
 export function minimapViewport(scroll: { x: number; y: number }): { x: number; y: number; w: number; h: number } {
-  return { x: Math.round(scroll.x / MINIMAP_SCALE), y: Math.round(scroll.y / MINIMAP_SCALE), w: BATTLE_VIEW_W / MINIMAP_SCALE, h: BATTLE_VIEW_H / MINIMAP_SCALE };
+  return { x: Math.floor(scroll.x / MINIMAP_SCALE), y: Math.floor(scroll.y / MINIMAP_SCALE), w: BATTLE_VIEW_W / MINIMAP_SCALE, h: BATTLE_VIEW_H / MINIMAP_SCALE };
 }
 
 export interface MinimapDot {

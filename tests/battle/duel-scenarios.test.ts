@@ -85,7 +85,7 @@ describe.skipIf(!hasDataDir)('일기토 실데이터', () => {
     const iDuel = methods.indexOf('duel');
     expect(methods.slice(0, iDuel)).toContain('showDialog');
     expect(methods.slice(methods.lastIndexOf('duel'))).toContain('battleUnitAnim');
-    expect(hua.status).toBe(UnitStatus.Dead);
+    expect(hua.status).toBe(UnitStatus.Retreated); // 원작 퇴장은 늘 상태 3(`0x4439d1`)
     expect(state.flags[40]).toBe(true);
     expect(renderer.unimplementedOps.filter((u) => DUEL_OP_LIST.includes(u.op))).toEqual([]);
   });
@@ -110,7 +110,7 @@ describe.skipIf(!hasDataDir)('일기토 실데이터', () => {
     // 일기토 안 PLAY_SE(136 = SE_M_36 신호, 37 활, 38 쓰러짐)는 그대로 효과음.
     expect(renderer.calls.filter((c) => c.method === 'playSe').map((c) => c.args[0])).toEqual(expect.arrayContaining([136, 37, 36, 38]));
     expect(hxy.exp).toBe(expBefore);
-    expect(hxy.status).toBe(UnitStatus.Dead);
+    expect(hxy.status).toBe(UnitStatus.Retreated); // 원작 퇴장은 늘 상태 3(`0x4439d1`)
     expect(state.flags[835]).toBe(true);
     expect(state.flags[40]).toBe(true);
     expect(renderer.unimplementedOps.filter((u) => DUEL_OP_LIST.includes(u.op))).toEqual([]);

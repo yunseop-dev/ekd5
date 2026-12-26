@@ -273,9 +273,8 @@ describe.skipIf(!hasDataDir)('시나리오 분기 battle condition(ekd5-analysis
 
       expect(state.flags[835]).toBe(true);
       expect(state.flags[40]).toBe(true);
-      // UNIT_WITHDRAW의 마지막 인자(tag38)가 1 — 하후연은 이 일기토에서 실제로 전사한다(정군산 전투의 실제
-      // 결말과 일치). 0이면 퇴각이었을 테지만 여기서는 사망이다.
-      expect(hxy.status).toBe(UnitStatus.Dead);
+      // UNIT_WITHDRAW의 마지막 인자(tag38)가 1 — 연출만 하얗게 사라짐이고, 원작 퇴장 루틴은 늘 상태 3(퇴각)을 적는다(`0x4439d1`).
+      expect(hxy.status).toBe(UnitStatus.Retreated);
     });
 
     it('턴 20에서 적이 (23,16)에 깊숙이 도달했고(flag24) 적이 아직 10명 이상 남아 있으면 735(거점손실형 종료)로 끝난다', async () => {
