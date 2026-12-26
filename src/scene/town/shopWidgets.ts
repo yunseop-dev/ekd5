@@ -2,8 +2,9 @@
 // winKit.ts(공용)의 위젯 모양을 바꾸지 않으려고 따로 둔다. 근거는 각 함수 주석.
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
+import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { C, type ListColumn, type ListRow, type ListView, WIN_FONT, button, dx, dy, getWindowPattern, label, makeWindow, patternFill, raised, sunken, textWidth } from './winKit.js';
+import { type Button, C, type ListColumn, type ListRow, type ListView, WIN_FONT, button, dx, dy, getWindowPattern, label, makeWindow, patternFill, raised, sunken, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -414,25 +415,35 @@ export function merchantBalloon(stage: Container, host: TownScreenHost, personId
 /**
  * 수치 입력(대화상자 320 「수치 입력」 131×53 DLU: 글자 1436 + 편집칸 1437 + 위아래 1438 + 확인/취소) [확인: 리소스].
  * 구입 때는 확인 단추 글자가 「구입」(0x48ff80 — `0x46fa12` 모드 1)이고, 수치가 바뀔 때마다 onChange 로 말풍선을 다시 쓴다.
- * 휠·키보드 위/아래로도 바꾼다. x,y = 창 틀 왼쪽 위(px). 취소면 null.
+ * 휠·키보드 위/아래로도 바꾸고, 숫자 키·Backspace 로 직접 고친다(편집칸 ES_NUMBER, quantityEditValue). x,y = 창 틀 왼쪽 위(px). 취소면 null.
  */
 export function merchantQuantityBox(stage: Container, x: number, y: number, prompt: string, min: number, max: number, okText: string, onChange: (n: number) => void): Promise<number | null> {
   return new Promise((resolve) => {
     const win = makeWindow(stage, '수치 입력', 131, 53, 640, 480, { x, y, veilAlpha: 0 });
     let v = min;
+    let text = String(min);
     win.body.addChild(label(prompt, dx(7), dy(11)));
     const box = new Graphics();
     sunken(box, dx(81), dy(7), dx(29), dy(16), C.window);
     box.rect(dx(81) + 1, dy(7) + 1, dx(29) - 2, dy(16) - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
-    const vt = label(String(v), dx(81) + 4, dy(7) + 5, { align: 'right', w: dx(29) - 8 });
+    const vt = label(text, dx(81) + 4, dy(7) + 5, { align: 'right', w: dx(29) - 8 });
     win.body.addChild(box, vt);
+    let okBtn: Button | null = null;
+    // 편집칸 갱신(`0x47027e`): 0 이면 칸을 비우고 확인 단추를 끈다 — 말풍선은 호출부가 onChange(0) 으로 「1개당」 문구로 바꾼다.
+    const show = (n: number): void => {
+      v = n;
+      text = n > 0 ? String(n) : '';
+      vt.text = text;
+      okBtn?.setEnabled(n > 0);
+      onChange(n);
+    };
     const set = (n: number): void => {
       const next = Math.max(min, Math.min(max, n));
       if (next === v) return;
-      v = next;
-      vt.text = String(v);
-      onChange(v);
+      show(next);
     };
+    // 숫자 입력(편집칸 1437 = ES_NUMBER, 캐럿은 늘 끝 — `EM_SETSEL(자릿수)`): 글자를 뒤에 붙이거나 지운 뒤 quantityEditValue 로 고친다.
+    const typeText = (next: string): void => show(quantityEditValue(next === '' ? 0 : Number(next), max));
     const spin = (yy: number, up: boolean): void => {
       const c = new Container();
       c.position.set(dx(111), yy);
@@ -462,8 +473,14 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'ArrowUp') set(v + 1);
       else if (e.key === 'ArrowDown') set(v - 1);
-      else if (e.key === 'Enter') done(v);
-      else if (e.key === 'Escape') done(null);
+      else if (/^[0-9]$/.test(e.key)) {
+        if (text.length < 9) typeText(text + e.key);
+      } else if (e.key === 'Backspace') typeText(text.slice(0, -1));
+      else if (e.key === 'Enter') {
+        if (v > 0) done(v);
+      } else if (e.key === 'Escape') done(null);
+      else return;
+      e.preventDefault();
     };
     const hasWindow = typeof window !== 'undefined';
     if (hasWindow) window.addEventListener('keydown', onKey);
@@ -472,7 +489,7 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
       win.destroy();
       resolve(r);
     };
-    button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => done(v));
+    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => done(v));
     button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null));
   });
 }

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type Master, parseMaster } from '../../src/data/master.js';
-import { TownOrderFlags, buyConfirmText, shopKeepers, topicParticle } from '../../src/town/shop.js';
+import { TownOrderFlags, buyConfirmText, buyUnitPriceText, quantityEditValue, shopKeepers, topicParticle } from '../../src/town/shop.js';
 import { buyRows } from '../../src/town/shopModel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
@@ -89,5 +89,23 @@ describe.skipIf(!hasDataDir)('담당 장수·첫 클릭 대사(실제 DATA.E5)',
     expect(rows[1]!.enabled).toBe(true); // 장비 못 해도 살 수는 있다
     const tools = buyRows(s, 1, 0);
     expect(tools[0]!.gray.some(Boolean)).toBe(false);
+  });
+});
+
+describe('수치 입력 편집칸(대화상자 320, ES_NUMBER — EN_CHANGE 처리 0x47027e)', () => {
+  it('범위 안 값은 그대로, 넘으면 10의 거듭제곱 자리로 접고 pow/10 씩 뺀다', () => {
+    expect(quantityEditValue(7, 25)).toBe(7);
+    expect(quantityEditValue(35, 25)).toBe(25);
+    expect(quantityEditValue(257, 25)).toBe(17); // 257 mod 100 = 57 → 47 → 37 → 27 → 17
+    expect(quantityEditValue(15, 10)).toBe(5); // pow 100, 15 > 10 → 5
+    expect(quantityEditValue(12, 9)).toBe(2); // pow 10: 12 mod 10 = 2
+    expect(quantityEditValue(9, 5)).toBe(5); // 9 → 8 → 7 → 6 → 5
+  });
+  it('0·빈 칸은 0(편집칸 비움, 확인 단추 끔)', () => {
+    expect(quantityEditValue(0, 25)).toBe(0);
+    expect(quantityEditValue(100, 25)).toBe(0);
+  });
+  it('빈 칸일 때 말풍선(0x48fe40)', () => {
+    expect(buyUnitPriceText('콩', 10)).toBe('콩은 1개당 금 10 입니다.\n구입할 양을 입력해 주십시오.');
   });
 });

@@ -106,6 +106,25 @@ export function buyConfirmText(itemName: string, unitPrice: number, qty: number 
   return `${itemName}${p} ${qty}개로 금 ${unitPrice * qty} 입니다.\n구입해도 좋습니까?`;
 }
 
+/** 수량이 비었을 때(0) 구입 말풍선(`0x48fe40`, `0x47027e` 빈 칸 갈래). */
+export function buyUnitPriceText(itemName: string, unitPrice: number): string {
+  return `${itemName}${topicParticle(itemName)} 1개당 금 ${unitPrice} 입니다.\n구입할 양을 입력해 주십시오.`;
+}
+
+/**
+ * 수치 입력(대화상자 320) 편집칸(1437, ES_NUMBER|ES_RIGHT — 숫자만 입력)이 바뀔 때(EN_CHANGE) 원작이 고쳐 쓰는 값(`0x47027e`).
+ * pow = max 보다 큰 가장 작은 10의 거듭제곱(`0x46fdc5`: +0x48 = 10 부터 ×10). v = 입력값 mod pow, v > 0 이면 v ≤ max 가 될 때까지
+ * pow/10 씩 뺀다. 0(빈 칸 포함)이면 편집칸을 비우고 확인 단추를 끈다(돌려주는 값 0). 예) max 25: 35 → 25, 257 → 57 → 17.
+ */
+export function quantityEditValue(typed: number, max: number): number {
+  let pow = 10;
+  while (pow <= max) pow *= 10;
+  let v = Math.floor(typed) % pow;
+  if (!(v > 0)) return 0;
+  while (v > max) v -= pow / 10;
+  return v;
+}
+
 /** 지금 상점에서 이 아이템을 살 수 있는가. */
 export function inStock(shops: readonly Shop[], scenarioN: number, itemId: number): boolean {
   const s = shopStock(shops, scenarioN);
