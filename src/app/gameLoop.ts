@@ -11,7 +11,8 @@ import type { DebugHooks } from '../vm/executor.js';
 import { BattleDefeatSignal, GameEndSignal, runFile } from '../vm/executor.js';
 import { battleTitleFor } from '../scene/battleTitle.js';
 import { hasImsg, setImsg } from '../vm/imsgStore.js';
-import type { GameState } from '../vm/state.js';
+import { GameState } from '../vm/state.js';
+import { deserializeGameState, serializeGameState, type SaveSlot } from './saveData.js';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -39,6 +40,62 @@ export interface GameLoopHooks extends DebugHooks {
   onError?(err: unknown): void;
   /** 이긴 전투 뒤 「여기서 저장하겠습니까?」의 시작/끝(null) — 저장해도 되는 경계(state 는 다음 시나리오를 가리킨다). */
   onSavePoint?(info: { battleTitle: string } | null): void;
+  /** 시작 메뉴 「저장 데이터를 불러온다」에서 고른 슬롯을 읽는다(main.ts = localStorage). 없거나 못 읽으면 null(메뉴로 돌아간다). */
+  loadSlot?(index: number): Pick<SaveSlot, 'gameState' | 'battle'> | null;
+  /** 게임 종료(게임 오버의 「아니오」, 시작 메뉴 「게임 종료」). 원작은 여기서 프로그램이 끝난다(`0x42e658`). onHalt 다음에 부른다. */
+  onQuit?(): void;
+}
+
+/** 새 게임 직전처럼 GameState 를 생성자 기본값으로 되돌린다(마스터 데이터 — 장수·병과·아이템 표·지형 — 는 다시 읽지 않고 둔다). */
+export function resetGameState(state: GameState): void {
+  deserializeGameState(serializeGameState(new GameState()) as Record<string, unknown>, state);
+  state.battle = null;
+  state.battleResume = null;
+  state.battleDeploy = null;
+  state.battleOutcome = null;
+  state.battleOverPending = false;
+  state.forceScenarioN = null;
+  state.nextScenarioSet = false;
+  state.talkFlag = false;
+  state.talkTargetId = -1;
+  state.sortieRequested = false;
+  state.townPanelVisible = false;
+  state.sortieMaxCount = 1;
+  state.sortieForced = [];
+  state.sortieExcluded = [];
+}
+
+/**
+ * 게임 오버(GAME_OVER 0x0e → BattleDefeatSignal)의 원작 흐름(ekd5-scene-notes.md 10.4, scene/gameOverScreen.ts):
+ * 진행 번호 0(`0x42e69d`) → 게임 오버 화면 → 「예」면 시작 메뉴(`0x41e503`) — 새 게임이면 처음부터, 불러오기면 그 세이브부터.
+ * 「아니오」나 시작 메뉴 「게임 종료」면 게임이 끝난다. 원작에는 「같은 전투 다시 하기」가 없다.
+ * @returns true = 루프를 이어 간다(state 를 새 게임·불러온 세이브로 바꿨다), false = 게임 종료(onHalt·onQuit 를 불렀다).
+ */
+async function gameOver(renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks, fileName: string): Promise<boolean> {
+  state.battleOutcome = null;
+  state.battle = null;
+  state.forceScenarioN = null;
+  state.scenarioN = 0;
+  if (await renderer.showGameOver()) {
+    for (;;) {
+      const choice = await renderer.showStartMenu();
+      if (choice.kind === 'quit') break;
+      if (choice.kind === 'new') {
+        resetGameState(state);
+        state.scenarioN = 0;
+        return true;
+      }
+      const slot = hooks.loadSlot?.(choice.slot) ?? null;
+      if (!slot) continue;
+      resetGameState(state);
+      deserializeGameState(slot.gameState, state);
+      state.battleResume = slot.battle ?? null;
+      return true;
+    }
+  }
+  hooks.onHalt?.(`게임 종료(게임 오버 — ${fileName})`);
+  hooks.onQuit?.();
+  return false;
 }
 
 /**
@@ -121,10 +178,7 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
           state.forceScenarioN = null;
           continue;
         }
-        const choice = await renderer.showGameOver();
-        state.battleOutcome = null;
-        if (choice === 'retry') continue;
-        hooks.onHalt?.(`패배 — 게임 오버(${name} 없음)`);
+        if (await gameOver(renderer, state, hooks, `${name} 없음`)) continue;
         return;
       }
       state.nextScenarioSet = false;
@@ -141,14 +195,8 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
           return;
         }
         if (err instanceof BattleDefeatSignal) {
-          // GAME_OVER(0x0e, ekd5-scene-notes.md 10.4 [확인]): 원작은 진행 번호를 0으로 되돌리고
-          // LOGO.E5를 보여준 뒤 "한번 더 플레이하시겠습니까?" → 예: 시작 메뉴(불러오기 등)부터,
-          // 아니오: 게임 종료다. 이 재구현에는 타이틀/불러오기 화면이 없어(M1 범위 밖) 그 전체 흐름을
-          // 그대로 옮기지 않았다 — 대신 "같은 전투를 다시 고른다"는 재시작을 원작에 없는 편의 기능으로
-          // 추가해 뒀다(과제 지시, 둘 다 showGameOver()가 묻는다).
-          const choice = await renderer.showGameOver();
-          if (choice === 'retry') continue;
-          hooks.onHalt?.(`패배 — 게임 오버(${name})`);
+          // GAME_OVER(0x0e, ekd5-scene-notes.md 10.4 [확인]): 진행 번호 0 → 게임 오버 화면 → 예: 시작 메뉴, 아니오: 게임 종료.
+          if (await gameOver(renderer, state, hooks, name)) continue;
           return;
         }
         hooks.onError?.(err);

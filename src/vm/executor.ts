@@ -117,7 +117,7 @@ export class GameEndSignal {
  * 핸들러는 더 이상 여기서 즉시 던지지 않고(state.battleOverPending만 세움), 그 트리거 본문이 끝까지
  * 실행된 뒤 runFile이 섹션 루프에서 이 신호를 던진다. 던지는 시점 자체(그 섹션 이후 — 전후처리/다음
  * 섹션은 실행되지 않음)는 "대부분의 전투에서 패배 = 게임 오버"라는 원작 동작과 같다(10.4 "0x42e65c").
- * GameEndSignal(진짜 엔딩, 스태프롤)과는 분리해 gameLoop이 "재시작" 선택지를 줄 수 있게 한다.
+ * GameEndSignal(진짜 엔딩, 스태프롤)과는 분리해 gameLoop이 게임 오버 화면 → 시작 메뉴(원작 `0x42e65c` → `0x41e503`)로 잇는다.
  */
 export class BattleDefeatSignal {}
 
@@ -840,7 +840,7 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
   ctx.state.battle = null;
   ctx.state.battleDeploy = null;
   // 앞 파일이 제한 턴 초과(runBattleSection 이 패배 본문의 GAME_OVER 로 표시를 세운 채 곧바로 던짐) 등으로 끝났으면
-  // 표시가 남아 있다 — 지우지 않으면 "다시 하기" 뒤 첫 섹션이 끝나자마자 엉뚱하게 게임 오버가 된다.
+  // 표시가 남아 있다 — 지우지 않으면 게임 오버 뒤 불러온(또는 새로 시작한) 첫 파일의 첫 섹션이 끝나자마자 엉뚱하게 게임 오버가 된다.
   ctx.state.battleOverPending = false;
   let battle: BattleSession | null = null;
   let battleDone = false;

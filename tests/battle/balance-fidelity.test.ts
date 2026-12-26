@@ -276,7 +276,7 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     expect(r.targets[0]!.hpDamage).toBe(0);
   });
 
-  it('제한 턴 초과로 진 뒤 남은 GAME_OVER 표시가 다음 파일(다시 하기)을 곧바로 게임 오버로 만들지 않는다', async () => {
+  it('제한 턴 초과로 진 뒤 남은 GAME_OVER 표시가 다음 파일(게임 오버 뒤 불러온 파일)을 곧바로 게임 오버로 만들지 않는다', async () => {
     const state = freshState();
     state.battleOverPending = true; // 제한 턴 초과 경로: 패배 본문 GAME_OVER 가 표시를 세운 채 BattleDefeatSignal 로 빠져나간 상태
     const bytes = new Uint8Array(readFileSync(join(DATA_DIR, 'R_00.EEX')));

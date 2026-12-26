@@ -26,6 +26,9 @@ export type TutorialDemo =
   | { kind: 'actionMenu'; x: number; y: number }
   | { kind: 'terrainInfo'; x: number; y: number };
 
+/** 시작 메뉴(대화상자 193)에서 고른 것. load.slot = 「데이터 불러오기」 창에서 고른 슬롯 번호(0부터). */
+export type StartMenuChoice = { kind: 'new' } | { kind: 'load'; slot: number } | { kind: 'quit' };
+
 /** 책략 명중 콜백(`0x42459c`)에서 대상 하나에 보이는 것: 반응 자세와 칸 왼쪽 위 고정 숫자(값 0 이면 숫자 없음). */
 export interface TacticHit {
   slot: number;
@@ -269,9 +272,17 @@ export interface SceneRenderer {
    */
   duel(cmd: DuelCommand): Promise<void>;
 
-  /** GAME_OVER(0x0e, BattleDefeatSignal) 처리: 원작은 대부분의 전투에서 패배 = 게임 오버다(ekd5-analysis.md 4.7).
-   * 세이브/타이틀 복귀 대신 같은 전투를 다시 선택할 수 있게 "재시작"을 고를 수 있다. */
-  showGameOver(): Promise<'retry' | 'quit'>;
+  /**
+   * 게임 오버 화면(`0x42e65c`, scene/gameOverScreen.ts): BGM 정지·SE40 → 페이드 아웃 → LOGO.E5[7] 페이드 인 → 2.5 s →
+   * 「한번 더 플레이하시겠습니까?」 → 페이드 아웃. true = 「예」(시작 메뉴로), false = 「아니오」(게임 종료).
+   * 진행 번호를 0 으로 되돌리는 것은 gameLoop 이 한다.
+   */
+  showGameOver(): Promise<boolean>;
+  /**
+   * 타이틀 그림(`0x42e352`) + 시작 메뉴(`0x41e503`, 대화상자 193). 불러오기는 「데이터 불러오기」 창에서 슬롯을 고를 때까지,
+   * 환경 설정은 창을 닫을 때까지 메뉴 안에서 처리하고, 새 게임·불러오기·게임 종료 중 하나를 돌려준다.
+   */
+  showStartMenu(): Promise<StartMenuChoice>;
 
   // ---- 마을 자유 행동(ekd5-scene-notes.md 9절) ----
 
