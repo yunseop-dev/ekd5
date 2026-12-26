@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Container, type FederatedPointerEvent } from 'pixi.js';
+import { messageBox } from '../../src/scene/saveDialog.js';
+import { merchantConfirmBox } from '../../src/scene/town/shopWidgets.js';
+import { DOUBLE_CLICK_MS, alertBox, button, confirmBox, openGuard } from '../../src/scene/town/winKit.js';
+
+let now = 1000;
+beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+});
+afterEach(() => void vi.restoreAllMocks());
+
+const fire = (c: Container, type: string): void => void c.emit(type as 'pointerdown', { stopPropagation: () => {} } as unknown as FederatedPointerEvent);
+const click = (c: Container): void => {
+  fire(c, 'pointerdown');
+  fire(c, 'pointerup');
+};
+
+/** 상자 안의 누를 수 있는 단추(그려진 순서). */
+function buttonsOf(stage: Container): Container[] {
+  const out: Container[] = [];
+  const walk = (c: Container): void => {
+    if (c.cursor === 'pointer') out.push(c);
+    for (const child of c.children) walk(child as Container);
+  };
+  walk(stage);
+  return out;
+}
+
+describe('openGuard', () => {
+  it('연 뒤 더블클릭 간격이 지나기 전에는 받지 않는다', () => {
+    const accepts = openGuard();
+    expect(accepts()).toBe(false);
+    now += DOUBLE_CLICK_MS - 1;
+    expect(accepts()).toBe(false);
+    now += 1;
+    expect(accepts()).toBe(true);
+  });
+});
+
+describe('button + openGuard', () => {
+  const make = (): { view: Container; onClick: ReturnType<typeof vi.fn> } => {
+    const onClick = vi.fn();
+    const view = button(new Container(), 0, 0, 72, 22, '예', onClick, openGuard()).view;
+    return { view, onClick };
+  };
+
+  it('막힌 때에 누르기 시작하면 늦게 떼도 실행하지 않는다', () => {
+    const { view, onClick } = make();
+    fire(view, 'pointerdown');
+    now += DOUBLE_CLICK_MS * 2;
+    fire(view, 'pointerup');
+    expect(onClick).not.toHaveBeenCalled();
+    click(view);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('이 단추에서 시작하지 않은 뗌은 버린다', () => {
+    const { view, onClick } = make();
+    now += DOUBLE_CLICK_MS;
+    fire(view, 'pointerup');
+    fire(view, 'pointerdown');
+    fire(view, 'pointerupoutside');
+    fire(view, 'pointerup');
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('accepts 가 없는 보통 단추는 전과 같이 뗌만으로 실행한다', () => {
+    const onClick = vi.fn();
+    fire(button(new Container(), 0, 0, 72, 22, '종료', onClick).view, 'pointerup');
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('확인·알림 상자', () => {
+  const boxes: [string, (stage: Container) => Promise<unknown>][] = [
+    ['confirmBox', (s) => confirmBox(s, '매각', '매각해도 좋습니까?')],
+    ['alertBox', (s) => alertBox(s, '구입', '금이 부족합니다.')],
+    ['merchantConfirmBox', (s) => merchantConfirmBox(s, 0, 0, '구입')],
+    ['messageBox', (s) => messageBox(s, { title: '저장', text: '덮어쓸까요?', buttons: ['예', '아니오'], icon: null }).answer],
+  ];
+
+  it.each(boxes)('%s: 연 직후의 클릭은 무시하고, 간격이 지난 클릭은 받는다', async (_name, open) => {
+    const stage = new Container();
+    const answer = open(stage);
+    const first = buttonsOf(stage)[0]!;
+    now += 120;
+    click(first);
+    expect(stage.children).toHaveLength(1);
+    now += DOUBLE_CLICK_MS;
+    click(first);
+    expect(stage.children).toHaveLength(0);
+    await answer;
+  });
+
+  it('messageBox.choose 는 연 직후에도 답하고, 두 번째 호출은 버린다', async () => {
+    const box = messageBox(new Container(), { title: '저장', text: '저장하겠습니까?', buttons: ['예', '아니오'], icon: null });
+    box.choose(1);
+    box.choose(0);
+    await expect(box.answer).resolves.toBe(1);
+  });
+});

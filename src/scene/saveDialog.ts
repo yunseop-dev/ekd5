@@ -2,7 +2,7 @@
 // 목록은 열 머리 없는 리스트 뷰(No·Lv·설명), 아이콘은 그룹 아이콘 137(금색 새). 영상 366 s·1243~1248 s 와 대조했다.
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { EMPTY_SLOT_TEXT, SAVED_TEXT, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
-import { C, DLU_X, button, dx, dy, label, makeWindow, patternFill, sunken, textWidth } from './town/winKit.js';
+import { C, DLU_X, button, dx, dy, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
 
 export interface SaveRow {
   level: number | null;
@@ -30,7 +30,8 @@ export interface MessageBoxOptions {
 
 export interface MessageBox {
   root: Container;
-  buttons: Container[];
+  /** 단추를 누른 것처럼 답한다(헤드리스 확인용 — 연 직후 누름 막기를 거치지 않는다). */
+  choose(index: number): void;
   answer: Promise<number>;
 }
 
@@ -50,16 +51,18 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
   const answer = new Promise<number>((r) => (resolve = r));
   const gap = 20;
   const total = o.buttons.length * BUTTON_W + (o.buttons.length - 1) * gap;
-  const buttons = o.buttons.map((text, i) => {
+  const choose = (i: number): void => {
+    if (win.root.destroyed) return;
+    win.destroy();
+    resolve(i);
+  };
+  const accepts = openGuard();
+  o.buttons.forEach((text, i) => {
     const x = Math.round((win.w - total) / 2) + i * (BUTTON_W + gap);
-    const b = button(win.body, x, dy(36), BUTTON_W, BUTTON_H, text, () => {
-      win.destroy();
-      resolve(i);
-    });
+    button(win.body, x, dy(36), BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
     if (i === 0) win.body.addChild(new Graphics().rect(x - 1, dy(36) - 1, BUTTON_W + 2, BUTTON_H + 2).stroke({ color: C.dark, width: 1, alignment: 0 }));
-    return b.view;
   });
-  return { root: win.root, buttons, answer };
+  return { root: win.root, choose, answer };
 }
 
 /**
