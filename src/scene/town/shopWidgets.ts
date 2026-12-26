@@ -4,7 +4,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Federated
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, C, type ListColumn, type ListRow, type ListView, WIN_FONT, button, dx, dy, getWindowPattern, label, makeWindow, patternFill, raised, sunken, textWidth } from './winKit.js';
+import { type Button, C, type ListColumn, type ListRow, type ListView, NO_LIST_CLICK, WIN_FONT, button, dx, dy, getWindowPattern, label, listClick, makeWindow, patternFill, raised, sunken, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -137,18 +137,22 @@ export function shopListView<T>(
   let sel = -1;
   let top = 0;
   const visible = Math.max(1, Math.floor(bodyH / ROW_H));
-  let lastClick = { index: -1, at: 0 };
+  let lastClick = NO_LIST_CLICK;
+  // 선택이 바뀔 때는 색만 바꾼다(winKit.listView 와 같은 이유).
+  let painters = new Map<number, (on: boolean) => void>();
 
   const render = (): void => {
     for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
+    painters = new Map();
     const needScroll = rows.length > visible;
     const rowW = Math.min(totalW, needScroll ? innerW - SCROLL_W : innerW);
     for (let i = top; i < Math.min(rows.length, top + visible); i++) {
       const r = rows[i]!;
       const rc = new Container();
       rc.position.set(0, (i - top) * ROW_H);
-      const isSel = i === sel;
-      if (isSel) rc.addChild(new Graphics().rect(0, 0, rowW, ROW_H - 1).fill(C.select));
+      const highlight = new Graphics().rect(0, 0, rowW, ROW_H - 1).fill(C.select);
+      rc.addChild(highlight);
+      const texts: { t: Text; color: number }[] = [];
       let colX = 0;
       columns.forEach((col, ci) => {
         let tx = colX + 3;
@@ -167,26 +171,33 @@ export function shopListView<T>(
           });
           tx = colX + 2 + 17;
         }
-        const color = isSel ? C.selectText : (r.colors?.[ci] ?? C.text);
-        rc.addChild(label(r.cells[ci] ?? '', tx, 2, { color, align: col.align ?? 'left', w: col.width - (tx - colX) - 4 }));
+        const color = r.colors?.[ci] ?? C.text;
+        const t = label(r.cells[ci] ?? '', tx, 2, { color, align: col.align ?? 'left', w: col.width - (tx - colX) - 4 });
+        texts.push({ t, color });
+        rc.addChild(t);
         colX += col.width;
       });
       rc.eventMode = 'static';
       rc.cursor = 'pointer';
       rc.hitArea = new Rectangle(0, 0, needScroll ? innerW - SCROLL_W : innerW, ROW_H);
       const idx = i;
+      const paint = (on: boolean): void => {
+        highlight.visible = on;
+        for (const { t, color } of texts) t.style.fill = on ? C.selectText : color;
+      };
+      paint(idx === sel);
+      painters.set(idx, paint);
       rc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
-        const now = performance.now();
-        const again = sel === idx && lastClick.index === idx;
-        const dbl = lastClick.index === idx && now - lastClick.at < 400;
-        lastClick = { index: idx, at: now };
+        lastClick = listClick(lastClick, sel, idx, performance.now());
+        const { activated } = lastClick;
         if (sel !== idx) {
+          painters.get(sel)?.(false);
           sel = idx;
-          render();
+          paint(true);
           handlers.onSelect?.(rows[idx]!.data);
         }
-        if ((dbl || again) && handlers.onActivate) handlers.onActivate(rows[idx]!.data);
+        if (activated) handlers.onActivate?.(rows[idx]!.data);
       });
       rowsLayer.addChild(rc);
     }

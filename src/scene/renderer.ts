@@ -1,5 +1,6 @@
 // VM이 기대하는 장면 렌더러 인터페이스. 실제 구현은 PixiRenderer(src/scene/pixiRenderer.ts),
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
+import type { MinimapSavedState } from './hud/minimap.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattleSession } from '../battle/session.js';
 import type { WeatherChange } from '../battle/weather.js';
@@ -67,6 +68,8 @@ export interface BattleViewState {
   labels: { left: string; right: string };
   /** 마지막 SHOW_CONDITIONS_WND(0x1a) 문구(정보 > 승리 조건). 이 필드가 없는 옛 저장은 executor 가 스크립트에서 되찾는다. */
   conditions?: string;
+  /** 「전장 지도」 창 상태. 이 필드가 없는 옛 저장은 환경설정의 자동 표시를 따른다. */
+  minimap?: MinimapSavedState;
 }
 
 /**

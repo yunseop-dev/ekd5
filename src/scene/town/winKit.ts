@@ -281,6 +281,30 @@ const ROW_H = 17;
 const HEAD_H = 17;
 const SCROLL_W = 16;
 
+/** Windows 기본 더블클릭 간격(GetDoubleClickTime 기본값 500ms). */
+export const DOUBLE_CLICK_MS = 500;
+
+/** 목록의 직전 클릭. activated = 그 클릭이 실행(onActivate)까지 했는지. */
+export interface ListClick {
+  index: number;
+  at: number;
+  activated: boolean;
+}
+
+export const NO_LIST_CLICK: ListClick = { index: -1, at: 0, activated: false };
+
+/**
+ * 줄 클릭 하나의 판정(listView·shopListView 공용). 선택 안 된 줄의 첫 클릭 = 선택, 같은 줄의 다음 클릭 = 실행(더블클릭 포함).
+ * 선택된 줄을 더블클릭하면 첫 클릭이 이미 실행했으므로 둘째 클릭은 버린다 — 두 번 실행하면 장비 창에서는 방금 벗긴 장비를
+ * 도로 끼워 아무 일도 없던 것처럼 보인다.
+ */
+export function listClick(prev: ListClick, selected: number, index: number, now: number): ListClick {
+  const same = prev.index === index;
+  const quick = same && now - prev.at < DOUBLE_CLICK_MS;
+  const activated = same && (selected === index || quick) && !(quick && prev.activated);
+  return { index, at: now, activated };
+}
+
 /**
  * 보고서 형식 리스트 뷰. 단일 클릭 = 선택(onSelect), 더블클릭 또는 선택된 줄을 다시 클릭 = 실행(onActivate).
  * 원작 열 너비 = LVM_GETSTRINGWIDTH(표본 문자열) + 여백(`0x468e7b`) — 호출 쪽이 넘긴다.
@@ -332,10 +356,14 @@ export function listView<T>(
   let sel = -1;
   let top = 0;
   const visible = Math.max(1, Math.floor(bodyH / ROW_H));
-  let lastClick = { index: -1, at: 0 };
+  let lastClick = NO_LIST_CLICK;
+  // 선택이 바뀔 때는 줄을 새로 만들지 않고 색만 바꾼다. 새 줄은 다음 화면 갱신 전까지 클릭을 받지 못해, 간격이 짧은
+  // 더블클릭(트랙패드 두 번 탭)의 둘째 클릭이 사라진다.
+  let painters = new Map<number, (on: boolean) => void>();
 
   const render = (): void => {
     for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
+    painters = new Map();
     header.x = 2 - left;
     rowsLayer.x = 2 - left;
     const needScroll = rows.length > visible;
@@ -344,7 +372,8 @@ export function listView<T>(
       const r = rows[i]!;
       const rc = new Container();
       rc.position.set(0, (i - top) * ROW_H);
-      const isSel = i === sel;
+      let highlight: Graphics | null = null;
+      let first: Text | null = null;
       let colX = 0;
       columns.forEach((col, ci) => {
         let tx = colX + 3;
@@ -364,12 +393,13 @@ export function listView<T>(
           tx = colX + 2 + 17;
         }
         const text = r.cells[ci] ?? '';
-        if (isSel && ci === 0) {
+        if (ci === 0) {
           const tw = Math.min(col.width - (tx - colX), textWidth(text) + 4);
-          rc.addChild(new Graphics().rect(tx - 2, 0, tw, ROW_H - 1).fill(C.select));
+          highlight = new Graphics().rect(tx - 2, 0, tw, ROW_H - 1).fill(C.select);
+          rc.addChild(highlight);
         }
-        const color = isSel && ci === 0 ? C.selectText : (r.colors?.[ci] ?? C.text);
-        const t = label(text, tx, 2, { color, align: col.align === 'right' ? 'right' : col.align === 'center' ? 'center' : 'left', w: col.width - (tx - colX) - 4 });
+        const t = label(text, tx, 2, { color: r.colors?.[ci] ?? C.text, align: col.align === 'right' ? 'right' : col.align === 'center' ? 'center' : 'left', w: col.width - (tx - colX) - 4 });
+        if (ci === 0) first = t;
         rc.addChild(t);
         colX += col.width;
       });
@@ -377,18 +407,23 @@ export function listView<T>(
       rc.cursor = 'pointer';
       rc.hitArea = new Rectangle(left, 0, rowW, ROW_H);
       const idx = i;
+      const paint = (on: boolean): void => {
+        if (highlight) highlight.visible = on;
+        if (first) first.style.fill = on ? C.selectText : (r.colors?.[0] ?? C.text);
+      };
+      paint(idx === sel);
+      painters.set(idx, paint);
       rc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
-        const now = performance.now();
-        const again = sel === idx && lastClick.index === idx;
-        const dbl = lastClick.index === idx && now - lastClick.at < 400;
-        lastClick = { index: idx, at: now };
+        lastClick = listClick(lastClick, sel, idx, performance.now());
+        const { activated } = lastClick;
         if (sel !== idx) {
+          painters.get(sel)?.(false);
           sel = idx;
-          render();
+          paint(true);
           handlers.onSelect?.(rows[idx]!.data);
         }
-        if ((dbl || again) && handlers.onActivate) handlers.onActivate(rows[idx]!.data);
+        if (activated) handlers.onActivate?.(rows[idx]!.data);
       });
       rowsLayer.addChild(rc);
     }

@@ -1,7 +1,8 @@
 // 「전장 지도」 계산(vid-hud D18). SMLMAP = 배경의 1/8(칸 6px).
 import { describe, expect, it } from 'vitest';
 import { Faction, NO_PERSON, UnitStatus } from '../../src/battle/types.js';
-import { MINIMAP_COLORS, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick } from '../../src/scene/hud/minimap.js';
+import { MinimapView } from '../../src/scene/hud/minimapView.js';
+import { MINIMAP_COLORS, MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport, scrollForMinimapClick } from '../../src/scene/hud/minimap.js';
 
 describe('전장 지도', () => {
   it('크기 = 칸 수 × 6', () => {
@@ -34,5 +35,50 @@ describe('전장 지도', () => {
     const p = minimapDefaultPos(20, 20, 0, 56);
     expect(p.y).toBe(60);
     expect(p.x + 120 + 6).toBeLessThanOrEqual(640);
+  });
+});
+
+describe('MinimapView 저장·복원', () => {
+  const make = (): MinimapView =>
+    new MinimapView({ grid: () => ({ w: 24, h: 20 }), scroll: () => ({ x: 0, y: 0 }), units: () => [], setScroll: () => {}, viewOrigin: () => ({ x: 0, y: 40 }) });
+
+  it('닫아 둔 창은 불러와도 닫힌 채이고, 다시 열면 옮겨 둔 자리에 뜬다', () => {
+    const a = make();
+    a.show();
+    a.pointerDown(a.savedState().pos!.x + 10, a.savedState().pos!.y + 8); // 제목 막대 끌기
+    a.pointerMove(110, 208);
+    a.pointerUp();
+    a.hide();
+    const saved = JSON.parse(JSON.stringify(a.savedState()));
+    const b = make();
+    b.restore(saved, true);
+    expect(b.visible).toBe(false);
+    b.toggle();
+    expect(b.savedState()).toEqual({ open: true, pos: { x: 100, y: 200 } });
+  });
+
+  it('열어 둔 창은 자동 표시를 꺼도 열린다', () => {
+    const b = make();
+    b.restore({ open: true, pos: { x: 5, y: 60 } }, false);
+    expect(b.savedState()).toEqual({ open: true, pos: { x: 5, y: 60 } });
+  });
+
+  it('상태가 없는 옛 저장은 자동 표시 설정을 따른다', () => {
+    const on = make();
+    on.restore(undefined, true);
+    expect(on.visible).toBe(true);
+    const off = make();
+    off.restore(undefined, false);
+    expect(off.visible).toBe(false);
+  });
+
+  it('창 사각형 밖 클릭은 먹지 않는다(맵으로 넘어간다)', () => {
+    const m = make();
+    m.restore({ open: true, pos: { x: 100, y: 100 } }, true);
+    const { w, h } = m.debugState();
+    const W = w + 6;
+    const H = h + MINIMAP_TITLE_H + 6;
+    for (const [x, y] of [[99, 100], [100, 99], [100 + W, 100], [100, 100 + H]] as const) expect(m.pointerDown(x, y)).toBe(false);
+    expect(m.contains(100 + W - 1, 100 + H - 1)).toBe(true);
   });
 });
