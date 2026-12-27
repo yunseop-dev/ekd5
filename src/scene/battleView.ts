@@ -92,6 +92,37 @@ export function cellVisible(cx: number, cy: number, scroll: { x: number; y: numb
   return px >= m && py >= m && px + CELL_PX <= BATTLE_VIEW_W - m && py + CELL_PX <= BATTLE_VIEW_H - m;
 }
 
+/** 가장자리 스크롤 한 걸음의 간격(`0x456b32` 2틱). */
+export const EDGE_SCROLL_STEP_MS = 100;
+/** 왼쪽 단추를 누르고 있으면 한 걸음에 옮기는 칸 수(`0x4569f9`). */
+export const EDGE_SCROLL_FAST_CELLS = 8;
+
+/**
+ * 가장자리 스크롤 방향(`0x4566e9`): 커서가 맵 뷰 네 변의 안쪽 한 칸(48 px)에 있고 그쪽으로 더 옮길 자리가 있으면 −1/1.
+ * 한 걸음은 한 칸(edgeScrollStep)이고, 방향이 있는 동안에는 왼쪽 단추가 칸을 고르지 않는다(뷰의 `[0x4be9ac]`, `0x45041c`·`0x456262`).
+ */
+export function edgeScrollDir(p: { x: number; y: number }, scroll: { x: number; y: number }, gridW: number, gridH: number): { dx: number; dy: number } {
+  const x = p.x - BATTLE_VIEW_X;
+  const y = p.y - BATTLE_VIEW_Y;
+  if (x < 0 || y < 0 || x >= BATTLE_VIEW_W || y >= BATTLE_VIEW_H) return { dx: 0, dy: 0 };
+  const dx = x >= BATTLE_VIEW_W - CELL_PX && scroll.x < gridW * CELL_PX - BATTLE_VIEW_W ? 1 : x < CELL_PX && scroll.x > 0 ? -1 : 0;
+  const dy = y >= BATTLE_VIEW_H - CELL_PX && scroll.y < gridH * CELL_PX - BATTLE_VIEW_H ? 1 : y < CELL_PX && scroll.y > 0 ? -1 : 0;
+  return { dx, dy };
+}
+
+/** 한 걸음 옮긴 스크롤(칸 단위). fast = 왼쪽 단추를 누르고 있다. */
+export function edgeScrollStep(dir: { dx: number; dy: number }, scroll: { x: number; y: number }, gridW: number, gridH: number, fast: boolean): { x: number; y: number } {
+  const n = fast ? EDGE_SCROLL_FAST_CELLS : 1;
+  const at = (v: number, d: number): number => (Math.floor(v / CELL_PX) + d * n) * CELL_PX;
+  return clampScroll(at(scroll.x, dir.dx), at(scroll.y, dir.dy), gridW, gridH);
+}
+
+/** 가장자리 스크롤 방향 → 화살표 커서(RT_GROUP_CURSOR 번호, 표 `0x428337`~ + 방향 번호 `0x45694d`~`0x4569bd`). */
+export function edgeCursorGroup(dir: { dx: number; dy: number }): number | null {
+  const t: Record<string, number> = { '1,0': 121, '1,-1': 120, '0,-1': 122, '-1,-1': 117, '-1,0': 118, '-1,1': 116, '0,1': 115, '1,1': 119 };
+  return t[`${dir.dx},${dir.dy}`] ?? null;
+}
+
 /** 화면(스테이지) 좌표 → 맵 칸. 맵 뷰 밖이거나 맵 밖이면 null. */
 export function stageToCell(
   sx: number,

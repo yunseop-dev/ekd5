@@ -82,3 +82,88 @@ describe('전투 키', () => {
     expect(r.onBattleConfirm).toHaveBeenCalledWith(true);
   });
 });
+
+describe('맵 입력 루프(0x450130·0x456189) 밖의 커서·스크롤', () => {
+  const setup = (mode: string): Any => {
+    const r = fake(mode);
+    Object.assign(r, {
+      battleViewVisible: true,
+      modalDepth: 0,
+      cursorMode: null,
+      battleScroll: { x: 0, y: 0 },
+      battlePointer: { x: 639, y: 300 },
+      battleGrid: () => ({ w: 20, h: 20 }),
+      minimap: { contains: () => false },
+      app: { canvas: { style: { cursor: '' } } },
+      edgeCursorCss: new Map(),
+      edgeCursorOn: null,
+      edgeScrollAt: -1e9,
+      battleLeftHeld: false,
+      hudWindowCount: 0,
+      refreshBattleInfo: vi.fn(),
+      hideUnitPopup: vi.fn(),
+    });
+    Object.defineProperty(r, 'hudWindowOpen', { value: false, writable: true });
+    return r;
+  };
+  it('평상시에는 스크롤하고 대사·메뉴·적 차례에는 하지 않는다', () => {
+    const run = (change: (r: Any) => void): number => {
+      const r = setup('idle');
+      change(r);
+      r.tickBattleScroll();
+      return r.battleScroll.x;
+    };
+    expect(run(() => undefined)).toBe(48);
+    expect(run((r) => (r.modalDepth = 1))).toBe(0);
+    expect(run((r) => (r.bp = null))).toBe(0);
+    expect(run((r) => (r.bp.mode = 'busy'))).toBe(0);
+    expect(run((r) => (r.bp.mode = 'terrain'))).toBe(0);
+    expect(run((r) => (r.battleMenu.visible = true))).toBe(0);
+    expect(run((r) => (r.battleConfirm.visible = true))).toBe(0);
+  });
+  it('대사 중에는 커서가 마우스를 따라오지 않는다', () => {
+    const r = setup('idle');
+    r.modalDepth = 1;
+    r.battlePointer = { x: 300, y: 300 };
+    r.syncHover();
+    expect(r.battleHover).toEqual({ x: 5, y: 5 });
+    r.modalDepth = 0;
+    r.syncHover();
+    expect(r.battleHover).toEqual({ x: 6, y: 5 });
+  });
+  it('대상 고르기·아군 차례가 끝나면 지우고, 이동할 칸을 고른 뒤에는 남긴다', () => {
+    const after = (mode: string, next: (r: Any) => void): unknown => {
+      const r = setup(mode);
+      r.battlePointer = { x: 5 * 48 + 5, y: 56 + 5 * 48 + 5 };
+      r.syncBattleCursor();
+      next(r);
+      r.syncBattleCursor();
+      return r.battleHover;
+    };
+    expect(after('tactic-target', (r) => (r.bp.mode = 'busy'))).toBeNull();
+    expect(after('idle', (r) => (r.bp = null))).toBeNull();
+    expect(after('selected', (r) => (r.bp.mode = 'moving'))).toEqual({ x: 5, y: 5 });
+  });
+  it('빈 칸 왼쪽 단추: SE00 → 지형 창 → 다음 누름이 창만 닫고 SE01', async () => {
+    const r = setup('idle');
+    const se: number[] = [];
+    Object.assign(r, {
+      battleViewSession: { grid: { terrain: new Array(400).fill(0) } },
+      showTerrainPopup: vi.fn(),
+      startWaitCursor: () => () => undefined,
+      terrainPopup: { hide: vi.fn() },
+      playSe: (n: number) => se.push(n),
+      canvasToStage: (e: Any) => ({ x: e.x, y: e.y }),
+      closeTerrain: null,
+    });
+    const done = proto.inspectTerrain.call(r, 6, 5);
+    expect(r.showTerrainPopup).toHaveBeenCalledWith(6, 5, 0);
+    expect(r.bp.mode).toBe('terrain');
+    r.trySelectBattleUnit = vi.fn();
+    proto.handleBattlePointerDown.call(r, { button: 0, x: 300, y: 300 });
+    await done;
+    expect(se).toEqual([1]);
+    expect(r.bp.mode).toBe('idle');
+    expect(r.trySelectBattleUnit).not.toHaveBeenCalled();
+  });
+});

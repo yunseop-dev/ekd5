@@ -8,6 +8,9 @@ import {
   cellVisible,
   clampScroll,
   dirPair,
+  edgeCursorGroup,
+  edgeScrollDir,
+  edgeScrollStep,
   lPath,
   phaseBanner,
   scrollToCenter,
@@ -48,6 +51,32 @@ describe('battleView 스프라이트 프레임(map 노트 0.8)', () => {
   it('걷기 프레임은 두 걸음마다 바뀐다', () => {
     expect([0, 1].map((s) => unitWalkFrame(2, s).frame)).toEqual([0, 1]);
     expect(unitWalkFrame(1, 1)).toEqual({ frame: 5, flip: true });
+  });
+});
+
+describe('가장자리 스크롤(0x4566e9)', () => {
+  const mid = { x: 4 * 48, y: 3 * 48 };
+  const dir = (x: number, y: number, scroll = mid) => edgeScrollDir({ x, y }, scroll, 20, 20);
+  it('뷰 안쪽 한 칸(48px)에서만, 모서리는 대각', () => {
+    expect(dir(47, 250)).toEqual({ dx: -1, dy: 0 });
+    expect(dir(48, 250)).toEqual({ dx: 0, dy: 0 });
+    expect(dir(592, 250)).toEqual({ dx: 1, dy: 0 });
+    expect(dir(300, 103)).toEqual({ dx: 0, dy: -1 });
+    expect(dir(639, 455)).toEqual({ dx: 1, dy: 1 });
+    expect(dir(300, 30)).toEqual({ dx: 0, dy: 0 }); // 툴바
+  });
+  it('더 갈 자리가 없는 쪽은 0', () => {
+    expect(dir(0, 60, { x: 0, y: 0 })).toEqual({ dx: 0, dy: 0 });
+    expect(dir(639, 455, { x: 7 * 48, y: 12 * 48 })).toEqual({ dx: 0, dy: 0 });
+  });
+  it('한 걸음 = 한 칸, 단추를 누르면 8칸(맵 끝에서 멈춤)', () => {
+    expect(edgeScrollStep({ dx: 1, dy: -1 }, mid, 20, 20, false)).toEqual({ x: 5 * 48, y: 2 * 48 });
+    expect(edgeScrollStep({ dx: 1, dy: 0 }, { x: 0, y: 0 }, 40, 20, true)).toEqual({ x: 8 * 48, y: 0 });
+    expect(edgeScrollStep({ dx: 1, dy: 0 }, mid, 20, 20, true)).toEqual({ x: 7 * 48, y: 3 * 48 });
+  });
+  it('방향 화살표 커서', () => {
+    expect(edgeCursorGroup({ dx: 0, dy: 0 })).toBeNull();
+    expect(new Set([-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => edgeCursorGroup({ dx, dy })))).size).toBe(9);
   });
 });
 
