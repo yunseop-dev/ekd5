@@ -7,13 +7,15 @@
 import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
 import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
 import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
+import { shopKeepers } from '../../town/shop.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
 import { COLUMNS, type ItemRow, LIST_COLUMNS, equipBagRows, itemRowColors, itemRowCompare } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
 import { equipStatsPanel, facePanel } from './personPanel.js';
-import { alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type ListRow } from './winKit.js';
+import { EQUIP_FULL_TEXT, merchantSay } from './shopWidgets.js';
+import { TITLE_H, alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type ListRow } from './winKit.js';
 
 function previewWith(host: TownScreenHost, personId: number, row: ItemRow): PersonEquip | null {
   const state = host.state;
@@ -78,7 +80,11 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
         hit.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
           const r = unequipItem(state, pid, slot);
-          if (!r.ok && r.reason !== '장비하지 않음') void alertBox(host.stage, '장비', r.reason ?? '');
+          // 빈 칸이 없으면 창고 담당 장수가 알린다(`0x46a414`). 말풍선 자리는 구입 창과 같게 둔다 [추정].
+          if (r.reason === EQUIP_FULL_TEXT) {
+            const y = Math.round(host.stage.toLocal(win.body.getGlobalPosition()).y - 3 - TITLE_H + 37);
+            void merchantSay(host, shopKeepers(state.shops, state.scenarioN)?.storekeeper ?? 0, y, EQUIP_FULL_TEXT);
+          }
           refresh();
         });
         right.addChild(hit);

@@ -14,6 +14,7 @@ import { execBattleMiscOp } from './battleMiscOps.js';
 import { resumeBattle } from './battleSnapshot.js';
 import { resumeTown } from './townSnapshot.js';
 import { presentBattleItemGet } from './itemGetFx.js';
+import { storeItem } from './storeItem.js';
 import { itemGetCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
 import { rememberActor } from './unitRefs.js';
@@ -24,7 +25,6 @@ import { evalCond, showChoiceAndStore } from './cond.js';
 import { execTalk, execTalkTo, runTutorial } from './battleTalk.js';
 import { precompileBody, type Stmt } from './precompile.js';
 import { GameState } from './state.js';
-import { grantItem } from '../town/inventory.js';
 import { battleRewardGold, battleRewardItemLevel, itemGetStoredCopy } from '../town/shop.js';
 import { battleTitleFor } from '../scene/battleTitle.js';
 import { isFinalReward } from '../scene/victoryScreen.js';
@@ -374,7 +374,9 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
         const x = args[i];
         return x === undefined ? dflt : Array.isArray(x) && x[0] === 'omit' ? 0xffff : a(i);
       };
-      state.joinParty(person, opt(1, 0), opt(2, 0));
+      const returned: [number, number, number][] = [];
+      state.joinParty(person, opt(1, 0), opt(2, 0), (...copy) => returned.push(copy));
+      for (const copy of returned) await storeItem(state, renderer, ...copy);
       // 원작 핸들러 `0x416d15` 는 전투가 아닐 때 `0x40c70f`(합류 처리)만 부르고 아무 글자도 띄우지 않는다 — EKD5.EXE 에
       // 「참가했습니다」 문자열 자체가 없다(D07, 영상 23~25 s 새 게임 직후 메시지 없음). 예전 안내 메시지는 지웠다.
       break;
@@ -396,7 +398,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       await renderer.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!', { strip: true });
       if (itemId !== undefined) {
         const copy = item ? itemGetStoredCopy(item, state.partyBaseLevel(), args.length > 1 ? a(1) : 0) : { level: 1, exp: 0 };
-        grantItem(state, itemId, 1, copy.level, copy.exp);
+        await storeItem(state, renderer, itemId, copy.level, copy.exp);
       }
       break;
     }
@@ -499,8 +501,8 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 영천(S_00)에서 이겨도 다음 마을·전투에 소지금이 0 이었다(#21). 아이템 레벨은 town/shop.ts battleRewardItemLevel.
       const caoLevel = caoLevelNow(state);
       const gold = battleRewardGold(caoLevel, a(0));
-      state.gold = Math.min(999999, state.gold + gold);
       const names: string[] = [];
+      const loot: [number, number][] = [];
       let gotAny = false;
       for (let slot = 0; slot < 3; slot++) {
         const itemId = a(1 + slot * 2);
@@ -508,7 +510,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
         gotAny = true;
         const item = state.items[itemId];
         const level = item ? battleRewardItemLevel(item, caoLevel, a(2 + slot * 2)) : 1;
-        grantItem(state, itemId, 1, level);
+        loot.push([itemId, level]);
         if (item?.name) names.push(item.name);
       }
       // 원작은 전투 결과 화면(`0x418f1d` → `0x44d5ff`)에 「작전 종료」 + 「보상금 %5u」 + 「전리품」을 그린다(D15, 영상 1051 s).
@@ -517,9 +519,12 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       if (renderer.battleVictory) {
         await renderer.battleVictory(gold, names, isFinalReward(args.length > 7 ? a(7) : 0));
       } else {
-        const loot = gotAny ? (names.length > 0 ? `\n전리품을 손에 넣었다! (${names.join(', ')})` : '\n전리품을 손에 넣었다!') : '';
-        await renderer.showMessage(`보상금 ${gold}${loot}`);
+        const lootText = gotAny ? (names.length > 0 ? `\n전리품을 손에 넣었다! (${names.join(', ')})` : '\n전리품을 손에 넣었다!') : '';
+        await renderer.showMessage(`보상금 ${gold}${lootText}`);
       }
+      // 금(`0x418f2b`)과 아이템(`0x419056`)은 결과 화면을 닫은 뒤에 넣는다.
+      state.gold = Math.min(999999, state.gold + gold);
+      for (const [itemId, level] of loot) await storeItem(state, renderer, itemId, level);
       break;
     }
     case 0x22:

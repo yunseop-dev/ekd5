@@ -25,7 +25,7 @@ import { CLASS_NAMES } from '../town/personSheet.js';
 import type { TownScreenHost } from './town/host.js';
 import { openSortieScreen } from './town/sortieScreen.js';
 import { withTownInputBlocked } from './town/townInputGate.js';
-import { openBuyScreen, openSellScreen } from './town/shopScreen.js';
+import { STORAGE_FULL_TEXT, type UnstoredCopy, openBuyScreen, openForcedSellScreen, openSellScreen } from './town/shopScreen.js';
 import { TownOrderFlags, type TownOrderKind } from '../town/shop.js';
 import { openEquipScreen } from './town/equipScreen.js';
 import {
@@ -1883,6 +1883,16 @@ export class PixiRenderer implements SceneRenderer {
 
   private async openSellDialog(): Promise<void> {
     await this.runTownModal(openSellScreen, 'sell');
+  }
+
+  /** 창고가 가득 찼을 때: 안내 상자(`0x431c4c` 모드 0) → 하나를 팔아야 닫히는 매각 창. */
+  async sellForFullStorage(copy: UnstoredCopy): Promise<boolean> {
+    let soldNew = false;
+    await this.runTownModal(async (host) => {
+      await messageBox(host.stage, { title: '확인', text: STORAGE_FULL_TEXT, buttons: ['OK'], icon: await this.messageIcon() }).answer;
+      soldNew = await openForcedSellScreen(host, copy);
+    });
+    return soldNew;
   }
 
   private async openEquipDialog(): Promise<void> {

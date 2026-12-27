@@ -366,8 +366,8 @@ export function openGuard(delayMs: number = DOUBLE_CLICK_MS): () => boolean {
 }
 
 /**
- * 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. accepts(openGuard)를 주면 그것이 참일 때 이 단추에서 시작한 누름만 실행한다
- * (막힌 때에 누르기 시작했거나 다른 곳에서 눌러 끌고 온 뗌은 버린다).
+ * 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. 이 단추에서 시작한 누름만 실행한다(다른 곳에서 누른 채 끌고 온 뗌은 버린다).
+ * accepts(openGuard)를 주면 그것이 참일 때 시작한 누름만 받는다.
  */
 export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void, accepts?: () => boolean): Button {
   const view = new Container();
@@ -398,7 +398,8 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
   view.on('pointerup', (e: FederatedPointerEvent) => {
     e.stopPropagation();
     draw(false);
-    const pressed = !accepts || armed;
+    // 이 단추에서 누르기 시작한 뗌만 받는다(Win32 단추와 같다). 대사를 넘긴 누름의 뗌이 막 열린 창의 단추에 떨어질 수 있다.
+    const pressed = armed;
     armed = false;
     if (enabled && pressed) onClick();
   });

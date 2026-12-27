@@ -236,6 +236,27 @@ export function merchantBalloon(stage: Container, host: TownScreenHost, personId
   };
 }
 
+/** 장비 구입·해제 때 빈 칸이 없으면 창고 담당 장수가 하는 말(`0x498fa0`·`0x498fb8`). */
+export const EQUIP_FULL_TEXT = '창고가 꽉 차 있습니다.';
+
+/** 말풍선만 띄우고 아무 곳이나 누를 때까지 기다린다(`0x46fa12` 종류 0). */
+export async function merchantSay(host: TownScreenHost, personId: number, y: number, body: string): Promise<void> {
+  const balloon = merchantBalloon(host.stage, host, personId, 16, y, body);
+  await new Promise<void>((resolve) => {
+    const veil = new Container();
+    veil.label = 'say-veil';
+    veil.eventMode = 'static';
+    veil.hitArea = new Rectangle(0, 0, 640, 480);
+    veil.on('pointertap', (e: FederatedPointerEvent) => {
+      e.stopPropagation();
+      veil.destroy();
+      resolve();
+    });
+    host.stage.addChild(veil);
+  });
+  balloon.destroy();
+}
+
 // ---- 수치 입력(320)·확인(346) 상자 — 버튼 글자 「구입」 ----
 
 /**
