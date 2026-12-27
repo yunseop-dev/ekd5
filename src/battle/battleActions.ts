@@ -2,12 +2,13 @@
 // 묶는다. 이 파일은 (combat.resolveAttack 과 마찬가지로) session 의 상태를 직접 바꾼다 — ai.ts 의
 // "상태를 바꾸지 않는다"는 설계와 달리, 여기는 "실행기" 자리다.
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
+import type { Item } from '../data/master.js';
 import { familyOf, isMageFamily } from './family.js';
 import { aiActionOrder, arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
 import { addItemExpToUnit, applyAutoBean, attackCommand, type AttackResult, type EquipLevelUp, type GrowthSnapshot, growthSnapshot, type ItemExpChange } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
 import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, RECALL_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, statusAilmentFor, tacticArmorExpFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeaponExpFor, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
-import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
+import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID, MAX_LEVEL } from './exp.js';
 import { weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
 import { rebaseGrowth } from './stats.js';
@@ -374,6 +375,41 @@ export interface ItemUseResult {
 }
 
 /**
+ * Item_CanUse(`0x41ea39`, 표시 인자 0)가 도구를 돌려보낼 때의 띠 문구. 쓸 수 있으면 null. 대상을 고른 뒤 처리기가 맨 앞에서 부르고, 걸리면
+ * 아이템·행동을 쓰지 않는다. 상태 회복약은 대상이 멀쩡해도 막지 않는다(미리보기만 「무효」 — itemUseEffective).
+ */
+export function itemUseReject(item: Item, target: Pick<BattleUnit, 'classId' | 'level'>): string | null {
+  if (item.type === 0x4b) return target.level >= MAX_LEVEL ? '더 이상 레벨을 올릴 수 없습니다.' : null;
+  if (item.type !== 0x4c) return null;
+  if (target.classId > 0x26) return '클래스 업을 할 수 없는 부대입니다.';
+  if (target.classId % 3 === 2) return '더 이상 클래스를 올릴 수 없습니다.';
+  const need = ((target.classId % 3) + 1) * 15;
+  return target.level < need ? `다음 클래스는 레벨이 ${need}이상 필요합니다.` : null;
+}
+
+/** 대상 미리보기의 「유효/무효」(`0x41ea39`, 표시 인자 1): itemUseReject 에 더해 상태 회복약은 그 상태가 있어야 유효. */
+export function itemUseEffective(item: Item, target: Pick<BattleUnit, 'classId' | 'level' | 'ailments'>): boolean {
+  const cures = resolveConsumable(item).clearAilments;
+  if (cures) return (target.ailments & cures) !== 0;
+  return itemUseReject(item, target) === null;
+}
+
+/**
+ * 능력 열매(`0x41f687`~`0x41f8fd`): 자질 +power(상한 50), 지금 능력치 +power(상한 255), 그 능력 단계 한 번 상승(`0x441aef(k, 1)`).
+ * 자질은 능력치에 이미 들어 있으므로(능력치 = 자질 + 누적 성장) 상한에 걸려 덜 오른 만큼만 성장에 더한다.
+ */
+function raiseAptitude(session: BattleSession, u: BattleUnit, k: number, power: number): void {
+  if (session.getClasses()[u.classId]) rebaseGrowth(u, session.getClasses());
+  const old = u.aptitudes[k]!;
+  const next = Math.max(old, Math.min(50, old + power));
+  const growth = u.growthAnchor?.growth;
+  if (growth) growth[k] = Math.min(255 - next, growth[k]! + power - (next - old));
+  u.aptitudes[k] = next;
+  u.aptitudesRaised = true;
+  u.buffs[k] = buffTierTransition(u.buffs[k]!, true);
+}
+
+/**
  * 주머니에서 소모품 하나를 써서 targetSlot 에 적용한다. 재고가 없거나 아이템을 못 찾으면 null.
  * 무기·방어구·보조구(태평청령서 등, itemCategory ≠ Consumable)는 도구로 쓸 수 있는 아이템이 아니다 —
  * `0x41ea39 Item_CanUse` 는 type−0x3f(소모품 기준) 가 0~13 범위를 벗어나면 그 즉시 범위 밖으로 처리해
@@ -387,8 +423,8 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
   if (!item) return null;
   if (!isBattleUsableItem(item)) return null;
   const target = session.units[targetSlot];
-  // 인수는 조건을 못 채운 대상에게는 쓰지 않는다(아이템을 잃지 않게) — 원작이 UI 에서 미리 거르는지(0x41ea39)는 미확인.
-  if (resolveConsumable(item).classUp && (!target || !canClassUp(target.classId, target.level))) return null;
+  // 인수·레벨 상승은 조건을 못 채운 대상에게는 쓰지 않는다(`0x41ea39`, 아이템을 잃지 않는다).
+  if (target ? itemUseReject(item, target) !== null : resolveConsumable(item).classUp) return null;
   if (!session.useBagItem(itemId)) return null;
   const res: ItemUseResult = { itemId, targetSlot, healedHp: 0, healedMp: 0, clearedAilments: 0, grantedExp: 0, levelUps: 0, classUpTo: null, learnedTactics: [] };
   if (!target) return res;
@@ -437,7 +473,7 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
       });
     }
   }
-  // statAptitudeIndex(자질 열매)는 전투 밖 장수 관리 쪽 몫으로 남겨 둔다[미구현/추정 — 전투 중 쓰임이 드물다].
+  if (eff.statAptitudeIndex !== undefined) raiseAptitude(session, target, eff.statAptitudeIndex, item.power);
   return res;
 }
 

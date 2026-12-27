@@ -7,7 +7,7 @@
 //    영상 753.5s: 「조조 MP [33/33]」, 「선풍 | 공격 (바람) | 6」. 실제 창 높이는 줄 수에 맞춰 줄어든다(영상 창이 191 DLU 보다 낮다) [추정].
 //  - 효과 글자: 효과 이름 표(0x93d1c~ 문자열 열, 효능 59개 뒤) 59+효과 종류(0~27) [확인: 문자열 덤프 — 「공격 (불)」…「이동 상승」 28개].
 import { Container, Graphics, Sprite, type Text, type Texture } from 'pixi.js';
-import { C, label, patternFill, raised, sunken } from '../town/winKit.js';
+import { C, ROW_HOVER, label, patternFill, raised, sunken } from '../town/winKit.js';
 
 export const TACTIC_EFFECT_NAMES = [
   '공격 (불)', '공격 (물)', '공격 (땅)', '공격 (바람)', '공격', 'HP흡수', 'MP흡수', '능력 하강', '방어 하강', '민첩 하강', '사기 하강',
@@ -187,9 +187,15 @@ export function buildTableWindow(
     const enabled = r.onClick !== null;
     // label 이 children[1] 이 되게 바탕 Graphics 를 먼저.
     row.addChild(new Graphics().rect(0, 0, lw - 4, ROW).fill({ color: 0xffffff, alpha: 0.001 }));
+    const mark = new Graphics().rect(0, 0, lw - 4, ROW).fill(enabled ? ROW_HOVER.fill : ROW_HOVER.disabledFill);
+    mark.visible = false;
+    row.addChild(mark);
+    const texts: { t: Text; color: number }[] = [];
     let x = 0;
     columns.forEach((col, k) => {
-      const t = label(r.cells[k] ?? '', x + (k === 0 && r.icon ? 18 : 3), 2, { align: col.align ?? 'left', w: col.width - 6, color: enabled ? C.text : (r.disabledColors?.[k] ?? 0x8a8a8a) });
+      const color = enabled ? C.text : (r.disabledColors?.[k] ?? 0x8a8a8a);
+      const t = label(r.cells[k] ?? '', x + (k === 0 && r.icon ? 18 : 3), 2, { align: col.align ?? 'left', w: col.width - 6, color });
+      texts.push({ t, color });
       if (col.align === 'right') t.position.x = x + col.width - 3;
       row.addChild(t);
       x += col.width;
@@ -206,7 +212,11 @@ export function buildTableWindow(
     row.labelText = r.cells[0] ?? '';
     if (r.onClick) row.onClick = r.onClick;
     const cost = r.onClick ? (r.previewCost ?? 0) : 0;
-    if (header) row.onHover = (on) => showCost(on ? cost : 0);
+    row.onHover = (on) => {
+      mark.visible = on;
+      for (const { t, color } of texts) t.style.fill = on ? (enabled ? ROW_HOVER.text : ROW_HOVER.disabledText) : color;
+      if (header) showCost(on ? cost : 0);
+    };
     out.push(row);
   });
   // 취소는 Win32 누름 단추 모양.

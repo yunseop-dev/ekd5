@@ -12,6 +12,7 @@ import { DATA_DIR } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
 
 export interface Setup {
+  state: GameState;
   session: BattleSession;
   sou: BattleUnit;
   mate: BattleUnit;
@@ -41,7 +42,7 @@ export function setup(): Setup {
   Object.assign(rec[36]!, { ...emptyDeployRecord(), personId: 475, faction: Faction.Enemy, x: 9, y: 0, relLevel: 0 });
   const session = finalizeBattle(state, 0)!;
   const at = (id: number): BattleUnit => session.unitOfPerson(id)!;
-  const r = { session, sou: at(0), mate: at(1), ally: at(157), foe: at(474), foe2: at(475) };
+  const r = { state, session, sou: at(0), mate: at(1), ally: at(157), foe: at(474), foe2: at(475) };
   session.itemBag.clear();
   for (const u of [r.sou, r.mate, r.ally, r.foe, r.foe2]) {
     u.equip.accessoryId = null;

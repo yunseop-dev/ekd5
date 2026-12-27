@@ -187,6 +187,8 @@ export interface BattleUnit {
    * (`0x40743a` 둘째 인자 1 → 값 << 1, 출진·장수 정보 대화상자 `0x45e7ba`·`0x47a60a`) — town/personSheet.ts.
    */
   aptitudes: [number, number, number, number, number];
+  /** 이 전투에서 열매로 자질이 올랐는가(전투 뒤 장수 기록으로 넘긴다). */
+  aptitudesRaised?: boolean;
   /** 장수 Lv1 HP/MP 기준값(불변, phase 2a 추가). Person.hpBase/mpBase 사본. */
   hpBase: number;
   mpBase: number;

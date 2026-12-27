@@ -48,6 +48,8 @@ export interface PersonProgress {
    * addLevelGrowth). 없으면(옛 세이브) stats.ts partyGrowth 대체값을 쓴다.
    */
   growth?: number[];
+  /** 열매로 오른 자질 5종(공격·방어·정신·순발·사기). 없으면 마스터 자질. */
+  aptitudes?: number[];
 }
 
 /** 전투 결과(전투 상태 B+1). 0 진행, 2 승리/종료, 3 패배(map 노트 0.6). */
@@ -230,6 +232,7 @@ export class BattleSession {
       if (u.personId === NO_PERSON || u.personId > EXP_ELIGIBLE_MAX_ID) continue;
       const p: PersonProgress = { level: u.level, exp: u.exp, classId: u.classId };
       if (u.growthAnchor && this.classes[u.classId]) p.growth = unitGrowth7(u, this.classes);
+      if (u.aptitudesRaised) p.aptitudes = [...u.aptitudes];
       out.push([u.personId, p]);
     }
     return out;

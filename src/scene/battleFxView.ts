@@ -244,9 +244,16 @@ export class BattleFxView {
       this.overrides.delete(slot);
       return;
     }
+    await this.playFrames(slot, setIdx, plan.frames, unitKey, movFrame);
+    if (plan.restore) this.overrides.delete(slot);
+  }
+
+  /** 그림을 차례로 보인다. 마지막 그림은 남는다(지우기는 clearOverride). */
+  async playFrames(slot: number, setIdx: number, frames: readonly UnitAnimFrame[], unitKey: string, movFrame: (set: number, frame: number) => Texture): Promise<void> {
+    await this.ensureLoaded();
     this.animating.add(slot);
     try {
-      for (const f of plan.frames) {
+      for (const f of frames) {
         if (f.se !== undefined) this.hooks.playSe(f.se, 1);
         this.overrides.set(slot, { ...this.frameOverride(f, setIdx, movFrame), key: unitKey });
         if (f.ms > 0) await this.hooks.sleep(f.ms);
@@ -254,7 +261,6 @@ export class BattleFxView {
     } finally {
       this.animating.delete(slot);
     }
-    if (plan.restore) this.overrides.delete(slot);
   }
 
   private frameOverride(f: UnitAnimFrame, setIdx: number, movFrame: (set: number, frame: number) => Texture): Omit<UnitOverride, 'key'> {

@@ -257,7 +257,7 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     expect(retreatLineImsgIndex(30)).toBeNull();
   });
 
-  it('필살: 필살 대사(조조 = IMSG[700]) → 화면 맞춤 → SE33 → 준비 그림 하얗게. 필살이 아니면 화면 맞춤만', async () => {
+  it('필살: 필살 대사(조조 = IMSG[700]) → 화면 맞춤 → SE33 → 준비 그림 하얗게. 필살이 아니면 준비 그림으로 멈춤', async () => {
     const { state, session } = await prepareBattle('S_01.EEX');
     const sou = session.unitOfPerson(0)!;
     const strike = (critical: boolean, pick: number | null): StrikeResult => ({
@@ -266,14 +266,14 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     });
     const r1 = new FakeRenderer();
     await presentStrikeWindup(state, r1, session, sou.slot, strike(true, -1));
-    expect(r1.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, 'talk0', `scroll${sou.x},${sou.y}`, 'se33', `fx:critWindup@${sou.slot}`]);
+    expect(r1.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, 'talk0', `scroll${sou.x},${sou.y}`, `fx:strikeRaise@${sou.slot}`, 'se33', `fx:critWindup@${sou.slot}`]);
     expect(r1.calls[1]!.args[2]).toBe('받아라!\n이것이 하늘의 검이라는 것이다!');
     // 대사 굴림(25%)이 빗나간 필살: 대사 없이 SE33 + 하얗게.
     const r2 = new FakeRenderer();
     await presentStrikeWindup(state, r2, session, sou.slot, strike(true, null));
-    expect(r2.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, 'se33', `fx:critWindup@${sou.slot}`]);
+    expect(r2.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, `fx:strikeRaise@${sou.slot}`, 'se33', `fx:critWindup@${sou.slot}`]);
     const r3 = new FakeRenderer();
     await presentStrikeWindup(state, r3, session, sou.slot, strike(false, null));
-    expect(r3.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`]);
+    expect(r3.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, `fx:strikeRaise@${sou.slot}`, `fx:strikeHold@${sou.slot}`]);
   });
 });

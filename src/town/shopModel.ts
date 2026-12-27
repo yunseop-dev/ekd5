@@ -2,6 +2,8 @@
 // 근거: 아이템 목록 클래스의 열 머리(`0x46851c`)·열 너비(`0x468e7b`)·칸 글자(`0x469736`)·목록 채우기(`0x468af9` 무기상,
 // `0x468c53` 도구상, `0x468749`/`0x4688ac` 창고) — ekd5-scene-notes.md 9.10.
 import type { GameState } from '../vm/state.js';
+import { isUniqueType } from '../battle/items.js';
+import type { Item } from '../data/master.js';
 import { bagCopies, bagCount, personClassId } from './inventory.js';
 import { buyPrice, canPersonClassEquip, itemKind, maxEquipLevel, sellPrice } from './items.js';
 import { type SortableItem, compareItems } from './listSort.js';
@@ -51,6 +53,10 @@ export const LIST_COLUMNS = {
   sellTools: ['name', 'efficacy', 'effect', 'stock', 'sell'],
   /** 장비 — 창고 일람(`0x46dc9c`): 이름·속성·Lv·Exp·효과·장비 */
   equipBag: ['name', 'attr', 'lv', 'exp', 'effect', 'equip'],
+  /** 소유 아이템 일람 — 무기(`0x469f0f`): 이름·소유자·속성·효과·Lv·Exp·특수효과 */
+  ownedWeapons: ['name', 'owner', 'attr', 'effect', 'lv', 'exp', 'special'],
+  /** 소유 아이템 일람 — 도구(`0x46a009`): 이름·재고·효능·효과 */
+  ownedTools: ['name', 'stock', 'efficacy', 'effect'],
 } as const satisfies Record<string, readonly ColumnKind[]>;
 
 export const GRAY = 0x808080;
@@ -76,7 +82,7 @@ export interface ItemRow {
 export function itemRowCompare(state: GameState, cols: readonly ColumnKind[]): (column: number, a: ItemRow, b: ItemRow) => number {
   const row = (r: ItemRow): SortableItem => {
     const stock = bagCount(state, r.itemId);
-    return { itemId: r.itemId, level: r.level, exp: r.exp, equipOk: r.equipOk ?? r.enabled, stock, total: stock + equippedCount(state, r.itemId) };
+    return { itemId: r.itemId, level: r.level, exp: r.exp, equipOk: r.equipOk ?? r.enabled, owner: (r as Partial<OwnedRow>).owner, stock, total: stock + equippedCount(state, r.itemId) };
   };
   return (column, a, b) => compareItems(cols[column]!, state.items, row(a), row(b));
 }
@@ -101,7 +107,7 @@ function expText(state: GameState, itemId: number, level: number, exp: number): 
   return level >= maxEquipLevel(item) ? 'MAX' : String(exp);
 }
 
-function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number, level: number, extra: { equipOk?: boolean; price?: number | null; sell?: number | null; stock?: number; exp?: number }): string[] {
+function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number, level: number, extra: { equipOk?: boolean; price?: number | null; sell?: number | null; stock?: number; exp?: number; owner?: number }): string[] {
   const item = state.items[itemId]!;
   const kind = itemKind(item);
   return cols.map((c) => {
@@ -128,10 +134,61 @@ function cellsFor(state: GameState, cols: readonly ColumnKind[], itemId: number,
         return extra.price === null || extra.price === undefined ? '---' : String(extra.price);
       case 'sell':
         return extra.sell === null || extra.sell === undefined ? '---' : String(extra.sell);
+      case 'special':
+        return itemHasSpecial(item) ? '있음' : '없음';
+      case 'owner':
+        return extra.owner === undefined || extra.owner < 0 ? '창고' : state.personName(extra.owner);
       default:
         return '';
     }
   });
+}
+
+/** 「특수효과」 칸(`0x469d49`): 무기·방어구이면서 고유 아이템(Item_IsUnique `0x40cbf1`)이면 「있음」. 보조구는 「없음」. */
+function itemHasSpecial(item: Item): boolean {
+  const kind = itemKind(item);
+  return (kind === 'weapon' || kind === 'armor') && isUniqueType(item.type);
+}
+
+/** 소유 아이템 일람의 한 줄. owner = 장비한 장수 번호, 창고면 −1. */
+export interface OwnedRow extends ItemRow {
+  owner: number;
+}
+
+/**
+ * 소유 아이템 일람 — 무기 일람(`0x469efa`): 창고 장비를 아이템 번호 순으로 정렬(`0x466cff(0, 0)`)한 **다음** 장수 번호 순으로
+ * 모든 장수의 무기, 방어구, 보조구를 차례로 뒤에 붙인다(`0x468d29` 를 갈래 0·1·2 로 세 번). 붙인 뒤에는 다시 정렬하지 않는다.
+ */
+export function ownedEquipRows(state: GameState): OwnedRow[] {
+  const cols = LIST_COLUMNS.ownedWeapons;
+  const row = (itemId: number, level: number, exp: number, owner: number): OwnedRow => ({
+    itemId,
+    level,
+    exp,
+    owner,
+    cells: cellsFor(state, cols, itemId, level, { exp, owner }),
+    gray: cols.map(() => false),
+    enabled: true,
+  });
+  const out = bagEquipCopies(state).map((c) => row(c.itemId, c.level, c.exp, -1));
+  const party = rosterIds(state).sort((a, b) => a - b);
+  for (const slot of ['weapon', 'armor', 'aux'] as const) {
+    for (const pid of party) {
+      const e = state.currentEquip(pid);
+      const [id, level, exp] = slot === 'weapon' ? [e.weaponId, e.weaponLevel, e.weaponExp ?? 0] : slot === 'armor' ? [e.armorId, e.armorLevel, e.armorExp ?? 0] : [e.accessoryId, 1, 0];
+      if (id >= 0 && state.items[id]) out.push(row(id, level, exp, pid));
+    }
+  }
+  return out;
+}
+
+/** 소유 아이템 일람 — 도구 일람(`0x469ff4`): 가진 소모품을 아이템 번호 순으로. */
+export function ownedToolRows(state: GameState): ItemRow[] {
+  const cols = LIST_COLUMNS.ownedTools;
+  return [...state.itemBag.entries()]
+    .filter(([id, n]) => n > 0 && state.items[id] && itemKind(state.items[id]!) === 'consumable')
+    .sort((a, b) => a[0] - b[0])
+    .map(([id]) => ({ itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, {}), gray: cols.map(() => false), enabled: true }));
 }
 
 /**

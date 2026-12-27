@@ -48,6 +48,13 @@ export function label(text: string, x: number, y: number, opts: { color?: number
   return t;
 }
 
+/** 머리 칸 글자. 글자가 클릭을 가로채면 그 위를 눌렀을 때 아래 칸(정렬)이 받지 못한다. */
+export function headerLabel(...args: Parameters<typeof label>): Text {
+  const t = label(...args);
+  t.eventMode = 'none';
+  return t;
+}
+
 /** 볼록(raised) 3D 테두리. */
 export function raised(g: Graphics, x: number, y: number, w: number, h: number, fill: number = C.face): Graphics {
   g.rect(x, y, w, h).fill(fill);
@@ -274,6 +281,12 @@ export function bar(parent: Container, x: number, y: number, w: number, h: numbe
 
 // ---- 리스트 뷰(SysListView32, 보고서 보기) ----
 
+/**
+ * 마우스를 올린 줄. 목록 창 공용 WM_SETCURSOR 처리 `0x466e64` 가 커서 아래 줄을 선택(LVIS_SELECTED|FOCUSED)하고 줄을 벗어나면 `0x466f62` 가 푼다.
+ * 선택된 줄은 `0x46656f` 가 줄 전체를 칠한다: 고를 수 있는 줄 = 바탕 팔레트 0xAA + 흰 글자, 못 고르는 줄 = 바탕 0x14 + 회색 0x18 글자.
+ */
+export const ROW_HOVER = { fill: 0x11609d, text: 0xffffff, disabledFill: 0xdddddd, disabledText: 0x999999 } as const;
+
 export interface ListColumn {
   title: string;
   width: number;
@@ -295,11 +308,18 @@ export interface ListView<T> {
   selected(): T | null;
   selectedIndex(): number;
   select(index: number): void;
+  /** 직전에 오름차순으로 정렬한 열(거꾸로 정렬했으면 null). */
+  sortedColumn(): SortedColumn;
 }
 
 const ROW_H = 17;
 const HEAD_H = 17;
 const SCROLL_W = 16;
+
+/** 목록 안쪽 폭(세로 스크롤 막대가 생기면 그만큼 뺀다) — 열 너비를 맞추는 데 쓴다(stretchColumns). */
+export function listClientWidth(w: number, h: number, rowCount: number): number {
+  return w - 4 - (rowCount > Math.max(1, Math.floor((h - 4 - HEAD_H) / ROW_H)) ? SCROLL_W : 0);
+}
 
 /** Windows 기본 더블클릭 간격(GetDoubleClickTime 기본값 500ms). */
 export const DOUBLE_CLICK_MS = 500;
@@ -336,7 +356,15 @@ export function listView<T>(
   w: number,
   h: number,
   columns: ListColumn[],
-  handlers: { onSelect?: (row: T | null) => void; onActivate?: (row: T) => void; compare?: (column: number, a: T, b: T) => number } = {},
+  handlers: {
+    onSelect?: (row: T | null) => void;
+    onActivate?: (row: T) => void;
+    compare?: (column: number, a: T, b: T) => number;
+    /** 처음 정렬 상태(넘긴 줄이 이미 그 열로 정렬돼 있을 때). 없으면 0번 열. */
+    initialSort?: SortedColumn;
+    /** true = 마우스를 올린 줄을 줄 전체로 강조(`0x466e64`·`0x46656f`). */
+    hover?: boolean;
+  } = {},
 ): ListView<T> {
   const view = new Container();
   view.position.set(x, y);
@@ -359,7 +387,7 @@ export function listView<T>(
         sortColumn(ci);
       });
     }
-    header.addChild(hg, label(col.title, cx + 4, 2, { align: col.align === 'right' ? 'right' : 'left', w: col.width - 8 }));
+    header.addChild(hg, headerLabel(col.title, cx + 4, 2, { align: col.align === 'right' ? 'right' : 'left', w: col.width - 8 }));
     cx += col.width;
   }
   if (cx < innerW) header.addChild(raised(new Graphics(), cx, 0, innerW - cx, HEAD_H));
@@ -385,7 +413,7 @@ export function listView<T>(
   const visible = Math.max(1, Math.floor(bodyH / ROW_H));
   let lastClick = NO_LIST_CLICK;
   // 머리 클릭 정렬(`0x466df3`, town/listSort.ts). 고른 줄은 줄을 따라간다.
-  let sorted: SortedColumn = INITIAL_SORT;
+  let sorted: SortedColumn = handlers.initialSort === undefined ? INITIAL_SORT : handlers.initialSort;
   let order: { column: number; reverse: boolean } | null = null;
   const sortColumn = (column: number): void => {
     const picked = rows[sel];
@@ -419,6 +447,12 @@ export function listView<T>(
       rc.position.set(0, (i - top) * ROW_H);
       let highlight: Graphics | null = null;
       let first: Text | null = null;
+      const mark = handlers.hover ? new Graphics().rect(left, 0, rowW, ROW_H).fill(ROW_HOVER.fill) : null;
+      if (mark) {
+        mark.visible = false;
+        rc.addChild(mark);
+      }
+      const texts: { t: Text; color: number }[] = [];
       let colX = 0;
       columns.forEach((col, ci) => {
         let tx = colX + 3;
@@ -445,6 +479,7 @@ export function listView<T>(
         }
         const t = label(text, tx, 2, { color: r.colors?.[ci] ?? C.text, align: col.align === 'right' ? 'right' : col.align === 'center' ? 'center' : 'left', w: col.width - (tx - colX) - 4 });
         if (ci === 0) first = t;
+        texts.push({ t, color: r.colors?.[ci] ?? C.text });
         rc.addChild(t);
         colX += col.width;
       });
@@ -458,6 +493,14 @@ export function listView<T>(
       };
       paint(idx === sel);
       painters.set(idx, paint);
+      if (mark) {
+        const hover = (on: boolean): void => {
+          mark.visible = on;
+          for (const { t, color } of texts) t.style.fill = on ? ROW_HOVER.text : color;
+        };
+        rc.on('pointerover', () => hover(true));
+        rc.on('pointerout', () => hover(false));
+      }
       rc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
         lastClick = listClick(lastClick, sel, idx, performance.now());
@@ -549,6 +592,7 @@ export function listView<T>(
     },
     selected: () => (sel >= 0 ? (rows[sel]?.data ?? null) : null),
     selectedIndex: () => sel,
+    sortedColumn: () => sorted,
     select(index: number) {
       sel = index;
       render();

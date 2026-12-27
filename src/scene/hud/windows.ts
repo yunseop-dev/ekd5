@@ -5,20 +5,27 @@
 // 공격 방어 보조」, 못 찾은 칸 「No. 1: 미발견」 연한 글씨, 아래 「지금까지 발견한 보물: 1 / 50」·닫음).
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import type { Item } from '../../data/master.js';
-import { isUniqueType, itemPowerAtLevel } from '../../battle/items.js';
-import { bagCopies, effectiveEquip, personClassId } from '../../town/inventory.js';
-import { itemKind } from '../../town/items.js';
-import { CLASS_NAMES, rosterIds } from '../../town/personSheet.js';
-import { itemAttrName, itemEfficacyName, itemSubEffectText } from '../../town/shop.js';
+import { effectiveEquip } from '../../town/inventory.js';
+import { INITIAL_SORT, type SortedColumn, stretchColumns } from '../../town/listSort.js';
+import { rosterIds } from '../../town/personSheet.js';
+import { COLUMNS, type ItemRow, LIST_COLUMNS, itemRowCompare, ownedEquipRows, ownedToolRows } from '../../town/shopModel.js';
+import { itemEfficacyName } from '../../town/shop.js';
+import type { BattleSession } from '../../battle/session.js';
+import { GENERAL_COLUMNS, type GeneralRow, battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../town/generalList.js';
 import type { GameState } from '../../vm/state.js';
-import { C, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, tabs, type ListRow } from '../town/winKit.js';
+import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, sunken, tabs, type ListView } from '../town/winKit.js';
 import { DEFAULT_SETTINGS, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
 
 export interface WindowHost {
   stage: Container;
   state: GameState;
   itemIcon(itemId: number, size: 16 | 32): Promise<Texture | null>;
+  /** 전투 중이면 그 전투(장수 일람이 싸움터의 부대를 보인다). */
+  battle?: BattleSession | null;
 }
+
+/** 짙은 빨강 글자(COLORREF 0x80). */
+const DARK_RED = 0x800000;
 
 // ---- 작은 위젯 ----
 
@@ -115,66 +122,6 @@ export function openSettingsWindow(host: WindowHost): Promise<GameSettings | nul
 
 // ---- 소유 아이템 일람 ----
 
-export interface OwnedWeaponRow {
-  itemId: number;
-  name: string;
-  owner: string;
-  attr: string;
-  effect: string;
-  level: number;
-  exp: number;
-  special: string;
-}
-
-/** 무기 일람 줄: 파티 장수가 장비한 무기·방어구·보조 + 창고 장비(소유자 빈칸). 영상 705s 순서(장수 → 무기·방어구) [근사]. */
-export function ownedWeaponRows(state: GameState): OwnedWeaponRow[] {
-  const out: OwnedWeaponRow[] = [];
-  const push = (id: number, owner: string, level: number, exp: number): void => {
-    const item = state.items[id];
-    if (!item) return;
-    const kind = itemKind(item);
-    const eqLike = kind === 'weapon' || kind === 'armor';
-    out.push({
-      itemId: id,
-      name: item.name,
-      owner,
-      attr: itemAttrName(item),
-      effect: eqLike ? `+${itemPowerAtLevel(item, level)}` : itemSubEffectText(item),
-      level: eqLike ? level : 0,
-      exp: eqLike ? exp : 0,
-      special: eqLike ? (isUniqueType(item.type) && item.specialEffectCode !== 255 ? '있음' : '없음') : '--',
-    });
-  };
-  for (const pid of rosterIds(state)) {
-    const e = effectiveEquip(state, pid);
-    const name = state.personName(pid);
-    if (e.weaponId >= 0) push(e.weaponId, name, e.weaponLevel, e.weaponExp ?? 0);
-    if (e.armorId >= 0) push(e.armorId, name, e.armorLevel, e.armorExp ?? 0);
-    if (e.accessoryId >= 0) push(e.accessoryId, name, 1, 0);
-  }
-  for (const [id] of state.itemBag) {
-    const item = state.items[id];
-    if (!item) continue;
-    const k = itemKind(item);
-    if (k !== 'weapon' && k !== 'armor' && k !== 'aux') continue;
-    for (const c of bagCopies(state, id)) push(id, '', c.level, c.exp);
-  }
-  return out;
-}
-
-/** 도구 일람 줄(소모품: 이름·효과·개수). */
-export function ownedToolRows(state: GameState): { itemId: number; name: string; effect: string; count: number }[] {
-  const out: { itemId: number; name: string; effect: string; count: number }[] = [];
-  for (const [id, n] of state.itemBag) {
-    const item = state.items[id];
-    if (!item || n <= 0) continue;
-    const k = itemKind(item);
-    if (k === 'weapon' || k === 'armor' || k === 'aux') continue;
-    out.push({ itemId: id, name: item.name, effect: `${itemEfficacyName(item)} ${itemSubEffectText(item)}`.trim(), count: n });
-  }
-  return out;
-}
-
 export function openItemListWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
     const win = makeWindow(host.stage, '소유 아이템 일람', 288, 209);
@@ -184,30 +131,14 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
     b.addChild(page);
     const draw = (i: number): void => {
       for (const c of page.removeChildren()) c.destroy({ children: true });
-      if (i === 0) {
-        const list = listView<OwnedWeaponRow>(page, dx(2), dy(15), dx(283), dy(173), [
-          { title: '이름', width: 128 },
-          { title: '소유자', width: 60, align: 'center' },
-          { title: '속성', width: 44, align: 'center' },
-          { title: '효과', width: 44, align: 'right' },
-          { title: 'Lv', width: 30, align: 'right' },
-          { title: 'Exp', width: 34, align: 'right' },
-          { title: '특수효과', width: 66, align: 'center' },
-        ]);
-        const rows: ListRow<OwnedWeaponRow>[] = ownedWeaponRows(host.state).map((r) => ({
-          cells: [r.name, r.owner, r.attr, r.effect, r.level ? String(r.level) : '--', r.level ? String(r.exp) : '--', r.special],
-          icon: host.itemIcon(r.itemId, 16),
-          data: r,
-        }));
-        list.setRows(rows);
-      } else {
-        const list = listView<{ itemId: number }>(page, dx(2), dy(15), dx(213), dy(173), [
-          { title: '이름', width: 128 },
-          { title: '효과', width: 120 },
-          { title: '개수', width: 60, align: 'right' },
-        ]);
-        list.setRows(ownedToolRows(host.state).map((r) => ({ cells: [r.name, r.effect, String(r.count)], icon: host.itemIcon(r.itemId, 16), data: { itemId: r.itemId } })));
-      }
+      const kinds = i === 0 ? LIST_COLUMNS.ownedWeapons : LIST_COLUMNS.ownedTools;
+      const rows: ItemRow[] = i === 0 ? ownedEquipRows(host.state) : ownedToolRows(host.state);
+      const w = dx(i === 0 ? 283 : 213);
+      const h = dy(173);
+      const cols = stretchColumns(kinds.map((k) => COLUMNS[k]), listClientWidth(w, h, rows.length));
+      const list = listView<ItemRow>(page, dx(2), dy(15), w, h, cols, { compare: itemRowCompare(host.state, kinds), hover: true });
+      // 「창고」와 특수효과 「있음」은 짙은 빨강(COLORREF 0x80, `0x469cfc`·`0x469d68`).
+      list.setRows(rows.map((r) => ({ cells: r.cells, colors: r.cells.map((c, k) => ((kinds[k] === 'owner' && c === '창고') || (kinds[k] === 'special' && c === '있음') ? DARK_RED : undefined)), icon: host.itemIcon(r.itemId, 16), data: r })));
     };
     draw(0);
     button(b, dx(235), dy(194), dx(50), dy(14), '닫음', () => {
@@ -314,34 +245,30 @@ export function openTreasureWindow(host: WindowHost): Promise<void> {
 
 // ---- 장수 일람 ----
 
+/** 장수 일람(대화상자 186) 창. 열 11개·정렬 = generalList.ts. 전투 중이면 왼쪽 아래 「아군 / 적군」 라디오로 편을 바꾼다. */
 export function openGeneralListWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
-    const s = host.state;
     const win = makeWindow(host.stage, '장수 일람', 397, 177);
-    const list = listView<number>(win.body, dx(4), dy(2), dx(389), dy(153), [
-      { title: '이름', width: 90 },
-      { title: '병과', width: 80 },
-      { title: 'Lv', width: 36, align: 'right' },
-      { title: 'Exp', width: 40, align: 'right' },
-      { title: '무기', width: 120 },
-      { title: '방어구', width: 110 },
-    ]);
-    list.setRows(
-      rosterIds(s).map((pid) => {
-        const e = effectiveEquip(s, pid);
-        return {
-          cells: [
-            s.personName(pid),
-            CLASS_NAMES[personClassId(s, pid)] ?? '',
-            String(s.personLevel(pid)),
-            String(s.personProgress.get(pid)?.exp ?? 0),
-            e.weaponId >= 0 ? (s.items[e.weaponId]?.name ?? '') : '--',
-            e.armorId >= 0 ? (s.items[e.armorId]?.name ?? '') : '--',
-          ],
-          data: pid,
-        };
-      }),
-    );
+    const layer = new Container();
+    win.body.addChild(layer);
+    const w = dx(389);
+    const h = dy(153);
+    let sorted: SortedColumn = INITIAL_SORT;
+    const draw = (allies: boolean): void => {
+      for (const c of layer.removeChildren()) c.destroy({ children: true });
+      const rows = sortGenerals(host.battle ? battleGeneralRows(host.battle, host.state, allies) : partyGeneralRows(host.state), sorted);
+      const list = listView<GeneralRow>(layer, dx(4), dy(2), w, h, stretchColumns(GENERAL_COLUMNS, listClientWidth(w, h, rows.length)), { compare: compareGenerals, initialSort: sorted, hover: true });
+      list.setRows(rows.map((r) => ({ cells: generalCells(r), colors: generalColors(r), data: r })));
+      current = list;
+    };
+    let current: ListView<GeneralRow> | null = null;
+    draw(true);
+    if (host.battle) {
+      radioGroup(win.body, [{ x: dx(13), y: dy(161), text: '아군' }, { x: dx(53), y: dy(161), text: '적군' }], 0, (i) => {
+        sorted = current?.sortedColumn() ?? null;
+        draw(i === 0);
+      });
+    }
     button(win.body, dx(343), dy(159), dx(50), dy(13), '닫음', () => {
       win.destroy();
       resolve();

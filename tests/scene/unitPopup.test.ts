@@ -56,9 +56,9 @@ describe('결과 창 경험치 숫자(`0x452016`)', () => {
 
 describe('barSegments / popupPosition', () => {
   it('HP 막대: 남는 HP 만큼 초록, 예상 피해만큼 빨강', () => {
-    expect(barSegments(90, 90, 136, 63)).toEqual({ fill: 95, damage: 41 });
-    expect(barSegments(45, 90, 136)).toEqual({ fill: 68, damage: 0 });
-    expect(barSegments(5, 0, 136)).toEqual({ fill: 0, damage: 0 });
+    expect(barSegments(90, 90, 136, 63)).toEqual({ fill: 95, damage: 41, heal: 0 });
+    expect(barSegments(45, 90, 136)).toEqual({ fill: 68, damage: 0, heal: 0 });
+    expect(barSegments(5, 0, 136)).toEqual({ fill: 0, damage: 0, heal: 0 });
   });
   const view = { x: 0, y: 56, w: 640, h: 400 };
   it('기본은 유닛 왼쪽·아래 끝 맞춤(영상 547s·497s·761s)', () => {

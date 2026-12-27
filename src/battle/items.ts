@@ -337,7 +337,7 @@ export interface ConsumableEffect {
   healAllHp?: boolean;
   healAllMp?: boolean;
   clearAilments?: number; // Ailment 비트마스크(0 = 없음, ~0 = 전 상태 해제)
-  statAptitudeIndex?: number; // 0x46~0x4A: 자질 k(0~4) +power(상한 50) [추정]
+  statAptitudeIndex?: number; // 0x46~0x4A: 자질 k(0~4) +power(상한 50)·능력치 +power·단계 상승(`0x41f687`)
   grantExp?: number; // 0x4B: +100 경험치
   classUp?: boolean; // 0x4C: 클래스 업 조건 충족 시
 }
@@ -365,11 +365,7 @@ export function resolveConsumable(item: Item): ConsumableEffect {
       return { clearAilments: 0x04 };
     case 0x45: // 만능약: 전 상태 해제
       return { clearAilments: 0x1e };
-    // 추정: 자질 인덱스는 formula-notes 0.3(공격·방어·정신·순발·사기 = aptitudes[0..4], 전투 공식으로 검증됨)과
-    // ekd5-analysis.md 3.4("자질 무력·지력·통솔·민첩·운 → 공격력·정신력·방어력·순발력·사기", 이름 대응만 [추정])을
-    // 합쳐서 역산했다: 무력→공격(0), 지력→정신(2), 통솔→방어(1), 민첩→순발(3), 운→사기(4).
-    // formula-notes §7 미해결 4번: 열매가 "자질"(영구치)과 "현재 능력치" 중 무엇을 올리는지 확정 못 함 — 여기선
-    // 표에 적힌 그대로 "자질 +위력(상한 50)"으로 자질(영구치)을 올린다고 본다.
+    // 능력 열매: 자질·지금 능력치·단계를 함께 올린다(`0x41f687`~`0x41f8fd`, battleActions.ts raiseAptitude).
     case 0x46:
       return { statAptitudeIndex: 0 }; // 무력의 열매 → 공격
     case 0x47:

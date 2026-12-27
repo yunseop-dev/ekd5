@@ -154,6 +154,7 @@ export function deserializeGameState(data: Record<string, unknown>, state: GameS
       (state as unknown as Record<string, unknown>)[key] = value;
     }
   }
+  state.refreshAptitudes();
 }
 
 /** 지금 state로부터 세이브 슬롯 레코드를 만든다. */

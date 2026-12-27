@@ -148,7 +148,23 @@ export class GameState {
 
   /** 전투 하나가 끝난 뒤 그 결과를 영속화한다(기존 값을 덮어쓴다 — 더 적은 경험치로 되돌아가지 않는다고 가정). */
   applyPersonProgress(entries: readonly [number, PersonProgress][]): void {
-    for (const [personId, p] of entries) this.personProgress.set(personId, p);
+    for (const [personId, p] of entries) {
+      const aptitudes = p.aptitudes ?? this.personProgress.get(personId)?.aptitudes;
+      this.personProgress.set(personId, aptitudes ? { ...p, aptitudes } : p);
+    }
+    this.refreshAptitudes();
+  }
+
+  /** DATA.E5 그대로의 장수 표(저장하지 않는다). */
+  #masterPersons: Person[] = [];
+
+  /** 장수 표에 열매로 오른 자질(personProgress.aptitudes)을 입힌다. 전투가 끝났을 때와 세이브를 불러온 뒤에 부른다. */
+  refreshAptitudes(): void {
+    if (this.#masterPersons.length === 0) return;
+    this.persons = this.#masterPersons.map((p, id) => {
+      const a = this.personProgress.get(id)?.aptitudes;
+      return a ? { ...p, aptitudes: [a[0]!, a[1]!, a[2]!, a[3]!, a[4]!] } : p;
+    });
   }
 
   /** 말 걸기 상태 플래그([0x4baee8].w & 0x20, `0x41a737 Eex_RunTalkTo`). COND_TALK_TO(0x2d) 평가 중에만 true. */
@@ -206,7 +222,8 @@ export class GameState {
   readonly unimplemented = new Map<number, UnimplementedLogEntry>();
 
   loadPersons(persons: Person[]): void {
-    this.persons = persons;
+    this.#masterPersons = persons;
+    this.refreshAptitudes();
     this.personsByName.clear();
     persons.forEach((p, id) => {
       if (p.name && !this.personsByName.has(p.name)) this.personsByName.set(p.name, id);

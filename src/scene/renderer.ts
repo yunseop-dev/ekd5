@@ -83,6 +83,9 @@ export interface BattleViewState {
  * - withdrawFadeAway: `0x443b0b(2)` 뒷부분 — 지친 모습을 16틱 동안 점점 하얗게, 이어서 16틱 동안 배경으로 사라지게
  * - appearRise: 인형 등장 `0x4590ce`/`0x45b181` — 유닛 그림 위쪽 4i 줄을 칸 아래에 붙여(땅에서 솟음) i = 1..12, 1틱씩
  * - itemIcon: `0x45b8fb` — ITEM.E5[itemId](32×32)를 칸 (+8, +7 − i)에 i = 0..7 1틱씩(1px 씩 올라감), 끝나면 5틱 남긴 뒤 지운다
+ * - strikeRaise: 물리 공격 0~7단계(`0x404849`) — 2틱 뒤 ATK 방향 첫 장 + 휘두름 소리 se, 6틱
+ * - strikeHold: 필살이 아닌 8단계(`0x404e64`) — critWindup 과 같은 준비 그림으로 8틱
+ * - strikeSwing: 8~16단계 — 4틱 뒤 ATK 방향 4장(1·1·1·2틱). 마지막 장은 그대로 남는다
  * - critWindup: 필살 준비 `0x404c91` — 공격 준비 그림(ATK 방향 첫 장, 궁병·궁기병은 둘째 장)을 6틱 동안 점점 하얗게
  * - reveal: 칸이 화면 밖이면 화면을 옮긴다(`0x456ef0`)
  */
@@ -95,6 +98,9 @@ export type UnitFxStep =
   | { kind: 'appearRise'; slot: number }
   | { kind: 'itemIcon'; slot: number; itemId: number }
   | { kind: 'critWindup'; slot: number }
+  | { kind: 'strikeRaise'; slot: number; se: number }
+  | { kind: 'strikeHold'; slot: number }
+  | { kind: 'strikeSwing'; slot: number }
   /** 인수 변신 앞(`0x41fdc5`~`0x41fe87`): 옛 병과 SPC 4 를 16틱 동안 점점 하얗게(`0x432970((i >> 1) + 1)` 거듭). */
   | { kind: 'classUpOld'; slot: number; classId: number }
   /** 인수 변신 뒤(`0x41fe9a`~`0x41ff90`): 새 병과 SPC 4 를 16틱 동안 `0x432970((16 − i) >> 1)` — 하얀 데서 원래 색으로. 그림은 classUpEnd 까지 남는다. */

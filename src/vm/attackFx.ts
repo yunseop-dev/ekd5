@@ -8,11 +8,22 @@
 // 이 파일은 VM 쪽(대사·효과음·화면 맞춤) 순서만 정하고, 휘두름·반응 그림은 renderer 가 그린다.
 import { critLineImsgIndex } from '../battle/critLine.js';
 import type { StrikeResult } from '../battle/combat.js';
+import { familyOf } from '../battle/family.js';
 import type { BattleSession } from '../battle/session.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { battleTalk } from './battleTalk.js';
 import { imsgLine } from './imsgStore.js';
 import type { GameState } from './state.js';
+
+/**
+ * 휘두름 소리(2단계 `0x404c43`~`0x404c87`): 계열 0·1·7·9·10·14·15·18(`0x442242` 표 `0x4422a8`) SE34, 궁병·궁기병(`0x442203`) SE37,
+ * 그 밖 SE32.
+ */
+export function swingSe(classId: number): number {
+  const fam = familyOf(classId);
+  if (fam === 2 || fam === 4) return 37;
+  return [0, 1, 7, 9, 10, 14, 15, 18].includes(fam) ? 34 : 32;
+}
 
 /** 필살 준비 효과음(`0x404db4`·`0x404f29` push 0x21). */
 export const SE_CRIT_WINDUP = 33;
@@ -47,7 +58,8 @@ export function critLineText(state: GameState, personId: number, strike: Pick<St
 }
 
 /**
- * 타격 하나의 휘두름 앞 VM 단계: 필살 대사(있으면) → 공격자 칸을 화면 가운데로 → 필살이면 SE33 + 준비 그림 하얗게(critWindup).
+ * 타격 하나의 휘두름 앞 VM 단계: 필살 대사(있으면) → 공격자 칸을 화면 가운데로 → 2단계 무기 드는 그림 + 휘두름 소리(strikeRaise) →
+ * 8단계 필살이면 SE33 + 준비 그림 하얗게(critWindup), 아니면 그 그림으로 8틱(strikeHold).
  * 휘두름 자체(UNIT_ANIM 6 근사)와 반응은 호출자(renderer)가 이어서 그린다.
  */
 export async function presentStrikeWindup(state: GameState, r: SceneRenderer, s: BattleSession, attackerSlot: number, strike: StrikeResult): Promise<void> {
@@ -56,8 +68,9 @@ export async function presentStrikeWindup(state: GameState, r: SceneRenderer, s:
   const line = critLineText(state, attacker.personId, strike);
   if (line) await battleTalk(state, r, attacker.personId, state.personName(attacker.personId), line);
   await r.battleScrollTo(attacker.x, attacker.y);
+  await r.battleUnitFx?.({ kind: 'strikeRaise', slot: attackerSlot, se: swingSe(attacker.classId) });
   if (strike.critical) {
     r.playSe(SE_CRIT_WINDUP, 1);
     await r.battleUnitFx?.({ kind: 'critWindup', slot: attackerSlot });
-  }
+  } else await r.battleUnitFx?.({ kind: 'strikeHold', slot: attackerSlot });
 }

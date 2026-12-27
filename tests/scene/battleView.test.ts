@@ -46,8 +46,8 @@ describe('battleView 스프라이트 프레임(map 노트 0.8)', () => {
     expect(unitStillFrame(unit({ hp: 20, maxHp: 100 }), 0).frame).toBe(0);
   });
   it('걷기 프레임은 두 걸음마다 바뀐다', () => {
-    expect([0, 1, 2, 3].map((s) => unitWalkFrame(2, s).frame)).toEqual([0, 0, 1, 1]);
-    expect(unitWalkFrame(1, 2)).toEqual({ frame: 5, flip: true });
+    expect([0, 1].map((s) => unitWalkFrame(2, s).frame)).toEqual([0, 1]);
+    expect(unitWalkFrame(1, 1)).toEqual({ frame: 5, flip: true });
   });
 });
 

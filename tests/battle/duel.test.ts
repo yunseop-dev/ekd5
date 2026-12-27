@@ -5,7 +5,7 @@ import { assignDuelSides, finishDuel, settleDuel, startDuel } from '../../src/ba
 import { BattleSession } from '../../src/battle/session.js';
 import { type DeployRecord, Faction, emptyDeployRecord } from '../../src/battle/types.js';
 import type { Arg } from '../../src/data/eex.js';
-import { DUEL_BOX, DUEL_FIGHTER_X, balloonPages, drawX, initialStage, marchSe, planAct, planAppear, planClash, planResult } from '../../src/scene/duelPlan.js';
+import { DUEL_BOX, DUEL_FIGHTER_X, balloonPages, drawX, initialStage, marchSe, walkSe, walkTicks, planAct, planAppear, planClash, planResult } from '../../src/scene/duelPlan.js';
 import { activeDuel, execDuelOp } from '../../src/vm/duelOps.js';
 import { GameState } from '../../src/vm/state.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
@@ -121,6 +121,17 @@ describe('화면 계획(duelPlan.ts)', () => {
     expect(planAct(st, 0, 16)).toEqual([]);
     expect(marchSe(0)).toBe(24);
     expect(marchSe(3)).toBe(23);
+  });
+
+  it('전투 걷기 소리는 옮겨 간 칸의 지형이 먼저(`0x4414fb` 표 `0x4415f1`)', () => {
+    expect([2, 7, 9, 10, 13].map((t) => walkSe(3, t))).toEqual([27, 26, 29, 28, 29]);
+    expect([0, 1, 3, 8, 11, 12, 20].map((t) => walkSe(3, t))).toEqual([23, 23, 23, 23, 23, 23, 23]);
+    expect([walkSe(0, 7), walkSe(0, 0), walkSe(46, 0), walkSe(0, null)]).toEqual([26, 24, null, 24]);
+  });
+
+  it('전투 걷기 틱 수(`0x4444f1`): 기마 1·2·4, 그 밖 1·4·8', () => {
+    expect([0, 1, 2].map((v) => walkTicks(0, v as 0 | 1 | 2))).toEqual([1, 2, 4]);
+    expect([0, 1, 2].map((v) => walkTicks(3, v as 0 | 1 | 2))).toEqual([1, 4, 8]);
   });
 
   // 결함 4(이동 무음): animateBattleWalk 가 칸마다 재생하는 marchSe 가 모든 병과 계열을 제대로 가르는지.
