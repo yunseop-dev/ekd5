@@ -102,15 +102,18 @@ export function equipBonus(k: number, equip: Equipment): number {
 
 /**
  * Person_GetEquipEffectValue(code)(0x407ee2): 무기·방어구 고유 효과(코드 일치) 또는 보조구(종류==코드) 값.
+ * 칸 0→2 를 끝까지 돌며 덮어쓰므로 같은 효과가 둘이면 **나중 칸**(방어구 > 무기, 보조구가 맨 뒤) 값이 남는다
+ * (예: 의천검 15 + 가죽방패 10 → 10). 더하지 않는다.
  * 못 찾으면 null(호출부는 보통 0 또는 "없음"으로 취급 — hasEquipEffect 참고).
  */
 export function equipEffectValue(code: number, equip: Equipment): number | null {
+  let value: number | null = null;
   for (const slot of [equip.weapon, equip.armor]) {
     const it = slot?.item;
-    if (it && isUniqueType(it.type) && it.specialEffectCode === code) return it.specialEffectValue;
+    if (it && isUniqueType(it.type) && it.specialEffectCode === code) value = it.specialEffectValue;
   }
-  if (equip.accessory?.type === code) return equip.accessory.power;
-  return null;
+  if (equip.accessory?.type === code) value = equip.accessory.power;
+  return value;
 }
 
 /** Person_HasEquipEffect(code)(0x407df9). */
@@ -127,8 +130,8 @@ export const EquipEffect = {
   RegenWeaponExpPerTurn: 0x16,
   RegenArmorExpPerTurn: 0x17,
   ExpMultiplier: 0x1f,
-  ChargeMove: 0x21, // 돌격 이동(적토마) [미해결: AI 경로 쪽 사용처 0x439ef9 미추적]
-  RoughMove: 0x22, // 험로 이동(적로)
+  ChargeMove: 0x21, // 돌격 이동(적토마): ZOC 검사(`0x439ef9`)가 늘 거짓 — 이동 범위·AI 경로 모두
+  RoughMove: 0x22, // 험로 이동(적로): 지나갈 수 있는 칸 비용 1(`0x441930`)
   OnHitConfuse: 0x23,
   OnHitPoison: 0x24,
   OnHitImmobile: 0x25,
@@ -140,12 +143,12 @@ export const EquipEffect = {
   ThrustAreaEffect: 0x2b, // 찔러 공격: 공격 효과 범위(EFFAREA) = val
   NoCounter: 0x2c, // 무반격 공격
   CavalryBonus: 0x2d, // 기마 공격: 기병 대상 피해 +val%
-  LeadAttack: 0x2e, // 인도 공격 [미해결]
+  LeadAttack: 0x2e, // 인도 공격(방천화극): 첫 대상을 쓰러뜨리면 한 번 더 친다 — combat.ts followUpAttack
   FireTacticBonus: 0x2f, // 화계 책략 보조
   WindTacticBonus: 0x30, // "바람계" 책략 보조 — 코드상 종류 2(땅) 검사(§7 미해결 1)
   MpSave: 0x31, // MP 소비 / val
   ForbiddenTacticGate: 0x32, // 금주 가능(값 = 사신 책략 id)
-  TacticMimic: 0x33, // 책략 모방 [미해결]
+  TacticMimic: 0x33, // 책략 모방(둔갑천서): 이웃 유닛의 책략을 쓴다 — weather.ts learnedTacticIds
   TacticHitBonus: 0x34,
   PhysicalDefenseBonus: 0x35, // 상대 명중 -val
   TacticDefenseBonus: 0x36,

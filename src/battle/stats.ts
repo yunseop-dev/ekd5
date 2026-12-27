@@ -270,8 +270,6 @@ export function initUnit({ slot, rec, person, classes, level, items, classIdOver
     aiTargetPerson: rec.aiTargetPerson,
     aiTargetX: rec.aiTargetX,
     aiTargetY: rec.aiTargetY,
-    chargeMove: false,
-    roughMove: false,
     aptitudes: [...person.aptitudes],
     hpBase: person.hpBase,
     mpBase: person.mpBase,

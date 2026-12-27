@@ -38,8 +38,6 @@ function unit(p: Partial<BattleUnit>): BattleUnit {
     aiTargetPerson: 0xffff,
     aiTargetX: 0,
     aiTargetY: 0,
-    chargeMove: false,
-    roughMove: false,
     aptitudes: [41, 49, 46, 40, 42],
     hpBase: 100,
     mpBase: 30,

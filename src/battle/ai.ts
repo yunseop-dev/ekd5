@@ -4,12 +4,13 @@
 import { areaDirection, attackCells, attackEffectArea, effectAreaOffsets } from './attackRange.js';
 import { physDamage } from './combat.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
-import { familyOf, isMageFamily } from './family.js';
-import { equipEffectValue } from './items.js';
+import { familyOf, isMageFamily, isMountedFamily, isRangedFamily } from './family.js';
+import { EquipEffect, equipEffectValue } from './items.js';
 import { IMPASSABLE, type MoveRangeResult, type Occupancy, buildOccupancy, inZoc, moveCostRow } from './move.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import {
+  RECALL_TACTIC_ID,
   canCast,
   mpCost,
   statusAilmentFor,
@@ -19,7 +20,7 @@ import {
   terrainAllowsTarget,
   weatherKindOf,
 } from './tactics.js';
-import { Ailment, type BattleUnit, DIR_OFFSETS, NO_PERSON, NO_UNIT, UnitStatus, isAllySide } from './types.js';
+import { Ailment, type BattleUnit, DIR_OFFSETS, Faction, NO_PERSON, NO_UNIT, UnitStatus, isAllySide } from './types.js';
 
 /**
  * 내부 AI 모드(스크립트 0~6 → types.ts scriptAiToInternal 로 이미 변환됨). AI 본체 `0x43ce0c` 의 switch 표 `0x43d4fc`
@@ -173,9 +174,10 @@ function bestAttackFromCells(session: BattleSession, mode: number, unit: BattleU
   for (const cell of cells) {
     const stats = statsOf(session, unit);
     const pattern = attackPatternOf(session, unit, stats);
-    const inRange = attackCells(pattern, cell.x, cell.y, g.w, g.h);
-    for (const target of enemies) {
-      if (!inRange.some((c) => c.x === target.x && c.y === target.y)) continue;
+    // 원작(`0x43ab05`)은 후보를 공격 범위 순서로 담고 점수가 더 클 때만 바꾼다 — 같은 점수면 범위 순서에서 먼저 나온 적.
+    for (const c of attackCells(pattern, cell.x, cell.y, g.w, g.h)) {
+      const target = enemies.find((e) => e.x === c.x && e.y === c.y);
+      if (!target) continue;
       const atk = attackScoreAgainst(session, mode, unit, target, leaderPerson, cell);
       const terrain = terrainScoreAt(session, unit, cell);
       const total = Math.min(atk + terrain, 255);
@@ -199,10 +201,11 @@ function finalize(unit: BattleUnit, cs: CellScore): AiPlan {
 /** 이 유닛 기준 지형 이동 비용(255 = 불가). 험로 이동(0x22)이면 통과 가능한 칸은 1(0x441930). */
 function moveCostFn(session: BattleSession, unit: BattleUnit): (x: number, y: number) => number {
   const row = moveCostRow(session.getMoveTable(), unit.classId);
+  const rough = session.hasEffect(unit, EquipEffect.RoughMove);
   return (x, y) => {
     const t = session.terrainAt(x, y);
     const c = t === null ? IMPASSABLE : (row[t] ?? IMPASSABLE);
-    return unit.roughMove && c !== IMPASSABLE ? 1 : c;
+    return rough && c !== IMPASSABLE ? 1 : c;
   };
 }
 
@@ -231,6 +234,7 @@ function floodCost(
   const n = g.w * g.h;
   const dist = new Uint16Array(n).fill(0xffff);
   const cost = moveCostFn(session, unit);
+  const charge = session.hasEffect(unit, EquipEffect.ChargeMove);
   const ally = isAllySide(unit.slot);
   if (cost(start.x, start.y) >= IMPASSABLE) return { dist, hit: -1 };
   dist[start.y * g.w + start.x] = 0;
@@ -240,7 +244,7 @@ function floodCost(
       if (dist[c] !== level) continue;
       const cx = c % g.w;
       const cy = (c - cx) / g.w;
-      if (stopAtZoc && !unit.chargeMove && !(cx === start.x && cy === start.y) && inZoc(g, occ, cx, cy, unit.slot)) continue;
+      if (stopAtZoc && !charge && !(cx === start.x && cy === start.y) && inZoc(g, occ, cx, cy, unit.slot)) continue;
       for (const [dx, dy] of DIR_OFFSETS) {
         const nx = cx + dx;
         const ny = cy + dy;
@@ -291,6 +295,7 @@ function addDestWeight(session: BattleSession, unit: BattleUnit, bonus: Map<numb
 function walkTowardDest(session: BattleSession, unit: BattleUnit, dest: Cell, dist: Uint16Array, occ: Occupancy, bonus: Map<number, number>): void {
   const g = session.grid!;
   const cost = moveCostFn(session, unit);
+  const charge = session.hasEffect(unit, EquipEffect.ChargeMove);
   let budget = session.movePowerOf(unit.slot) ?? 0;
   let cx = unit.x;
   let cy = unit.y;
@@ -305,7 +310,7 @@ function walkTowardDest(session: BattleSession, unit: BattleUnit, dest: Cell, di
       const ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
       const isDest = nx === dest.x && ny === dest.y;
-      if (!isDest && !unit.chargeMove && inZoc(g, occ, nx, ny, unit.slot)) continue;
+      if (!isDest && !charge && inZoc(g, occ, nx, ny, unit.slot)) continue;
       const nd = dist[ny * g.w + nx]!;
       if (curD <= nd) continue;
       const k = cost(nx, ny);
@@ -702,6 +707,32 @@ export function bestActionFromCells(
   return null;
 }
 
+// ---- 행동 순번(0x44fad1) ----
+
+/**
+ * AI 페이즈의 행동 순번(`0x44fad1`, 유닛 +0x0B): 페이즈를 시작할 때 맵 위 유닛에 아래 단계 순서로 번호를 매기고(단계 안에서는 슬롯
+ * 순, 이미 매긴 유닛은 건너뜀) `0x4508a8` 이 그 번호대로 행동시킨다.
+ * ① 성·관문·요새·마을·병영(지형 18~22) 위에 선 유닛 → ② 회복이 필요한 유닛(needsHeal) → ③ 책략가 계열(풍수사 9 제외) →
+ * ④ 간접 계열(궁병·궁기병·포차) → ⑤ 기마 계열(`0x4420cf`) → ⑥ 나머지.
+ */
+export function aiActionOrder(session: BattleSession, kind: 'ally' | 'enemy'): number[] {
+  const rank = (u: BattleUnit): number => {
+    const t = session.terrainAt(u.x, u.y);
+    if (t !== null && t >= 18 && t <= 22) return 0;
+    if (needsHeal(u)) return 1;
+    const fam = familyOf(u.classId);
+    if (isMageFamily(fam) && fam !== 9) return 2;
+    if (isRangedFamily(fam)) return 3;
+    if (isMountedFamily(fam)) return 4;
+    return 5;
+  };
+  return session.units
+    .filter((u) => u.status === UnitStatus.OnMap && u.aiMode !== 7 && isAllySide(u.slot) === (kind === 'ally'))
+    .map((u) => ({ slot: u.slot, rank: rank(u) }))
+    .sort((a, b) => a.rank - b.rank || a.slot - b.slot)
+    .map((e) => e.slot);
+}
+
 // ---- AI 책략 평가(Ai_TacticScore 0x43b74e) ----
 
 /**
@@ -719,6 +750,7 @@ export function usableTacticsOf(session: BattleSession, unit: BattleUnit): numbe
   for (let id = 0; id < tactics.length; id++) {
     const t = tactics[id]!;
     if ((t.learnLevel[unit.classId] ?? 0) === 0) continue;
+    if (unit.mp < t.mpCost) continue; // 목록은 MP 절약(0x31, 백우선)을 보지 않고 원래 소비로 거른다(`0x43a679`~`0x43a689`)
     if (canCast(id, unit, t, ctx, kind).ok) out.push(id);
   }
   return out;
@@ -727,9 +759,9 @@ export function usableTacticsOf(session: BattleSession, unit: BattleUnit): numbe
 /**
  * Ai_TacticScore(0x43b74e)의 id 분기(표 `0x43c270`, id > 0x39 는 기본). 기본 갈래(`0x43c22b`)는 점수 0 을 그대로
  * 돌려주므로 AI 는 9 해일·14 모래폭풍·21 현혹·23~30 하강·38 팔진도·48~56 상승·58 이상(날씨·기합·명상·패기·사신)을
- * 절대 쓰지 않는다. 57 회귀(`0x43c0ae`)는 난수를 쓰는 갈래라 이 재구현에서는 빼 둔다[단순화].
+ * 절대 쓰지 않는다.
  */
-export type AiTacticKind = 'damage' | 'drainMp' | 'confuse' | 'silence' | 'heal' | 'healArea' | 'restoreMp' | 'cure';
+export type AiTacticKind = 'damage' | 'drainMp' | 'confuse' | 'silence' | 'heal' | 'healArea' | 'restoreMp' | 'cure' | 'recall';
 export function aiTacticKind(id: number): AiTacticKind | null {
   if ((id >= 0 && id <= 8) || (id >= 10 && id <= 13) || (id >= 15 && id <= 20) || (id >= 33 && id <= 36)) return 'damage';
   if (id === 22) return 'drainMp';
@@ -739,6 +771,7 @@ export function aiTacticKind(id: number): AiTacticKind | null {
   if (id === 41 || id === 42) return 'healArea';
   if (id === 44 || id === 45) return 'restoreMp';
   if (id === 46 || id === 47) return 'cure';
+  if (id === RECALL_TACTIC_ID) return 'recall';
   return null;
 }
 
@@ -778,6 +811,8 @@ function aiValidTarget(session: BattleSession, caster: BattleUnit, target: Battl
   if (id >= 39 && id <= 43 && target.hp >= target.maxHp) return false;
   if ((id === 44 || id === 45) && target.mp >= target.maxMp) return false;
   if ((id === 46 || id === 47) && (target.ailments & 0x1e) === 0) return false;
+  // 57 회귀(`0x422eb8`): 자기 자신·아직 행동하지 않은 유닛·플레이어 부대에게는 쓰지 않는다.
+  if (id === RECALL_TACTIC_ID && (target === caster || !(target.actionDone || target.moveDone) || target.faction === Faction.Player)) return false;
   return true;
 }
 
@@ -869,6 +904,15 @@ function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: B
       else if (a === Ailment.Confusion) score += 35;
       return hasArea ? areaBonus(session, caster, id, center, score, 5, casterCell) : score;
     }
+    case 'recall': {
+      // `0x43c0ae`~`0x43c225`: 제자리형(내부 모드 2·3)·풍수사 0, 군주·주술사 15, 포차 10~13, 책사 10, 그 밖 0~4(난수).
+      if (target.aiMode === AiMode.StationaryAttackOnly || target.aiMode === AiMode.AttackIfReachable) return 0;
+      const fam = familyOf(target.classId);
+      if (fam === 9) return 0;
+      if (fam === 0 || fam === 19) return 15;
+      if (fam === 5) return session.rng.below(4) + 10;
+      return fam === 8 ? 10 : session.rng.below(5);
+    }
   }
   return 0;
 }
@@ -905,22 +949,26 @@ export function bestTacticFromCells(session: BattleSession, unit: BattleUnit, ce
     const candidates = onMap.filter((u) => tacticFactionAllows(t, unit, u));
     const selfOk = tacticFactionAllows(t, unit, unit);
     if (candidates.length === 0 && !selfOk) continue;
+    const key = (x: number, y: number) => y * g.w + x;
+    // 후보 순서 = 사정 범위 순서(attackCells) — 점수가 같으면 먼저 나온 대상이 남는다(`0x43b680`). 맵 전체(10)는 행 우선이라 칸 번호순.
+    const byKey = new Map((selfOk ? [...candidates, unit] : candidates).map((u) => [key(u.x, u.y), u] as const));
+    const wholeMap = t.rangePattern === 10 ? [...byKey.values()].sort((a, b) => key(a.x, a.y) - key(b.x, b.y)) : null;
     for (const cell of cells) {
-      const inRange = t.rangePattern === 11 ? [{ x: cell.x, y: cell.y }] : attackCells(t.rangePattern, cell.x, cell.y, g.w, g.h);
-      const key = (x: number, y: number) => y * g.w + x;
-      const rangeSet = new Set(inRange.map((c) => key(c.x, c.y)));
+      const inRange = t.rangePattern === 11 ? [{ x: cell.x, y: cell.y }] : wholeMap ?? attackCells(t.rangePattern, cell.x, cell.y, g.w, g.h);
       const targets: { u: BattleUnit; at: Cell; center: Cell }[] = [];
-      for (const u of candidates) {
-        if (u.x === cell.x && u.y === cell.y) continue; // 시전자가 그 칸으로 옮겨 가므로 거기엔 다른 유닛이 없다
-        if (t.rangePattern === 10 || rangeSet.has(key(u.x, u.y))) targets.push({ u, at: { x: u.x, y: u.y }, center: { x: u.x, y: u.y } });
-      }
       // 자기 자신: 원작은 후보를 칸 점유(`0x437a24`)로 모은다(`0x438726` → `0x439ba4`, 아군 대상 책략 id ≥ 39 는 `0x43b716` = 1 이라
-      // 중심 칸 포함). 평가 중인 유닛은 아직 원래 칸에 서 있으므로 자기 자신은 「후보 칸 = 지금 칸(중심)」이거나 「지금 칸이 후보 칸의
-      // 사정 안」일 때만 후보가 된다. 예전에는 옮겨 갈 칸마다 그 칸의 자기 자신을 대상으로 삼았다. 실제 시전은 대상 유닛(+0x4BD3A0)
-      // 기준이라 효과 중심은 옮긴 뒤의 자기 칸이다.
+      // 중심 칸을 맨 먼저 담는다). 평가 중인 유닛은 아직 원래 칸에 서 있으므로 자기 자신은 「후보 칸 = 지금 칸(중심)」이거나 「지금 칸이
+      // 후보 칸의 사정 안」일 때만 후보가 된다. 예전에는 옮겨 갈 칸마다 그 칸의 자기 자신을 대상으로 삼았다. 실제 시전은 대상
+      // 유닛(+0x4BD3A0) 기준이라 효과 중심은 옮긴 뒤의 자기 칸이다.
+      const self = { u: unit, at: { x: unit.x, y: unit.y }, center: cell };
       const ownCell = cell.x === unit.x && cell.y === unit.y;
-      if (selfOk && (t.rangePattern === 10 || ownCell || rangeSet.has(key(unit.x, unit.y)))) {
-        targets.push({ u: unit, at: { x: unit.x, y: unit.y }, center: cell });
+      if (selfOk && ownCell) targets.push(self);
+      for (const c of inRange) {
+        const u = byKey.get(key(c.x, c.y));
+        if (!u) continue;
+        if (u === unit) {
+          if (!ownCell) targets.push(self);
+        } else if (u.x !== cell.x || u.y !== cell.y) targets.push({ u, at: { x: u.x, y: u.y }, center: { x: u.x, y: u.y } }); // 시전자가 그 칸으로 옮겨 가므로 거기엔 다른 유닛이 없다
       }
       for (const { u, at, center } of targets) {
         let v = tacticTargetScore(session, unit, u, id, at, cell);

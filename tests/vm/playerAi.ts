@@ -16,7 +16,7 @@
 import { areaDirection, attackCells, effectAreaOffsets } from '../../src/battle/attackRange.js';
 import { usableTacticsOf } from '../../src/battle/ai.js';
 import { castAt, resolveItemUse } from '../../src/battle/battleActions.js';
-import { critChance, physDamage, physHitChance, resolveAttack } from '../../src/battle/combat.js';
+import { critChance, physDamage, physHitChance, attackCommand } from '../../src/battle/combat.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from '../../src/battle/combatStats.js';
 import { familyOf, isRangedFamily } from '../../src/battle/family.js';
 import { IMPASSABLE, moveCostRow } from '../../src/battle/move.js';
@@ -554,14 +554,14 @@ function bestHealItem(session: BattleSession, U: BattleUnit): { itemId: number; 
   return best ? { itemId: best.itemId, amount: best.amount } : null;
 }
 
-function executePlan(session: BattleSession, U: BattleUnit, plan: Plan): { killed: boolean } {
+async function executePlan(session: BattleSession, U: BattleUnit, plan: Plan): Promise<{ killed: boolean }> {
   if (plan.cell.x !== U.x || plan.cell.y !== U.y) {
     const path = session.moveRangeOf(U.slot)?.pathTo(plan.cell.x, plan.cell.y);
     if (path) session.applyMove(U.slot, path);
   }
   if (plan.kind === 'attack') {
     const T = session.units[plan.target];
-    if (T && T.status === UnitStatus.OnMap) return { killed: resolveAttack(session, U.slot, plan.target, session.rng).targetKilled };
+    if (T && T.status === UnitStatus.OnMap) return { killed: (await attackCommand(session, U.slot, plan.target, session.rng)).some((r) => r.targetKilled) };
   } else if (plan.kind === 'tactic') {
     const r = castAt(session, U.slot, plan.tacticId, plan.center);
     return { killed: !!r?.targets.some((t) => t.killed) };
@@ -615,7 +615,7 @@ export function createAggressivePlayerDriver(state: GameState, opts: PlayerAiOpt
         for (const u of units) session.markActionDone(u.slot);
         break;
       }
-      const { killed } = executePlan(session, bestU, bestPlan);
+      const { killed } = await executePlan(session, bestU, bestPlan);
       session.markActionDone(bestU.slot);
       ctx.cache.stats.clear();
       ctx.riskMemo.clear();

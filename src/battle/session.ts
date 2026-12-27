@@ -8,7 +8,7 @@ import { attackCells } from './attackRange.js';
 import { computeCombatStats } from './combatStats.js';
 import { EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { familyOf, isRangedFamily } from './family.js';
-import { buildEquipment, equipBonus, equipEffectValue } from './items.js';
+import { EquipEffect, buildEquipment, equipBonus, equipEffectValue, hasEquipEffect } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
 import { Rng } from './rng.js';
 import { baseLevel, effectiveMovePower, initUnit, unitGrowth, unitGrowth7, unitLevel } from './stats.js';
@@ -338,8 +338,6 @@ export class BattleSession {
       aiTargetPerson: NO_PERSON,
       aiTargetX: 0,
       aiTargetY: 0,
-      chargeMove: false,
-      roughMove: false,
       aptitudes: [0, 0, 0, 0, 0],
       hpBase: 0,
       mpBase: 0,
@@ -479,6 +477,11 @@ export class BattleSession {
     return effectiveMovePower(cls.move, equipMoveBonus, u.buffs[5], (u.ailments & 0x02) !== 0);
   }
 
+  /** 이 유닛의 지금 장비에 효과 코드가 있는가(`0x407df9`). */
+  hasEffect(u: BattleUnit, code: number): boolean {
+    return hasEquipEffect(code, buildEquipment(u.equip, this.items));
+  }
+
   moveRangeOf(slot: number): MoveRangeResult | null {
     const u = this.units[slot];
     if (!u || !this.grid || u.status !== UnitStatus.OnMap) return null;
@@ -486,8 +489,8 @@ export class BattleSession {
     if (power === null) return null;
     const occ = buildOccupancy(this.grid.w, this.grid.h, this.units);
     return moveRange(this.grid, occ, u, power, moveCostRow(this.moveTable, u.classId), {
-      ignoreZoc: u.chargeMove,
-      roughTerrain: u.roughMove,
+      ignoreZoc: this.hasEffect(u, EquipEffect.ChargeMove),
+      roughTerrain: this.hasEffect(u, EquipEffect.RoughMove),
     });
   }
 

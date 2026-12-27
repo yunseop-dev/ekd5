@@ -3,10 +3,10 @@
 // "상태를 바꾸지 않는다"는 설계와 달리, 여기는 "실행기" 자리다.
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
 import { familyOf, isMageFamily } from './family.js';
-import { arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
-import { addItemExpToUnit, applyAutoBean, type AttackResult, type EquipLevelUp, type GrowthSnapshot, growthSnapshot, type ItemExpChange, resolveAttack } from './combat.js';
+import { aiActionOrder, arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
+import { addItemExpToUnit, applyAutoBean, attackCommand, type AttackResult, type EquipLevelUp, type GrowthSnapshot, growthSnapshot, type ItemExpChange } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, statusAilmentFor, tacticArmorExpFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeaponExpFor, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, RECALL_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, statusAilmentFor, tacticArmorExpFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeaponExpFor, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
@@ -301,6 +301,14 @@ export function resolveTacticCast(
       eff.hit = true;
       shiftStats(allStatUpIndices(tacticId, targetIsMage)!, true);
       gainExp(target, 'other');
+    } else if (tacticId === RECALL_TACTIC_ID) {
+      // 회귀: 명중 100%(HIT_FIXED_100). 결과를 쓸 때 대상의 행동·이동 완료를 지운다 — 이미 행동한 유닛이 다시 움직인다.
+      eff.hit = rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly));
+      if (eff.hit) {
+        target.actionDone = false;
+        target.moveDone = false;
+      }
+      gainExp(target, 'other');
     } else {
       // 능력 증감(23~30 하강, 48~56 상승). 0.5.
       const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
@@ -448,7 +456,7 @@ export interface AiHooks {
   onBeforeAttack?(attackerSlot: number, targetSlot: number): Promise<void> | void;
   /** 유닛이 움직이기 전에 한 번(걷기 애니메이션 등). path 는 출발 칸 포함. */
   onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
-  /** 공격 실행 결과(애니메이션·대미지 표시용). */
+  /** 공격 실행 결과(애니메이션·대미지 표시용). 인도 공격(0x2E)이면 한 행동에 두 번 불린다. */
   onAttack?(result: AttackResult): Promise<void> | void;
   /** 책략 실행 결과(AI 가 책략을 골랐을 때). center = 효과 범위 중심 칸(화면이 바라보기·범위 연출에 쓴다). */
   onTactic?(result: TacticCastResult, center: { x: number; y: number }): Promise<void> | void;
@@ -462,22 +470,21 @@ export interface AiHooks {
 }
 
 /**
- * AI 페이즈 한 번(map 노트 0.6 "AI_Phases"): 그 편(kind) 소속이고 AI 모드(≠7)인 맵 위 유닛을 슬롯 순서대로
- * 하나씩 planAiAction() 으로 계획하고 그대로 실행한다. 슬롯 순서는 원작의 "행동 순번"(+0xb, map 노트 0.4)
- * 대신 쓰는 근사다[추정] — 그 필드가 아직 이 모델에 없다. 혼란 유닛은 planAiAction 이 이미 wait 를 돌려주므로
+ * AI 페이즈 한 번(map 노트 0.6 "AI_Phases"): 그 편(kind) 소속이고 AI 모드(≠7)인 맵 위 유닛을 원작 행동 순번대로
+ * 하나씩 planAiAction() 으로 계획하고 그대로 실행한다. 순서는 페이즈를 시작할 때 한 번 정한다(aiActionOrder = 원작
+ * 행동 순번 +0xb) — 페이즈 중에 나타난 유닛은 이번 페이즈에 움직이지 않는다. 혼란 유닛은 planAiAction 이 이미 wait 를 돌려주므로
  * 여기서 따로 거르지 않는다. 매 유닛 행동 뒤 hooks.onUnitActed 로 트리거 검사를 맡긴다.
  */
 export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy', hooks: AiHooks = {}): Promise<void> {
-  const order = session.units
-    .filter((u) => u.status === UnitStatus.OnMap && u.aiMode !== 7 && (kind === 'ally' ? isAllySide(u.slot) : !isAllySide(u.slot)))
-    .map((u) => u.slot);
-  for (const slot of order) {
+  let order = aiActionOrder(session, kind);
+  for (let i = 0; i < order.length; i++) {
+    const slot = order[i]!;
     // 원작 AI_Phases(`0x4508a8`)는 유닛을 고르기 전(`0x450a18`)과 행동·퇴장 처리 뒤(`0x450bb7`)마다 B+1(결과)을 보고 0 이
     // 아니면 페이즈를 끝낸다 — 트리거가 승리(END_BATTLE)를 정한 뒤에 남은 AI 유닛이 미리보기(팝업·이동 범위)를 띄우거나
     // 움직이면 안 된다(호로관 승리 내레이션 뒤 우군 보병의 이동 범위·팝업이 남던 결함).
     if (session.result !== BattleResult.Running || hooks.ended?.()) return;
     const unit = session.units[slot]!;
-    if (unit.status !== UnitStatus.OnMap || unit.actionDone) continue; // 사이에 죽었거나 이미 끝남
+    if (unit.status !== UnitStatus.OnMap || unit.aiMode === 7 || unit.actionDone || unit.moveDone) continue; // 사이에 죽었거나 이미 끝남(`0x4508a8`)
     dropLostAiTarget(session, unit);
     const plan = planAiAction(session, slot, session.rng);
     await hooks.onBeforeAct?.(slot);
@@ -493,13 +500,17 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
     arriveAtAiTarget(unit);
     if (plan.action === 'attack' && plan.targetSlot !== null) {
       await hooks.onBeforeAttack?.(slot, plan.targetSlot);
-      const result = resolveAttack(session, slot, plan.targetSlot, session.rng);
-      await hooks.onAttack?.(result);
+      await attackCommand(session, slot, plan.targetSlot, session.rng, (r) => hooks.onAttack?.(r));
     } else if (plan.action === 'tactic' && plan.tacticId !== undefined && plan.tacticCenter) {
       const result = castAt(session, slot, plan.tacticId, plan.tacticCenter);
       if (result) await hooks.onTactic?.(result, plan.tacticCenter);
     }
     session.markActionDone(slot);
     await hooks.onUnitActed?.(slot);
+    if (plan.action === 'tactic' && plan.tacticId === RECALL_TACTIC_ID) {
+      // 회귀를 쓰면(전역 `0x4be984` = 1, `0x43d4c5`) 순번을 다시 매기고 처음부터 본다 — 이미 행동한 유닛은 위에서 건너뛴다.
+      order = aiActionOrder(session, kind);
+      i = -1;
+    }
   }
 }

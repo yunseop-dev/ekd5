@@ -3,13 +3,13 @@ import { Application, BufferImageSource, Container, Graphics, Rectangle, Sprite,
 import type { GameFiles } from '../data/fs.js';
 import { attackCells, attackEffectArea } from '../battle/attackRange.js';
 import { runAiPhase, resolveItemUse, resolveTacticCast, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
-import { type AttackResult, resolveAttack } from '../battle/combat.js';
+import { type AttackResult, attackCommand } from '../battle/combat.js';
 import { computeCombatStats, terrainEffect } from '../battle/combatStats.js';
 import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem, itemPowerAtLevel, statOf } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, tacticCastReject, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
+import { MSG_RECALL_SELF, RECALL_TACTIC_ID, TacticEffect, mpCost, tacticCastReject, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
 import { PickMode, noPickCandidateMessage, pickCellsWithSelf, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
@@ -3057,7 +3057,10 @@ export class PixiRenderer implements SceneRenderer {
         }
       }
       // 고른 대상 칸 지형이 안 맞으면(`0x422aba`) 원작은 띠 문구만 보이고 MP·행동을 쓰지 않은 채 책략 창으로 돌아간다(`0x43fd67`).
-      const reject = tactic && s.unitAt(cell.x, cell.y) ? tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y)) : null;
+      const picked = s.unitAt(cell.x, cell.y);
+      const reject = !tactic || !picked ? null
+        : ui.tacticId === RECALL_TACTIC_ID && picked.slot === ui.slot ? MSG_RECALL_SELF // 회귀는 자기 자신에게 못 쓴다(`0x422ecc`)
+          : tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y));
       if (reject) {
         this.battleRangeGfx.clear();
         ui.tacticId = null;
@@ -3504,8 +3507,7 @@ export class PixiRenderer implements SceneRenderer {
     ui.mode = 'busy';
     this.clearBattleNotice();
     this.updateBattleHud();
-    const result = resolveAttack(s, attackerSlot, targetSlot, s.rng);
-    await this.playAttackResult(result);
+    await attackCommand(s, attackerSlot, targetSlot, s.rng, (r) => this.playAttackResult(r)); // 인도 공격(0x2E)이면 두 번
     ui.pendingWait = attackerSlot; // 페이즈 루프가 markActionDone + unitActionDone 을 처리하게 한다.
     this.updateBattleHud();
   }
@@ -3854,7 +3856,7 @@ export class PixiRenderer implements SceneRenderer {
    * 잠깐 보여 준 뒤 넘긴다.
    */
   /**
-   * AI 페이즈(phase 2b): battleActions.runAiPhase 가 그 편 소속 AI 유닛을 슬롯 순서대로 계획·실행한다.
+   * AI 페이즈(phase 2b): battleActions.runAiPhase 가 그 편 소속 AI 유닛을 행동 순번대로 계획·실행한다.
    * 각 유닛 행동마다 이동 연출 → 공격 연출(공격이면) → controls.unitActionDone()(트리거 검사) 순서로 돈다.
    * battleAiFastForward(개발용 빨리 감기)가 켜져 있으면 유닛 사이 대기를 생략한다.
    */

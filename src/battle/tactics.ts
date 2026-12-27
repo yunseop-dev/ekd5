@@ -75,6 +75,12 @@ export function terrainAllowsTarget(effectType: number, terrain: number): boolea
   return true;
 }
 
+/** 회귀(57): 대상의 행동 완료·이동 완료(+0x0D & 6)를 지워 다시 행동하게 한다(`0x424e7f` → `0x406a10(6)`). */
+export const RECALL_TACTIC_ID = 57;
+
+/** 회귀를 자기 자신에게 고르면 뜨는 문구(`0x422ed4`, 문자열 `0x495ba4`). 지형 문구처럼 MP·행동을 쓰지 않고 책략 창으로 돌아간다. */
+export const MSG_RECALL_SELF = '아군 부대에는 사용할 수 없습니다.';
+
 /** 지형이 안 맞을 때 원작이 띄우는 문구(`0x422aba` 메시지 인자 ≠ 0 일 때 `0x431c4c(2, 0x495b24~0x495b84)`, 네 계열 모두 같은 글). */
 export const MSG_TACTIC_TERRAIN = '여기서는 사용할 수 없습니다.';
 

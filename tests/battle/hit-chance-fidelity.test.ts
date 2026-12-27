@@ -97,7 +97,7 @@ describe('능력치 상한(0x407559/0x40758a 기본 300, 0x441792/0x4417e0 버�
       slot: 0, personId: 0, classId: 0, level: 1, faction: 0, x: 0, y: 0, dir: 0, status: 2,
       hp: 100, maxHp: 100, mp: 0, maxMp: 0, actionDone: false, moveDone: false,
       buffs: [3, 3, 3, buffAgi, buffMor, 3], ailments: 0, aiMode: 7, aiTargetPerson: 0xffff, aiTargetX: 0, aiTargetY: 0,
-      chargeMove: false, roughMove: false, aptitudes, hpBase: 100, mpBase: 0, exp: 0,
+      aptitudes, hpBase: 100, mpBase: 0, exp: 0,
       equip: { weaponId: null, weaponLevel: 1, weaponExp: 0, armorId: null, armorLevel: 1, armorExp: 0, accessoryId: null },
       growthAnchor: { level: 1, growth: [0, 0, 0, 0, 0, 0, 0] },
     } as unknown as BattleUnit;
