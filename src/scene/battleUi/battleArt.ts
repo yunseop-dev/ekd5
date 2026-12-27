@@ -8,7 +8,7 @@ import { BufferImageSource, Texture } from 'pixi.js';
 import type { GameFiles } from '../../data/fs.js';
 import type { RGB } from '../../data/gfx.js';
 import { extractBitmapResource } from '../../data/peResources.js';
-import { MARK_ATTACK_FRAME_OFF, checkerRgba } from './rangeTint.js';
+import { MARK_AREA_FRAME_OFF, MARK_ATTACK_FRAME_OFF, checkerRgba } from './rangeTint.js';
 import { greyIconRgba } from './terrainPopup.js';
 
 function tex(rgba: Uint8Array, w: number, h: number): Texture {
@@ -79,10 +79,30 @@ export class BattleArt {
 
   /** MARK.E5 0xcc0 빨간 체크 테두리(0 = 투명). */
   attackFrame(): Texture | null {
-    return this.memo('atkframe', () => {
+    return this.markCell(MARK_ATTACK_FRAME_OFF);
+  }
+
+  /** MARK.E5 0x15c0 초록 체크 테두리(효과 범위 칸). */
+  areaFrame(): Texture | null {
+    return this.markCell(MARK_AREA_FRAME_OFF);
+  }
+
+  /** 게이지 무늬(MARK.E5 8×8, `0x46342f`): spent = 쓴 뒤 사라질 만큼(0x00), left = 남는 만큼(0x40). */
+  barTile(kind: 'spent' | 'left'): Texture | null {
+    const off = kind === 'left' ? 0x40 : 0;
+    return this.memo(`bar:${off}`, () => {
       const m = this.mark;
-      if (!m || !this.pal.length || m.length < MARK_ATTACK_FRAME_OFF + 48 * 48) return null;
-      return tex(indexed(m.subarray(MARK_ATTACK_FRAME_OFF, MARK_ATTACK_FRAME_OFF + 48 * 48), 48, 48, this.pal, 0), 48, 48);
+      if (!m || !this.pal.length || m.length < off + 64) return null;
+      return tex(indexed(m.subarray(off, off + 64), 8, 8, this.pal, -1), 8, 8);
+    });
+  }
+
+  /** MARK.E5 48×48 그림(0 = 투명). */
+  private markCell(off: number): Texture | null {
+    return this.memo(`m48:${off}`, () => {
+      const m = this.mark;
+      if (!m || !this.pal.length || m.length < off + 48 * 48) return null;
+      return tex(indexed(m.subarray(off, off + 48 * 48), 48, 48, this.pal, 0), 48, 48);
     });
   }
 

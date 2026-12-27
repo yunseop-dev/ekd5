@@ -261,7 +261,7 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     const { state, session } = await prepareBattle('S_01.EEX');
     const sou = session.unitOfPerson(0)!;
     const strike = (critical: boolean, pick: number | null): StrikeResult => ({
-      hit: true, critical, critLinePick: pick, damage: 30, mpDamage: 0, ailmentsApplied: 0, killed: false,
+      targetSlot: 0, others: [], hit: true, critical, critLinePick: pick, damage: 30, mpDamage: 0, ailmentsApplied: 0, killed: false,
       targetHpBefore: 100, targetMpBefore: 0, targetHpAfter: 70, targetMpAfter: 0, armorExp: 0, armorLevelUp: null, armorItemExp: null, beanHeal: 0,
     });
     const r1 = new FakeRenderer();

@@ -3,6 +3,7 @@
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
+import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
 import type { TownScreenHost } from './host.js';
 import { type Button, C, type ListColumn, type ListRow, type ListView, NO_LIST_CLICK, WIN_FONT, button, dx, dy, getWindowPattern, label, listClick, makeWindow, openGuard, patternFill, raised, sunken, textWidth } from './winKit.js';
 
@@ -92,7 +93,7 @@ export function shopListView<T>(
   w: number,
   h: number,
   columns: ListColumn[],
-  handlers: { onSelect?: (row: T | null) => void; onActivate?: (row: T) => void } = {},
+  handlers: { onSelect?: (row: T | null) => void; onActivate?: (row: T) => void; compare?: (column: number, a: T, b: T) => number } = {},
 ): ListView<T> {
   const view = new Container();
   view.position.set(x, y);
@@ -115,8 +116,15 @@ export function shopListView<T>(
   const header = new Container();
   header.position.set(2, 2);
   let cx = 0;
-  for (const col of columns) {
+  for (const [ci, col] of columns.entries()) {
     const hg = raised(new Graphics(), cx, 0, col.width, HEAD_H);
+    if (handlers.compare) {
+      hg.eventMode = 'static';
+      hg.on('pointertap', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        sortColumn(ci);
+      });
+    }
     const align = col.align ?? 'left';
     header.addChild(hg, label(col.title, cx + 4, 2, { align, w: col.width - 8 }));
     cx += col.width;
@@ -138,6 +146,24 @@ export function shopListView<T>(
   let top = 0;
   const visible = Math.max(1, Math.floor(bodyH / ROW_H));
   let lastClick = NO_LIST_CLICK;
+  // 머리 클릭 정렬(`0x466df3`, town/listSort.ts). 고른 줄은 줄을 따라간다.
+  let sorted: SortedColumn = INITIAL_SORT;
+  let order: { column: number; reverse: boolean } | null = null;
+  const sortColumn = (column: number): void => {
+    const picked = rows[sel];
+    order = { column, reverse: sorted === column };
+    const r = sortByColumn(rows, sorted, column, (a, b) => handlers.compare!(column, a.data, b.data));
+    rows = r.rows;
+    sorted = r.sorted;
+    sel = picked ? rows.indexOf(picked) : -1;
+    lastClick = NO_LIST_CLICK;
+    render();
+  };
+  /** 다시 채운 줄도 지금 정렬대로 놓는다. */
+  const inOrder = (next: ListRow<T>[]): ListRow<T>[] => {
+    const o = order;
+    return o ? sortByColumn(next, o.reverse ? o.column : null, o.column, (a, b) => handlers.compare!(o.column, a.data, b.data)).rows : next;
+  };
   // 선택이 바뀔 때는 색만 바꾼다(winKit.listView 와 같은 이유).
   let painters = new Map<number, (on: boolean) => void>();
 
@@ -242,7 +268,7 @@ export function shopListView<T>(
   return {
     view,
     setRows(next: ListRow<T>[]) {
-      rows = next;
+      rows = inOrder(next);
       if (sel >= rows.length) sel = rows.length - 1;
       top = Math.max(0, Math.min(top, rows.length - visible));
       render();

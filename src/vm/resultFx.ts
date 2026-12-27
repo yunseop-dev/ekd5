@@ -65,14 +65,16 @@ export async function presentAutoBean(r: SceneRenderer, s: BattleSession, slot: 
 }
 
 /**
- * 타격 하나의 결과(`0x405be9`): 결과 창(콩 회복 전 HP) → HP/MP 쓰기 → 방어구 경험치(`0x4086c6(1, …)`, 레벨이 오르면 표시) → 자동 콩.
+ * 타격 하나의 대상 하나 결과(`0x405be9`, 범위 공격이면 대상 순서대로 부른다): 결과 창(콩 회복 전 HP) → HP/MP 쓰기 → 방어구 경험치(`0x4086c6(1, …)`, 레벨이 오르면 표시) → 자동 콩.
+ * hold = 결과 창을 닫기 전 8틱(false = 4틱, 효과 범위가 있는 공격 `0x405bef` → `0x452e79`).
  */
-export async function presentStrikeResult(r: SceneRenderer, s: BattleSession, nameOf: NameOf, targetSlot: number, strike: StrikeResult): Promise<void> {
+export async function presentStrikeResult(r: SceneRenderer, s: BattleSession, nameOf: NameOf, strike: StrikeResult, hold = true): Promise<void> {
+  const targetSlot = strike.targetSlot;
   const u = s.units[targetSlot];
   if (!u) return;
   u.hp = strike.targetHpAfter;
   u.mp = strike.targetMpAfter;
-  await r.battleResultPopup?.(targetSlot, -strike.damage, -strike.mpDamage, { exp: 0, weaponExp: 0, armorExp: strike.armorExp });
+  await r.battleResultPopup?.(targetSlot, -strike.damage, -strike.mpDamage, { exp: 0, weaponExp: 0, armorExp: strike.armorExp }, hold);
   if (strike.armorItemExp) u.equip.armorExp = strike.armorItemExp.after;
   await presentEquip(r, s, nameOf, u, 'armor', strike.armorLevelUp);
   await presentAutoBean(r, s, targetSlot, strike.beanHeal);
@@ -105,11 +107,11 @@ export async function presentGrowth(r: SceneRenderer, s: BattleSession, nameOf: 
 export function attackDisplayStart(result: AttackResult): Map<number, DisplayState> {
   const out = new Map<number, DisplayState>();
   for (let r: AttackResult | null = result; r; r = r.counter) {
-    for (const st of r.strikes) {
-      const cur = out.get(r.targetSlot);
-      if (cur?.hp === undefined) out.set(r.targetSlot, { ...cur, hp: st.targetHpBefore, mp: st.targetMpBefore });
-      const c = out.get(r.targetSlot);
-      if (st.armorItemExp && c?.armorExp === undefined) out.set(r.targetSlot, { ...c, armorExp: st.armorItemExp.before });
+    for (const st of r.strikes.flatMap((v) => [v, ...v.others])) {
+      const cur = out.get(st.targetSlot);
+      if (cur?.hp === undefined) out.set(st.targetSlot, { ...cur, hp: st.targetHpBefore, mp: st.targetMpBefore });
+      const c = out.get(st.targetSlot);
+      if (st.armorItemExp && c?.armorExp === undefined) out.set(st.targetSlot, { ...c, armorExp: st.armorItemExp.before });
     }
     const cur = out.get(r.attackerSlot);
     if (r.attackerGrowth && cur?.level === undefined) out.set(r.attackerSlot, { ...cur, ...r.attackerGrowth.before });

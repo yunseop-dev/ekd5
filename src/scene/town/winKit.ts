@@ -4,6 +4,7 @@
 // 236/327/328/329 의 글꼴 항목 "굴림체 9pt", 출진 대화상자의 실제 패널 크기 400×296(0x48f8b8)과 DLU 환산이 맞다].
 // 색은 Windows 95 기본 3D 색(버튼 면 C0C0C0, 밝은 테두리 FFFFFF, 그림자 808080, 제목 막대 000080).
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
+import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
 import { quantityEditValue } from '../../town/shop.js';
 
 export const DLU_X = 1.5;
@@ -335,7 +336,7 @@ export function listView<T>(
   w: number,
   h: number,
   columns: ListColumn[],
-  handlers: { onSelect?: (row: T | null) => void; onActivate?: (row: T) => void } = {},
+  handlers: { onSelect?: (row: T | null) => void; onActivate?: (row: T) => void; compare?: (column: number, a: T, b: T) => number } = {},
 ): ListView<T> {
   const view = new Container();
   view.position.set(x, y);
@@ -349,8 +350,15 @@ export function listView<T>(
   const header = new Container();
   header.position.set(2, 2);
   let cx = 0;
-  for (const col of columns) {
+  for (const [ci, col] of columns.entries()) {
     const hg = raised(new Graphics(), cx, 0, col.width, HEAD_H);
+    if (handlers.compare) {
+      hg.eventMode = 'static';
+      hg.on('pointertap', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        sortColumn(ci);
+      });
+    }
     header.addChild(hg, label(col.title, cx + 4, 2, { align: col.align === 'right' ? 'right' : 'left', w: col.width - 8 }));
     cx += col.width;
   }
@@ -376,6 +384,24 @@ export function listView<T>(
   let top = 0;
   const visible = Math.max(1, Math.floor(bodyH / ROW_H));
   let lastClick = NO_LIST_CLICK;
+  // 머리 클릭 정렬(`0x466df3`, town/listSort.ts). 고른 줄은 줄을 따라간다.
+  let sorted: SortedColumn = INITIAL_SORT;
+  let order: { column: number; reverse: boolean } | null = null;
+  const sortColumn = (column: number): void => {
+    const picked = rows[sel];
+    order = { column, reverse: sorted === column };
+    const r = sortByColumn(rows, sorted, column, (a, b) => handlers.compare!(column, a.data, b.data));
+    rows = r.rows;
+    sorted = r.sorted;
+    sel = picked ? rows.indexOf(picked) : -1;
+    lastClick = NO_LIST_CLICK;
+    render();
+  };
+  /** 다시 채운 줄도 지금 정렬대로 놓는다. */
+  const inOrder = (next: ListRow<T>[]): ListRow<T>[] => {
+    const o = order;
+    return o ? sortByColumn(next, o.reverse ? o.column : null, o.column, (a, b) => handlers.compare!(o.column, a.data, b.data)).rows : next;
+  };
   // 선택이 바뀔 때는 줄을 새로 만들지 않고 색만 바꾼다. 새 줄은 다음 화면 갱신 전까지 클릭을 받지 못해, 간격이 짧은
   // 더블클릭(트랙패드 두 번 탭)의 둘째 클릭이 사라진다.
   let painters = new Map<number, (on: boolean) => void>();
@@ -516,7 +542,7 @@ export function listView<T>(
   return {
     view,
     setRows(next: ListRow<T>[]) {
-      rows = next;
+      rows = inOrder(next);
       if (sel >= rows.length) sel = rows.length - 1;
       top = Math.max(0, Math.min(top, rows.length - visible));
       render();

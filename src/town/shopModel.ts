@@ -4,6 +4,7 @@
 import type { GameState } from '../vm/state.js';
 import { bagCopies, bagCount, personClassId } from './inventory.js';
 import { buyPrice, canPersonClassEquip, itemKind, maxEquipLevel, sellPrice } from './items.js';
+import { type SortableItem, compareItems } from './listSort.js';
 import { rosterIds } from './personSheet.js';
 import { itemAttrName, itemEffectText, itemEfficacyName, shopStock } from './shop.js';
 
@@ -69,6 +70,15 @@ export interface ItemRow {
   enabled: boolean;
   /** 「장비」 칸이 있는 목록에서 고른 장수가 장비할 수 있는가(×면 false). */
   equipOk?: boolean;
+}
+
+/** 목록 머리 클릭 정렬의 비교 함수(listView·shopListView 의 compare). */
+export function itemRowCompare(state: GameState, cols: readonly ColumnKind[]): (column: number, a: ItemRow, b: ItemRow) => number {
+  const row = (r: ItemRow): SortableItem => {
+    const stock = bagCount(state, r.itemId);
+    return { itemId: r.itemId, level: r.level, exp: r.exp, equipOk: r.equipOk ?? r.enabled, stock, total: stock + equippedCount(state, r.itemId) };
+  };
+  return (column, a, b) => compareItems(cols[column]!, state.items, row(a), row(b));
 }
 
 /** 파티 전체가 장비 중인 이 아이템 수(「총수」 = 창고 + 장비 중, `0x469642`). */
