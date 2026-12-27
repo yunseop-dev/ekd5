@@ -17,6 +17,7 @@ import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, ty
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
+import { conditionsMenuText } from './conditionsText.js';
 import { messageBox, openLoadDialog, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
 import { APP_TITLE, GAME_OVER_PICTURE, GAME_OVER_SE, GAME_OVER_TEXT, GAME_OVER_WAIT_MS, LOGO_PICTURE_Y, START_MENU_BGM, StartMenuItem, TITLE_PICTURE, openStartMenuWindow } from './gameOverScreen.js';
 import { buildSortieRoster } from '../town/sortieModel.js';
@@ -60,6 +61,7 @@ import {
   unitWalkFrame,
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
+import { GateView } from './gateView.js';
 import { type FxFrame, UnitPresenceView } from './unitPresenceView.js';
 import { DuelView } from './duelView.js';
 import { marchSe } from './duelPlan.js';
@@ -86,7 +88,7 @@ import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
-import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
+import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TownViewState, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic, presentTacticCaster, tacticDisplayStart } from '../vm/tacticFx.js';
 import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
@@ -388,6 +390,11 @@ export class PixiRenderer implements SceneRenderer {
     window.addEventListener('blur', () => this.battleKeys.clear());
     this.app.ticker.add((ticker) => this.tickBattle(ticker.deltaMS));
     this.app.ticker.add(() => this.tickFrame());
+    this.gateView = new GateView(
+      (name) => files.read(name),
+      (px, w, h) => indexedToTexture(px, this.battlePal, w, h),
+      (m) => this.logUnimplemented(0x58, m, -1),
+    );
     this.battleFx = new BattleFxView(files, {
       sleep,
       playSe: (id, mode) => this.playSe(id, mode),
@@ -477,7 +484,11 @@ export class PixiRenderer implements SceneRenderer {
 
   // ---- 배경/맵 ----
 
+  /** 마지막 SCENE_SETUP(마을 저장에 담는다). */
+  private lastScene: TownViewState['scene'] = { mode: 0, vals: [0, 0, 0, 0] };
+
   async sceneSetup(mode: number, vals: [number, number, number, number]): Promise<void> {
+    this.lastScene = { mode, vals };
     this.hideHoverTip(); // 장면이 새로 그려지는 동안 이전 장면의 인물 위 말풍선이 남아있지 않게 한다(Track A 1번).
     const norm = (v: number) => (v === 0xffff ? 0 : v);
     // 모드 1(중국 전도) 재진입 시 8칸을 비운다(`0x43541a`). 다른 모드로 나갈 때도 배경이 통째로 다시 그려지며
@@ -1287,12 +1298,15 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
+  setBattleConditions(text: string): void {
+    this.conditionsText = text;
+  }
+
   /**
    * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 테두리 상자가 아니라 맵을 검정 체크로 어둡게 하고 왼쪽 위 「승리조건」 → 큰 글자
    * 본문 → 「제한 턴 수 N」(turnBanner.ts conditionsPlan, D28 — 영상 491~495 s). 전투 화면이 없으면 아무것도 안 한다.
    */
   async showConditionsWindow(text: string): Promise<void> {
-    this.lastConditionsText = text; // 정보 > 승리 조건(툴바)이 다시 띄울 문구
     if (!this.battleViewVisible) return;
     const limit = this.battleViewSession?.setup.turnLimit ?? 0;
     this.battleConditionsWinText.text = text;
@@ -1576,16 +1590,18 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
       case Cmd.Victory: {
-        // 승리 조건: SHOW_CONDITIONS_WND(0x1a)가 보관한(또는 저장에서 되찾은) 마지막 문구를 승리 조건 창으로 다시 보인다.
-        const text = this.lastConditionsText;
-        if (text) void this.showConditionsWindow(text);
+        // `0x44be6c`: 0x19 가 보관한 글을 제목 「승리조건」 메시지 상자(`0x476d79`, RT_DIALOG 339)로 보인다. 비었거나 250바이트
+        // 이상이면 「현재는 표시할 수 없습니다.」(`0x49897c`). 0x1a 의 큰 글자 화면을 다시 띄우지 않는다.
+        void this.runHudWindow(async () => {
+          await messageBox(this.app.stage, { title: '승리조건', text: conditionsMenuText(this.conditionsText), buttons: ['OK'], icon: await this.messageIcon(), align: 'left' }).answer;
+        });
         return;
       }
     }
   }
 
   private findIdleCursor = -1;
-  private lastConditionsText = '';
+  private conditionsText = '';
 
   /** 환경설정 값 반영(BGM·효과음 끄기). */
   private applyGameSettings(): void {
@@ -2155,6 +2171,7 @@ export class PixiRenderer implements SceneRenderer {
   private bp: PlayerPhaseUi | null = null;
   /** 전투 연출(맵 오브젝트·상태 아이콘·UNIT_ANIM·MEFF/MCALL 효과). */
   private readonly battleFx: BattleFxView;
+  private readonly gateView: GateView;
   /** 유닛 등장·퇴장·아이템 획득·필살 준비 그림(unitPresenceView.ts, map 노트 11절). */
   private readonly unitPresence: UnitPresenceView;
   /** 일기토 화면(op 0x68·0x60~0x66·0x5f, duelView.ts). */
@@ -2179,6 +2196,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleView.mask = this.battleViewMask;
     this.battleMapLayer.addChild(
       this.battleMapSprite,
+      this.gateView.layer,
       this.battleFx.objectLayer,
       this.battleRangeGfx,
       this.weatherView.areaGfx,
@@ -2283,6 +2301,7 @@ export class PixiRenderer implements SceneRenderer {
     }
     await this.battleArt.load(this.battlePal);
     await this.battleFx.begin(this.battlePal);
+    await this.gateView.load();
     this.unitPresence.setPalette();
   }
 
@@ -2322,6 +2341,7 @@ export class PixiRenderer implements SceneRenderer {
     this.tutorialCursorLock = false;
     this.clearTutorialPanel();
     this.battleFx.reset();
+    this.gateView.reset();
     this.unitPresence.reset();
     this.blinkGfx.clear();
     this.popupLock = false;
@@ -2352,7 +2372,7 @@ export class PixiRenderer implements SceneRenderer {
     this.resetBattleVisuals();
     // 전투 전 이벤트 동안은 띠 라벨·날씨가 비어 있고(D17), 전장 지도는 戦前処理가 끝나면 뜬다(battleEntered).
     this.battleStripReady = false;
-    this.lastConditionsText = ''; // 앞 전투의 승리 조건이 남지 않게(이 전투의 0x1a 나 복원이 채운다)
+    this.conditionsText = ''; // 앞 전투의 승리 조건이 남지 않게(이 전투의 0x19 나 복원이 채운다)
     this.minimap.reset();
     this.victoryScreens.clear(); // 앞 전투의 결과 화면 기록(개발 전용)이 남지 않게
     await this.loadBattleAssets(session);
@@ -2465,6 +2485,7 @@ export class PixiRenderer implements SceneRenderer {
     if (!s) return;
     // 추정: 대기 애니메이션 틱(B+5) 주기는 미확인 — 마을 걷기 프레임(50ms)의 6배로 둔다.
     const tick = Math.floor(performance.now() / (TOWN_FRAME_MS * 6));
+    this.gateView.sync(s);
     this.battleFx.syncMapObjects(s, tick);
     this.battleFx.syncHighlight(s, tick);
     this.weatherView.setKind(currentWeatherKind(s.setup));
@@ -4446,7 +4467,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   captureBattleView(): BattleViewState {
-    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels(), conditions: this.lastConditionsText };
+    return { scroll: { ...this.battleScroll }, personGfx: [...this.personGfxOverride], bgm: this.bgmTrackNo, labels: this.sceneLabels(), conditions: this.conditionsText };
   }
 
   restoreBattleView(view: BattleViewState): void {
@@ -4454,11 +4475,32 @@ export class PixiRenderer implements SceneRenderer {
     for (const [personId, gfx] of view.personGfx) this.setPersonGfx(personId, gfx);
     this.townLabelLeft = view.labels.left;
     this.townLabelRight = view.labels.right;
-    this.lastConditionsText = view.conditions ?? '';
+    this.conditionsText = view.conditions ?? '';
     // 전투 한복판이므로 띠·날씨는 처음부터 보인다. 전장 지도는 저장과 무관하게 환경설정대로(기본 자리).
     this.battleStripReady = true;
     this.updateBattleHud();
     this.minimap.restore(getSettings().autoMinimap);
+    if (view.bgm >= 0) this.playBgm(view.bgm);
+  }
+
+  captureTownView(): TownViewState {
+    return {
+      scene: this.lastScene,
+      actors: [...this.actors.values()].map(({ id, x, y, dir, pose }) => ({ id, x, y, dir, pose })),
+      personGfx: [...this.personGfxOverride],
+      bgm: this.bgmTrackNo,
+      labels: this.sceneLabels(),
+    };
+  }
+
+  async restoreTownView(view: TownViewState): Promise<void> {
+    await this.sceneSetup(view.scene.mode, view.scene.vals);
+    this.clearActors();
+    for (const [personId, gfx] of view.personGfx) this.setPersonGfx(personId, gfx);
+    for (const a of view.actors) this.placePerson(a.id, a.x, a.y, a.dir, a.pose);
+    this.townLabelLeft = view.labels.left;
+    this.townLabelRight = view.labels.right;
+    this.fadeOverlay.alpha = 0;
     if (view.bgm >= 0) this.playBgm(view.bgm);
   }
 

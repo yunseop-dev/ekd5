@@ -3,6 +3,7 @@
 // 아군 페이즈의 조작 대기부터 잇는다(executor.ts runFile/runBattleSection). 저장은 아군 조작 대기에서만 한다(saveContext.ts).
 // 원본 SV*.E5S 포맷과는 무관한 재구현 전용 형식이다.
 import { BattleSession, type BattlePhase } from '../battle/session.js';
+import { GATE_KIND_MIN } from '../battle/types.js';
 import type { BattleSetup, BattleUnit, DeployRecord, MapObject } from '../battle/types.js';
 import type { BattleViewState, SceneRenderer } from '../scene/renderer.js';
 import { showTargetArea, targetAreaOf, type TargetArea } from './battleMiscOps.js';
@@ -77,6 +78,8 @@ export function restoreBattleSession(snapshot: BattleSnapshot, state: GameState)
   session.rng.setSeed(state.nextBattleSeed ?? (Date.now() % 0x7fffffff));
   if (data.terrain && session.grid) session.grid.terrain.set(data.terrain);
   session.mapObjects.push(...data.mapObjects);
+  // 원작은 맵 그림을 저장하지 않고, 맵을 다시 읽은 뒤 표(`0x4be499`)에 남은 오브젝트만 다시 그린다(`0x44e1df` → `0x458dc6`, 종류·2 − 8).
+  for (const o of data.mapObjects) if (o.kind >= GATE_KIND_MIN) session.drawGate(o.x, o.y, o.kind * 2 - 8);
   const t = data.targetArea;
   if (t) showTargetArea(session, t.x1, t.y1, t.x2, t.y2, t.persistent ? 0 : 1);
   restoreUnitRefs(session, data.unitRefs);
@@ -88,13 +91,17 @@ export async function resumeBattle(
   snapshot: BattleSnapshot,
   state: GameState,
   renderer: SceneRenderer,
-  fallbackConditions?: string,
+  legacyConditions?: (shown: string | undefined) => string | undefined,
 ): Promise<BattleSession> {
   const session = restoreBattleSession(snapshot, state);
   state.battle = session;
   await renderer.beginBattle(session);
   await renderer.sceneSetup(3, [0, 0, 0, 0]);
   const view = snapshot.view;
-  if (view) renderer.restoreBattleView?.({ ...view, conditions: view.conditions || fallbackConditions });
+  if (view) {
+    // 0x19 글은 늘 「승리조건」으로 시작한다(모든 S 파일). 아니면 0x1a 의 짧은 글을 담던 옛 저장이다.
+    const conditions = view.conditions?.startsWith('승리조건') ? view.conditions : legacyConditions?.(view.conditions);
+    renderer.restoreBattleView?.({ ...view, conditions });
+  }
   return session;
 }

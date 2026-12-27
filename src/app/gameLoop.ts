@@ -43,7 +43,7 @@ export interface GameLoopHooks extends DebugHooks {
   /** 이긴 전투 뒤 「여기서 저장하겠습니까?」의 시작/끝(null) — 저장해도 되는 경계(state 는 다음 시나리오를 가리킨다). */
   onSavePoint?(info: { battleTitle: string } | null): void;
   /** 시작 메뉴 「저장 데이터를 불러온다」에서 고른 슬롯을 읽는다(main.ts = localStorage). 없거나 못 읽으면 null(메뉴로 돌아간다). */
-  loadSlot?(index: number): Pick<SaveSlot, 'gameState' | 'battle'> | null;
+  loadSlot?(index: number): Pick<SaveSlot, 'gameState' | 'battle' | 'town'> | null;
   /** 게임 종료(게임 오버의 「아니오」, 시작 메뉴 「게임 종료」). 원작은 여기서 프로그램이 끝난다(`0x42e658`). onHalt 다음에 부른다. */
   onQuit?(): void;
 }
@@ -53,6 +53,7 @@ export function resetGameState(state: GameState): void {
   deserializeGameState(serializeGameState(new GameState()) as Record<string, unknown>, state);
   state.battle = null;
   state.battleResume = null;
+  state.townResume = null;
   state.battleDeploy = null;
   state.battleOutcome = null;
   state.battleOverPending = false;
@@ -88,6 +89,7 @@ export async function startMenuFlow(renderer: SceneRenderer, state: GameState, h
     resetGameState(state);
     deserializeGameState(slot.gameState, state);
     state.battleResume = slot.battle ?? null;
+    state.townResume = slot.town ?? null;
     return true;
   }
 }
@@ -145,8 +147,8 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
 /** 시나리오 번호 state.scenarioN부터 실행한다. 되돌아갈 다음 번호가 없으면(halt) 멈춘다. */
 export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks = {}): Promise<void> {
   for (;;) {
-    // 전투 중 저장을 불러온 경우는 전투를 돌리던 파일을 다시 연다(state.scenarioN 은 저장 때 값 그대로).
-    const n = state.battleResume?.fileScenarioN ?? state.scenarioN;
+    // 전투·마을 한복판 저장을 불러온 경우는 그때 돌리던 파일을 다시 연다(state.scenarioN 은 저장 때 값 그대로).
+    const n = state.battleResume?.fileScenarioN ?? state.townResume?.fileScenarioN ?? state.scenarioN;
     if (n % 2 === 0) {
       const idx = Math.floor(n / 2);
       const name = `R_${pad2(idx)}.EEX`;

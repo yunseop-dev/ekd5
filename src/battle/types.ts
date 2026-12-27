@@ -69,6 +69,19 @@ export interface MapObject {
   prevTerrain: number;
 }
 
+/**
+ * 성문·얼음성 그림(GATE.E5) 한 장이 덮은 자리: 칸 (x, y) 를 가운데로 한 3×3 칸. image = GATE.E5 엔트리 번호 —
+ * 놓기 종류·2 − 8(닫힌 성문·얼음벽), 치우기 종류·2 − 7(열린 성문 = 맵 바탕과 같은 그림).
+ */
+export interface GateDraw {
+  x: number;
+  y: number;
+  image: number;
+}
+
+/** 맵 오브젝트 종류가 GATE.E5 그림을 쓰는 첫 번호(`0x458441` cmp 4). 그 아래는 오브젝트 층(불·배)이다. */
+export const GATE_KIND_MIN = 4;
+
 /** 런타임 방향: 0 위, 1 오른쪽, 2 아래, 3 왼쪽. */
 export type Direction = 0 | 1 | 2 | 3;
 /** 4방향 이웃 오프셋(방향 번호 순). 표 0x498778. */

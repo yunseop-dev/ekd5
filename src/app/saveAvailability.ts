@@ -18,6 +18,8 @@ export interface SaveAvailability {
   readonly scenarioN: number;
   /** 전투 루프가 도는 중이면 그 세션(세이브에 전투 상태를 담는다). */
   readonly battle: BattleSession | null;
+  /** 마을 자유 행동 입력을 기다리는 중이면 그 섹션 번호(세이브에 마을 상태를 담는다). */
+  readonly freeRoamSection: number | null;
   /** 승리 뒤 저장 묻기가 떠 있으면 그 전투 이름. */
   readonly savePoint: { battleTitle: string } | null;
 }
@@ -41,9 +43,11 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
   let scenarioN = 0;
   let battle: BattleSession | null = null;
   let savePoint: { battleTitle: string } | null = null;
+  let section = 0;
+  let freeRoamSection: number | null = null;
 
   function snapshot(): SaveAvailability {
-    return { safe, reason, currentFileLabel, scenarioN, battle, savePoint };
+    return { safe, reason, currentFileLabel, scenarioN, battle, freeRoamSection, savePoint };
   }
 
   function set(nextSafe: boolean, nextReason: string): void {
@@ -59,6 +63,7 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
       scenarioN = n;
       battle = null;
       savePoint = null;
+      freeRoamSection = null;
       // 파일이 막 시작됐다 — 아직 명령을 하나도 안 돌렸으니 안전.
       set(true, '시나리오 경계');
       inner.onScenario?.(n, fileName);
@@ -66,6 +71,7 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
     onStartMenu() {
       battle = null;
       savePoint = null;
+      freeRoamSection = null;
       set(false, '게임 시작 전');
       inner.onStartMenu?.();
     },
@@ -79,13 +85,16 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
       // 계속 "저장해도 됨"으로 남아 있었다. 그 사이(예: 출진 버튼을 누른 직후, 화면이 꺼지는 순간) 저장하면
       // scenarioN이 아직 다음 S 파일로 넘어가기 전 값(직전 R 파일)으로 찍히고, 불러오면 그 R 파일 맨 처음
       // (장 타이틀 CHAPTER_SCREEN)부터 다시 시작한다 — "사수관 전투에서 저장했는데 '패왕 탄생'부터 다시
-      // 시작"이 이것이다. 말 걸기 트리거도 같은 이유로 막는다(대화 중간 저장 방지) — 말 걸기 하나가 끝나도
-      // 그 자유 행동 방문 동안은 다시 '마을 자유 행동 대기 중'으로 돌아갈 신호가 없으므로(onFreeRoam은 방문
-      // 전체가 끝나야 null로 온다) 보수적으로 계속 안전하지 않음으로 둔다 — 틀린 저장을 허용하는 것보다 안전.
-      if (safe && (reason === '시나리오 경계' || reason === '마을 자유 행동 대기 중')) set(false, '장면 진행 중');
+      // 시작"이 이것이다. 말 걸기 트리거도 도는 동안만 막는다 — 대화 하나가 끝나면
+      // executor 가 onFreeRoam(info)를 다시 불러 되돌린다(원작도 게임 모드 ≠ 0 이면 저장 메뉴가 켜져 있다, `0x477bac`).
+      if (safe && (reason === '시나리오 경계' || reason === '마을 자유 행동 대기 중')) {
+        freeRoamSection = null;
+        set(false, '장면 진행 중');
+      }
       inner.onInstr?.(instr);
     },
     onFreeRoam(info) {
+      freeRoamSection = info ? section : null;
       if (info) set(true, '마을 자유 행동 대기 중');
       else set(false, '장면 진행 중');
       inner.onFreeRoam?.(info);
@@ -118,6 +127,7 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
       inner.onFile?.(name);
     },
     onSection(index, total) {
+      section = index;
       inner.onSection?.(index, total);
     },
     onTrigger(label) {
@@ -140,6 +150,9 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
     },
     get battle() {
       return battle;
+    },
+    get freeRoamSection() {
+      return freeRoamSection;
     },
     get savePoint() {
       return savePoint;

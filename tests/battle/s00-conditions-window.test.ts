@@ -51,15 +51,17 @@ describe.skipIf(!hasDataDir)('S_00 승리 목표 창(SHOW_CONDITIONS_WND 0x1a)',
 
     const calls = renderer.calls;
     const iCondMsg = calls.findIndex(
-      (c) => c.method === 'showMessage' && typeof c.args[0] === 'string' && (c.args[0] as string).startsWith('승리조건'),
+      (c) => c.method === 'setBattleConditions' && (c.args[0] as string).startsWith('승리조건'),
     );
     const iCond = calls.findIndex((c) => c.method === 'showConditionsWindow');
     expect(iCond).toBeGreaterThan(-1);
     expect(calls[iCond]!.args).toEqual(['장보와 장량을 쓰러뜨려라!']);
-    // BATTLE_CONDITIONS(0x19, "승리조건…" 안내문, showMessage)가 먼저(戦前処理 대화 중) 나오고, 그 뒤
+    // BATTLE_CONDITIONS(0x19, 글을 보관만 한다, setBattleConditions)가 먼저(戦前処理 대화 중) 나오고, 그 뒤
     // "黄巾賊混乱→劉備会話→曹操軍登場" 체인 끝에 SHOW_CONDITIONS_WND(0x1a, showConditionsWindow)가 나온다.
     expect(iCondMsg).toBeGreaterThan(-1);
     expect(iCond).toBeGreaterThan(iCondMsg);
+    // 원작 `0x415fd0` 은 글을 옮겨 둘 뿐 화면에 띄우지 않는다.
+    expect(calls.filter((c) => c.method === 'showMessage' && String(c.args[0]).startsWith('승리조건'))).toEqual([]);
 
     // 0x1a가 더 이상 미구현 로그에 남지 않는다.
     expect(renderer.unimplementedOps.filter((u) => u.op === 0x1a)).toEqual([]);

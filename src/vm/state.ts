@@ -3,6 +3,7 @@ import type { BattleSession, PersonProgress } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
 import type { BattleSnapshot } from './battleSnapshot.js';
+import type { TownSnapshot } from './townSnapshot.js';
 import { autoEquipFor, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
 import { joinGrowth } from '../battle/stats.js';
 import type { Class, Item, MoveRow, Person, Shop, Tactic } from '../data/master.js';
@@ -109,6 +110,8 @@ export class GameState {
   battle: BattleSession | null = null;
   /** 전투 중 저장을 불러온 직후: gameLoop 이 그 S 파일을 열고 runFile 이 戦前処理 대신 이 스냅샷으로 전투를 잇는다. */
   battleResume: BattleSnapshot | null = null;
+  /** 마을 자유 행동 중 저장을 불러온 직후: gameLoop 이 그 R 파일을 열고 runFile 이 자유 행동 섹션부터 잇는다. */
+  townResume: TownSnapshot | null = null;
   /** 戦前処理 중 배치 레코드 빌더(BATTLE_INIT 0x44 가 만든다). 세션으로 굳으면 null. */
   battleDeploy: BattleDeployBuilder | null = null;
   /**
