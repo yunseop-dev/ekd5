@@ -59,6 +59,36 @@ describe.skipIf(!hasDataDir)('town/inventory (실제 DATA.E5)', () => {
     expect(bagCount(state, 87)).toBe(3);
   });
 
+  it('소모품이 99개면 매각가만큼 금으로 바뀐다(`0x40deb3`) — 넣는 길이 모두 grantItem 을 지난다', () => {
+    const state = freshState();
+    const BEAN = 87; // 회복의 콩 100 → 매각 75
+    state.gold = 0;
+    grantItem(state, BEAN, 98);
+    grantItem(state, BEAN);
+    expect([bagCount(state, BEAN), state.gold]).toEqual([99, 0]);
+    grantItem(state, BEAN);
+    expect([bagCount(state, BEAN), state.gold]).toEqual([99, 75]);
+    state.gold = 999990;
+    grantItem(state, BEAN);
+    expect(state.gold).toBe(999999);
+    // 매각 덤(`0x46d304`): 무기를 팔고 받은 열매가 99개면 금으로.
+    state.gold = 0;
+    grantItem(state, SWORD, 1, 3);
+    const plain = freshState();
+    plain.gold = 0;
+    grantItem(plain, SWORD, 1, 3);
+    const gift = sellItem(plain, SWORD, 1, 3).gift;
+    if (gift !== undefined) {
+      grantItem(state, gift, 99 - bagCount(state, gift));
+      expect(sellItem(state, SWORD, 1, 3).gift).toBe(gift);
+      expect(bagCount(state, gift)).toBe(99);
+      expect(state.gold).toBeGreaterThan(plain.gold);
+    }
+    // 무기·방어구는 99개 제한이 없다.
+    grantItem(state, DAGGER, 100);
+    expect(bagCount(state, DAGGER)).toBe(100);
+  });
+
   it('매각: 가격×100×3/4, 무기·방어구는 ×(Lv+1)/2. 보유 없으면 실패', () => {
     const state = freshState();
     state.gold = 0;

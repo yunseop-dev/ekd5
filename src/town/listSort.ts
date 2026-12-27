@@ -82,11 +82,11 @@ export function compareItems(kind: string, items: readonly Item[], a: SortableIt
 }
 
 /**
- * 열 너비를 목록 폭에 맞춰 늘린다(`0x4660a3`): 타고난 너비 합이 목록보다 좁을 때만, 둘째 열부터 폭에 비례해(MulDiv, 반올림) 나누고 나머지는 첫 열이 갖는다.
+ * 열 너비를 목록 폭에 맞춘다(`0x4660a3`): 합이 목록 폭과 다르면(`0x466135` je — 넓어도 줄인다) 둘째 열부터 폭에 비례해(MulDiv, 반올림) 나누고 나머지는 첫 열이 갖는다.
  */
 export function stretchColumns<T extends { width: number }>(columns: readonly T[], client: number): T[] {
   const sum = columns.reduce((n, c) => n + c.width, 0);
-  if (sum >= client) return [...columns];
+  if (sum === client) return [...columns];
   const widths = columns.map((c) => Math.round((c.width * client) / sum));
   widths[0] = client - widths.slice(1).reduce((n, w) => n + w, 0);
   return columns.map((c, i) => ({ ...c, width: widths[i]! }));

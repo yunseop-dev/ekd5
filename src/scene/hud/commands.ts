@@ -77,6 +77,7 @@ export interface ToolbarSlot {
   tip: string;
 }
 
+// 말풍선 글자는 메뉴 글자와 조금 다르다(소지 아이템 일람·보물도감·승리조건) [확인: 문자열].
 const COMMON: ToolbarSlot[] = [
   { cmd: Cmd.Quit, image: 0, tip: '게임 종료' },
   { cmd: Cmd.Save, image: 1, tip: '저장' },
@@ -84,14 +85,14 @@ const COMMON: ToolbarSlot[] = [
   { cmd: Cmd.Settings, image: 3, tip: '환경 설정' },
   { cmd: null, image: 0, tip: '' },
   { cmd: Cmd.Generals, image: 4, tip: '장수 일람' },
-  { cmd: Cmd.Items, image: 5, tip: '소유 아이템 일람' },
+  { cmd: Cmd.Items, image: 5, tip: '소지 아이템 일람' },
   { cmd: Cmd.Terrain, image: 6, tip: '지형 정보 일람' },
-  { cmd: Cmd.Treasure, image: 7, tip: '보물 도감' },
+  { cmd: Cmd.Treasure, image: 7, tip: '보물도감' },
   { cmd: null, image: 0, tip: '' },
 ];
 const BATTLE_EXTRA: ToolbarSlot[] = [
   { cmd: Cmd.TurnEnd, image: 8, tip: '턴 종료' },
-  { cmd: Cmd.Victory, image: 9, tip: '승리 조건' },
+  { cmd: Cmd.Victory, image: 9, tip: '승리조건' },
   { cmd: Cmd.Minimap, image: 10, tip: '전장 지도' },
   { cmd: Cmd.FindIdle, image: 11, tip: '미실행 부대 검색' },
   { cmd: null, image: 0, tip: '' },
@@ -144,7 +145,7 @@ export function toolbarLayout(battle: boolean): ToolbarRect[] {
 export interface UiModeInput {
   /** 전투 화면이 보이는 중. */
   battle: boolean;
-  /** 아군 차례 입력 대기(행동 메뉴·연출 중이 아닐 때). */
+  /** 아군 차례에서 부대를 고르기 전. 부대를 누른 때부터 행동이 끝날 때까지는 꺼진다(`0x450424` `0x44bf57(0)` → `0x43fef3` → `0x44bf57(1)`). */
   playerInput: boolean;
   /** 마을 자유 행동 입력 대기(버튼판이 떠 있고 모달이 없음). */
   freeRoam: boolean;
@@ -164,7 +165,7 @@ export function commandEnabled(cmd: CmdId, m: UiModeInput): boolean {
   return true;
 }
 
-/** 메뉴바 제목(파일/기능/정보)은 명령 하나라도 켜져 있으면 검은 글씨, 아니면 회색(영상 267s: 연출 중 회색). */
+/** 메뉴바 제목(파일/기능/정보)은 명령 하나라도 켜져 있으면 검은 글씨, 아니면 회색이고 눌러도 열리지 않는다(`0x477bac` 가 맨 위 메뉴 셋을 끈다, 영상 267s). */
 export function menuTitleEnabled(menu: MenuDef, m: UiModeInput): boolean {
   return menu.items.some((it) => it.cmd !== null && it.cmd !== Cmd.Quit && it.cmd !== Cmd.Version && commandEnabled(it.cmd, m));
 }

@@ -72,7 +72,7 @@ export function classDescription(imsg: readonly string[], classId: number): stri
 }
 
 /** 공격 범위 그림 색(영상 1791s 표본) [근사: 팔레트 미대조]. */
-export const HIT_COLORS = { line: 0x141414, cell: 0x434343, edge: 0xb81800, fill: 0xf02008, self: 0x0818e0 } as const;
+export const HIT_COLORS = { line: 0x141414, cell: 0x434343, edge: 0xb81800, fill: 0xf02008, self: 0x0818e0, areaEdge: 0x81fe81, areaFill: 0x00db00, areaSelf: 0xb70000 } as const;
 export type HitColor = keyof typeof HIT_COLORS;
 
 /**
@@ -105,8 +105,8 @@ export function hitAreaPixels(cells: readonly { x: number; y: number }[], size =
   return px;
 }
 
-/** HITAREA.E5 그림의 팔레트 번호 → 색 이름. 16장 모두 이 다섯 번호만 쓴다 [확인: 전수 대조]. */
-export const HIT_INDEX: Readonly<Record<number, HitColor>> = { 31: 'line', 29: 'cell', 38: 'edge', 40: 'fill', 58: 'self' };
+/** HITAREA.E5(앞 다섯, 16장)·EFFAREA.E5(31·29 와 뒤 셋, 10장) 그림의 팔레트 번호 → 색 이름 [확인: 전수 대조]. 뒤 셋의 색은 전투 팔레트 값. */
+export const HIT_INDEX: Readonly<Record<number, HitColor>> = { 31: 'line', 29: 'cell', 38: 'edge', 40: 'fill', 58: 'self', 83: 'areaEdge', 87: 'areaFill', 43: 'areaSelf' };
 /**
  * HITAREA 그림(64×64 팔레트 번호)을 색 이름으로. 원본 그림이 있으면 이것을 쓴다 — hitAreaPixels 규칙은 7×7 그림 중
  * 0·1·2·5·6·9·11·12번과 픽셀까지 같고, 3·10·14·15번은 조금, 4·7·8·13번(11×11 피치 6)은 다르다 [확인].

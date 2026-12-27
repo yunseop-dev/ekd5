@@ -31,7 +31,12 @@ function previewWith(host: TownScreenHost, personId: number, row: ItemRow): Pers
 export function openEquipScreen(host: TownScreenHost): Promise<void> {
   return new Promise((resolve) => {
     const state = host.state;
-    const win = makeWindow(host.stage, '장비', 391, 225);
+    const close = (): void => {
+      win.destroy();
+      resolve();
+    };
+    // 처음 초점이 장수 고르기 콤보(1098)이고 기본 단추가 없어 Enter 는 아무 일도 하지 않는다.
+    const win = makeWindow(host.stage, '장비', 391, 225, 640, 480, { escape: close });
     const roster = rosterIds(state);
     let personIdx = 0;
     let preview: ItemRow | null = null;
@@ -113,9 +118,6 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     });
     list.setRows(toRows());
     drawRight();
-    button(win.body, dx(191), dy(206), dx(41), dy(15), '종료', () => {
-      win.destroy();
-      resolve();
-    });
+    button(win.body, dx(191), dy(206), dx(41), dy(15), '종료', close);
   });
 }

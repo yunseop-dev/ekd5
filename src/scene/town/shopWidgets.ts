@@ -327,7 +327,7 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
  */
 export function merchantConfirmBox(stage: Container, x: number, y: number, okText: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const win = makeWindow(stage, '확인', 122, 28, 640, 480, { x, y, veilAlpha: 0 });
+    const win = makeWindow(stage, '확인', 122, 28, 640, 480, { x, y, veilAlpha: 0, enter: () => done(true), escape: () => done(false) });
     const done = (v: boolean): void => {
       win.destroy();
       resolve(v);

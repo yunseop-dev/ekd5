@@ -47,7 +47,12 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
   const extraH = Math.max(0, 12 + lines.length * 15 + 5 - dy(36));
   const buttonY = dy(36) + extraH;
   const w = Math.max(o.buttons.length > 1 ? dx(121) : dx(63), 48 + textW + 18);
-  const win = makeWindow(stage, o.title, w / DLU_X, 57 + extraH / DLU_Y, 640, 480, { veilAlpha: 0 });
+  const win = makeWindow(stage, o.title, w / DLU_X, 57 + extraH / DLU_Y, 640, 480, {
+    veilAlpha: 0,
+    // Enter = 첫 단추(기본 단추), Esc = 마지막 단추(IDCANCEL → 「예」 6 이 아닌 결과, 단추 하나면 그 단추).
+    enter: () => choose(0),
+    escape: () => choose(o.buttons.length - 1),
+  });
   if (o.icon) {
     const icon = new Sprite(o.icon);
     icon.position.set(dx(7), dy(7));
@@ -88,7 +93,10 @@ function slotListWindow<T>(
     win.destroy();
     resolve(v);
   };
-  const win = makeWindow(stage, o.title, 257, 139, 640, 480, { veilAlpha: 0, onClose: () => close(o.cancelValue) });
+  const cancel = (): void => {
+    if (!busy) close(o.cancelValue);
+  };
+  const win = makeWindow(stage, o.title, 257, 139, 640, 480, { veilAlpha: 0, onClose: () => close(o.cancelValue), enter: () => cancel(), escape: () => cancel() });
   win.body.addChild(label(o.prompt, dx(4), dy(4)));
 
   const list = new Container();
@@ -153,9 +161,7 @@ function slotListWindow<T>(
   };
 
   paintRows();
-  button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => {
-    if (!busy) close(o.cancelValue);
-  });
+  button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => cancel());
   return { answer, pick: (i) => void pick(i) };
 }
 
