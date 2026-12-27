@@ -1,7 +1,8 @@
 // 공격 전 「손해 N 명중 P%」 미리보기 숫자(D23). combat.ts 의 같은 공식을 RNG 없이 부른다:
 // - 손해 = Calc_PhysDamage(A, T, random=0, counter=0)(`0x43dd5b`) — 분산 RNG·명중 판정 없이 기대 피해, HP 를 넘지 않음.
 // - 명중 = Calc_PhysHitChance(A, T)(`0x43d61d`), 혼란 대상이면 100.
-// 원작 팝업이 같은 함수를 random=0 으로 부르는지는 끝까지 따라가지 않았다 [추정] — 영상 277s 「손해 27 명중 90%」(조조 Lv3 →
+// 원작 팝업 `0x44261e` 이 같은 함수를 random=0·counter=0 으로 부른다(`0x4427f2`~`0x442838`) [확인]. 범위 공격이어도 커서를 올린 대상 하나의
+// 값만 보인다(함께 맞을 유닛의 피해 표시는 없다). 영상 277s 「손해 27 명중 90%」(조조 Lv3 →
 // 황건적 Lv1)와 비교는 tests/scene/battleUiPreview.test.ts 에서 한다.
 import { physDamage, physHitChance } from '../../battle/combat.js';
 import { computeCombatStats, terrainEffect } from '../../battle/combatStats.js';

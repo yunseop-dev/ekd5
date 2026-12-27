@@ -10,7 +10,7 @@ import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice } from 
 import { personClassId } from '../../town/inventory.js';
 import { buyConfirmText, buyUnitPriceText, shopKeepers } from '../../town/shop.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
-import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, RED, buyRows, sellRows } from '../../town/shopModel.js';
+import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, RED, buyRows, itemRowCompare, sellRows } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
 import type { TownScreenHost } from './host.js';
 import { shopPersonPanel } from './shopPersonPanel.js';
@@ -99,6 +99,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
           drawRight();
         },
         onActivate: (r) => void doBuy(r),
+        compare: itemRowCompare(state, tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools),
       });
       list.setRows(toListRows(host, buyRows(state, tab, roster[personIdx]!)));
     };
@@ -230,7 +231,10 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
       }).setActive(tab);
       const cols = (tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools).map((k) => COLUMNS[k]);
       // 무기 목록 1457 은 298 DLU, 도구 목록 1003 은 188 DLU 폭 [확인].
-      list = listView<ItemRow>(left, dx(7), dy(26), dx(tab === 0 ? 298 : 188), dy(175), cols, { onActivate: (r) => void doSell(r) });
+      list = listView<ItemRow>(left, dx(7), dy(26), dx(tab === 0 ? 298 : 188), dy(175), cols, {
+        onActivate: (r) => void doSell(r),
+        compare: itemRowCompare(state, tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools),
+      });
       list.setRows(toListRows(host, sellRows(state, tab)));
     };
     const drawGold = (): void => {

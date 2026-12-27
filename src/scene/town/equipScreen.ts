@@ -7,7 +7,7 @@ import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi
 import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
 import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
-import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, equipBagRows } from '../../town/shopModel.js';
+import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, equipBagRows, itemRowCompare } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
 import type { TownScreenHost } from './host.js';
 import { equipStatsPanel, facePanel } from './personPanel.js';
@@ -97,6 +97,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     };
 
     const list = listView<ItemRow>(win.body, dx(7), dy(12), dx(224), dy(183), cols, {
+      compare: itemRowCompare(state, LIST_COLUMNS.equipBag),
       onSelect: (r) => {
         preview = r;
         drawRight();

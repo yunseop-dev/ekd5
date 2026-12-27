@@ -18,7 +18,7 @@ const BEAN_POUCH = 0x3e;
 /** 휘두름 그림을 뺀 공격 연출 순서(pixiRenderer.playAttackStrikes 와 같은 뼈대). */
 async function present(r: LogRenderer, s: BattleSession, result: AttackResult): Promise<void> {
   const strikes = async (a: AttackResult): Promise<void> => {
-    for (const st of a.strikes) await presentStrikeResult(r, s, nameOf, a.targetSlot, st);
+    for (const st of a.strikes) await presentStrikeResult(r, s, nameOf, st);
     await presentAttackExp(r, s, nameOf, a);
     if (a.counter) await strikes(a.counter);
   };

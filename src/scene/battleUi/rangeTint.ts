@@ -7,6 +7,7 @@
 //    범위 모드일 때는 같은 칸에 MARK.E5 0xcc0(48×48 빨간 체크 테두리, 색 0x28·0x2b)을 찍는다(0x45440f).
 //  - 전투 팔레트(PMPALET[0] + SPALET[k])에서 0x3c = #0000c3(파랑), 0x5a = #00a500(초록), 0x28 = #ff0000 — 전투마다 같다.
 //    파랑 체크가 흙색 지형과 섞여 영상에서 「보라·남색」으로 보이고(S_01 164s), AI 차례 범위는 초록(S_00 757s).
+import { effectAreaCells } from '../../battle/attackRange.js';
 import type { RGB } from '../../data/gfx.js';
 
 /** 팔레트 번호. */
@@ -21,6 +22,18 @@ export const RANGE_COLOR = {
 
 /** MARK.E5 안 48×48 빨간 체크 테두리(공격 닿는 칸 표시, 범위 모드). */
 export const MARK_ATTACK_FRAME_OFF = 0xcc0;
+
+/** MARK.E5 안 48×48 초록 체크 테두리(대상 고르기 중 커서 칸 둘레의 효과 범위, `0x454594`). */
+export const MARK_AREA_FRAME_OFF = 0x15c0;
+
+/**
+ * 대상을 고르는 동안(공격·적 책략·아군 책략, `0x457491`~`0x4574ef` 가 뷰 +0x61 에 효과 범위 번호를 쓴다) 커서 칸 말고 함께 표시되는 칸
+ * (`0x453ead`): 1 = 십자, 2 = 3×3, 3 = 반경 2 마름모. 그 밖(0·4·5·6)은 커서 칸만 — 직선형·반경 3 은 원작도 보여 주지 않는다.
+ */
+export function cursorAreaCells(pattern: number, x: number, y: number, w: number, h: number): { x: number; y: number }[] {
+  if (pattern < 1 || pattern > 3) return [];
+  return effectAreaCells(pattern, x, y, w, h).filter((c) => c.x !== x || c.y !== y);
+}
 
 export type RangeKind = 'move' | 'aiMove' | 'attack' | 'tactic';
 

@@ -1,18 +1,18 @@
 // 물리 공격 해석(명중·피해·필살·연속 공격·반격·경험치). 근거: formula-notes 0.4/0.6, §1 근거.
-// RNG 호출 순서는 0.4 끝 문단과 정확히 같아야 한다: 대상별(①명중 ②분산) → (대상0만, HP>0 이면 항상)③필살
-// → (필살이면) ④대사 Rand_Percent(25)[+대사고르기 Rand_Below(3)] → (특정 병과만)⑤흙/나무인형·곰부대
-// 상태이상 → ⑥연속공격(선공 1타째만). 반격은 TryCounter 가 같은 Attack_Execute 를 그대로 재귀 호출해
-// 같은 순서를 반복한다.
+// RNG 호출 순서는 0.4 끝 문단과 정확히 같아야 한다: 타격마다 대상 순서대로(①명중 ②분산, 대상0만 HP>0 이면 ③필살) — 여기까지
+// 모든 대상을 먼저 계산(`0x406163`) → (필살이면) ④대사 Rand_Percent(25)[+대사고르기 Rand_Below(3)](`0x405aa4`) → 대상 순서대로
+// (특정 병과만)⑤흙/나무인형·곰부대 상태이상(`0x405be9`) → ⑥연속공격(선공 1타째만, `0x4064e1` — 대상이 쓰러졌어도 굴리고, 걸리면
+// 쓰러진 대상을 한 번 더 친다). 반격은 TryCounter 가 같은 Attack_Execute 를 그대로 재귀 호출해 같은 순서를 반복한다.
 import type { Class, Item, MoveRow } from '../data/master.js';
 import type { BattleSession } from './session.js';
-import { attackCells } from './attackRange.js';
+import { attackCells, attackEffectArea, effectAreaCells } from './attackRange.js';
 import { hasOwnCritLine } from './critLine.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { physAttackExp, physArmorExp, physWeaponExp, addExp } from './exp.js';
 import { familyOf, isRangedFamily } from './family.js';
 import { type Equipment, addItemExp, equipEffectValue, hasEquipEffect, healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
-import { Ailment, type BattleUnit, NO_PERSON } from './types.js';
+import { Ailment, type BattleUnit, NO_PERSON, isAllySide } from './types.js';
 
 /** sat(a−b)(0x481fe0): a<b ? 0 : a-b. */
 const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
@@ -159,6 +159,13 @@ export function doubleChance(attackerAgi: number, targetAgi: number): number {
 }
 
 export interface StrikeResult {
+  /** 이 결과의 대상. */
+  targetSlot: number;
+  /**
+   * 범위 공격(병과 16·17·43, 장비 0x2B)에서 첫 대상과 함께 맞은 대상들(목록 +0x10 의 1번부터, 같은 순서). 첫 대상 하나에만
+   * 필살 굴림이 있어 여기 든 것의 critical 은 늘 false 이고, others 는 빈 목록이다.
+   */
+  others: StrikeResult[];
   /** 명중 판정 결과(HitChance 통과 여부). weapon/armor 경험치가 이 값을 쓴다. */
   hit: boolean;
   critical: boolean;
@@ -267,14 +274,17 @@ export function growthSnapshot(u: BattleUnit): GrowthSnapshot {
 export interface AttackResult {
   attackerSlot: number;
   targetSlot: number;
+  /** 타격(최대 2번)마다 첫 대상의 결과. 함께 맞은 대상은 StrikeResult.others. */
   strikes: StrikeResult[];
+  /** 공격 효과 범위 번호가 0 이 아닌가(+0x424, `0x405bef`) — 함께 맞은 대상이 없어도 결과 창을 8틱 대신 4틱만 둔다(`0x452e79`). */
+  area: boolean;
   /** 두 번째 타격까지 나갔는가(연속 공격 성공). */
   doubleAttack: boolean;
   /** 이 공격으로 공격자(플레이어 부대일 때만)가 받은 경험치. */
   attackerExp: number;
-  /** 공격자 무기 경험치(무기 보정 능력치가 공격일 때만 0 초과). */
+  /** 공격자 무기 경험치(무기 보정 능력치가 공격일 때만 0 초과). 타격·대상별로 구한 값의 최댓값 하나(+0x42c, `0x406478`~`0x4064b3`). */
   weaponExp: number;
-  /** 대상(플레이어 부대일 때만) 방어구 경험치. */
+  /** 첫 대상(플레이어 부대일 때만) 방어구 경험치 — 타격마다 쓰므로 합. */
   armorExp: number;
   attackerLevelUps: number;
   /**
@@ -333,129 +343,172 @@ function isPlayerArmy(u: BattleUnit): boolean {
   return u.faction === 0;
 }
 
+/**
+ * 이번 공격이 때리는 유닛 목록(Attack_Setup `0x40655c` → `0x4386ce` → `0x437ea6`, 모드 0). 첫 대상, 그 다음 효과 범위
+ * (attackEffectArea)를 첫 대상 칸 중심으로 펼친 칸의 유닛 가운데 **공격자와 다른 편**만(`0x437f56`) — 같은 편은 맞지 않는다.
+ * 직선형(43번 병과·사모)의 방향은 공격자 칸 → 첫 대상 칸. 목록은 공격 한 번에 한 번만 만든다(연속 공격 2타째도 같은 목록).
+ */
+export function attackTargets(session: BattleSession, attackerSlot: number, targetSlot: number): number[] {
+  const g = session.grid;
+  const attacker = session.units[attackerSlot]!;
+  const target = session.units[targetSlot]!;
+  const area = attackEffectArea(attacker.classId, computeCombatStats(attacker, session.getClasses(), session.getItems()).equipment);
+  if (area === 0 || !g) return [targetSlot];
+  const out = [targetSlot];
+  for (const c of effectAreaCells(area, target.x, target.y, g.w, g.h, attacker)) {
+    const u = session.unitAt(c.x, c.y);
+    if (u && u.slot !== targetSlot && isAllySide(u.slot) !== isAllySide(attackerSlot)) out.push(u.slot);
+  }
+  return out;
+}
+
+/** CalcPhysical(`0x406163`)이 대상 하나에 대해 구한 값. HP/MP 를 쓰기 전이다. */
+interface StrikeCalc {
+  target: BattleUnit;
+  targetEquip: Equipment;
+  hit: boolean;
+  critical: boolean;
+  damage: number;
+  mpDamage: number;
+  armorExp: number;
+}
+
 function resolveAttackInternal(session: BattleSession, attackerSlot: number, targetSlot: number, rng: Rng, counterDepth: number): AttackResult {
   const m = masterOf(session);
   const attacker = session.units[attackerSlot]!;
   const target = session.units[targetSlot]!;
   const isCounter = counterDepth > 0;
+  const targets = attackTargets(session, attackerSlot, targetSlot).map((slot) => session.units[slot]!);
+  const area = attackEffectArea(attacker.classId, statsOf(attacker, m).equipment) !== 0;
+  const gainsExp = isPlayerArmy(attacker);
 
   const strikes: StrikeResult[] = [];
   let doubleAttack = false;
-  let weaponExpTotal = 0;
-  let armorExpTotal = 0;
+  // 경험치 둘 다 타격·대상마다 구해 **최댓값 하나만** 남긴다(+0x428·+0x42c, `0x406439`~`0x4064b3`).
+  let attackerExp = 0;
+  let weaponExp = 0;
 
-  for (let hit = 0; hit < 2; hit++) {
-    const attackerStats = statsOf(attacker, m);
-    const targetStats = statsOf(target, m);
-    const targetConfused = (target.ailments & Ailment.Confusion) !== 0;
+  /** CalcPhysical(`0x406163`) 한 대상분. */
+  const calc = (t: BattleUnit, index: number, hit: number, attackerStats: CombatStats): StrikeCalc => {
+    const ts = statsOf(t, m);
     // 혼란 대상이면 명중 100%(formula-notes 0.4). 단 간접 방어(0x38) 0% 가 먼저다 — physHitChance 참고.
-    const terrA = terrainEffAt(session, attacker, m);
-    const terrT = terrainEffAt(session, target, m);
     const phys = physDamage(
-      { level: attacker.level, classId: attacker.classId, stats: attackerStats, terrainEff: terrA },
-      { hp: target.hp, classId: target.classId, stats: targetStats, terrainEff: terrT, confused: targetConfused },
+      { level: attacker.level, classId: attacker.classId, stats: attackerStats, terrainEff: terrainEffAt(session, attacker, m) },
+      { hp: t.hp, classId: t.classId, stats: ts, terrainEff: terrainEffAt(session, t, m), confused: (t.ailments & Ailment.Confusion) !== 0 },
       rng,
       true,
       isCounter,
     );
     let damage = phys.value;
     let critical = false;
-    let critLinePick: number | null = null;
-    if (hit === 0 && target.hp > 0) {
-      const alwaysCrit = hasEquipEffect(0x29, attackerStats.equipment);
-      const chance = critChance({ mor: attackerStats.mor, alwaysCrit }, { mor: targetStats.mor });
+    // 필살 굴림(`0x406234`~`0x4062cd`)은 **첫 대상**(목록 0번)이고 HP 가 남았을 때만. 몇 번째 타격인지는 보지 않는다 — 연속 공격
+    // 2타째도 굴린다(+0x604 는 `0x406548` 이 타격 사이에 지운다). 예전에는 1타째에만 굴렸다.
+    if (index === 0 && t.hp > 0) {
+      const chance = critChance({ mor: attackerStats.mor, alwaysCrit: hasEquipEffect(0x29, attackerStats.equipment) }, { mor: ts.mor });
       if (rng.percent(chance)) {
         critical = true;
-        damage = hasEquipEffect(0x39, targetStats.equipment) ? 0 : Math.floor((damage * 3) / 2);
-        // 대사 연출(RNG ④, 승패에는 영향 없음): Rand_Percent(25) → 재생되면 대사 고르기 Rand_Below(3).
-        // 고유 대사 장수(표 `0x495248`)는 `0x40c4b2` 가 표에서 바로 고르므로 Rand_Below(3) 를 부르지 않는다.
-        if (rng.percent(25)) critLinePick = hasOwnCritLine(attacker.personId) ? -1 : rng.below(3);
+        damage = hasEquipEffect(0x39, ts.equipment) ? 0 : Math.floor((damage * 3) / 2);
       }
     }
-    if (hit === 1 && hasEquipEffect(0x3a, targetStats.equipment)) damage = 0;
+    if (hit === 1 && hasEquipEffect(0x3a, ts.equipment)) damage = 0;
     let mpDamage = 0;
-    if (hasEquipEffect(0x3c, targetStats.equipment) && target.mp > 0) {
-      mpDamage = Math.min(target.mp, damage);
+    if (hasEquipEffect(0x3c, ts.equipment) && t.mp > 0) {
+      mpDamage = Math.min(t.mp, damage);
       damage = 0;
     } else {
-      damage = Math.min(target.hp, damage);
+      damage = Math.min(t.hp, damage);
     }
-    const targetHpBefore = target.hp;
-    const targetMpBefore = target.mp;
-    const applied = applyStrikeToTarget(attacker, attackerStats.equipment, target, { damage, mpDamage }, rng);
-
-    const targetHpAfter = target.hp;
-    // 두 경험치 모두 「맞음」 = HP 또는 MP 피해가 0 이 아님(`0x403d79`·`0x403e66`) — 필살 방어처럼 명중했어도 피해가 0 이면 1 이다.
+    // 두 장비 경험치 모두 「맞음」 = HP 또는 MP 피해가 0 이 아님(`0x403d79`·`0x403e66`) — 필살 방어처럼 명중했어도 피해가 0 이면 1 이다.
     const effective = damage > 0 || mpDamage > 0;
-    // 무기 경험치(0x403cdd): 공격자가 플레이어 부대(+0x600)이고 무기 보정 능력치가 공격(종류 ≤ 9)일 때만 — 타격마다 명중3(La>Lt면2)/빗나감1.
-    const weapon = attackerStats.equipment.weapon;
-    if (isPlayerArmy(attacker) && weapon && weapon.item.type <= 9) {
-      weaponExpTotal += Math.floor((physWeaponExp(attacker.level, target.level, effective) * attackerStats.expMult) / 10);
+    if (gainsExp) {
+      // 인물 경험치(`0x403afb`): 피해 ≥ 지금 HP 이면 「쓰러뜨림」.
+      const isEnemyLeader = session.setup.enemyLeader !== null && t.personId === session.setup.enemyLeader;
+      attackerExp = Math.max(attackerExp, Math.floor((physAttackExp(attacker.level, t.level, damage >= t.hp, isEnemyLeader) * attackerStats.expMult) / 10));
+      // 무기 경험치(`0x403cdd`): 무기 보정 능력치가 공격(종류 ≤ 9)일 때만 — 맞힘 3(La>Lt면2)/못 맞힘 1.
+      const weapon = attackerStats.equipment.weapon;
+      if (weapon && weapon.item.type <= 9) weaponExp = Math.max(weaponExp, Math.floor((physWeaponExp(attacker.level, t.level, effective) * attackerStats.expMult) / 10));
     }
-    // 방어구 경험치(0x403de5): 맞은 쪽이 플레이어 부대일 때만 — 타격마다 맞으면4(La<Lt면3)/빗나가면1, × 경험치 배율/10.
-    // 원작은 타격마다 바로 쓴다(`0x405be9` → `0x4086c6(1, …)`) — 오른 방어구 레벨은 연속 공격 둘째 타격부터 적용된다.
-    const armorExp = isPlayerArmy(target) ? Math.floor((physArmorExp(attacker.level, target.level, effective) * targetStats.expMult) / 10) : 0;
-    armorExpTotal += armorExp;
-    const armorExpBefore = target.equip.armorExp;
-    const armorLevelUp = addItemExpToUnit(target, 'armor', m.items, armorExp);
-    const beanHeal = applyAutoBean(session, target, targetStats.equipment, damage);
-    strikes.push({
-      hit: phys.hit,
-      critical,
+    // 방어구 경험치(`0x403de5`): 맞은 쪽이 플레이어 부대일 때만 — 타격마다 맞으면4(La<Lt면3)/빗나가면1, × 경험치 배율/10.
+    const armorExp = isPlayerArmy(t) ? Math.floor((physArmorExp(attacker.level, t.level, effective) * ts.expMult) / 10) : 0;
+    return { target: t, targetEquip: ts.equipment, hit: phys.hit, critical, damage, mpDamage, armorExp };
+  };
+
+  /** ApplyResults(`0x405be9`) 한 대상분: 상태이상 → HP/MP → 방어구 경험치(`0x4086c6(1, …)`, 오른 레벨은 다음 타격부터) → 자동 콩. */
+  const apply = (c: StrikeCalc, attackerEquip: Equipment, critLinePick: number | null): StrikeResult => {
+    const t = c.target;
+    const targetHpBefore = t.hp;
+    const targetMpBefore = t.mp;
+    const applied = applyStrikeToTarget(attacker, attackerEquip, t, c, rng);
+    const targetHpAfter = t.hp;
+    const armorExpBefore = t.equip.armorExp;
+    const armorLevelUp = addItemExpToUnit(t, 'armor', m.items, c.armorExp);
+    const beanHeal = applyAutoBean(session, t, c.targetEquip, c.damage);
+    return {
+      targetSlot: t.slot,
+      others: [],
+      hit: c.hit,
+      critical: c.critical,
       critLinePick,
-      damage,
-      mpDamage,
+      damage: c.damage,
+      mpDamage: c.mpDamage,
       ailmentsApplied: applied.ailmentsApplied,
       killed: applied.killed,
       targetHpBefore,
       targetMpBefore,
       targetHpAfter,
-      targetMpAfter: target.mp,
-      armorExp,
+      targetMpAfter: t.mp,
+      armorExp: c.armorExp,
       armorLevelUp,
-      armorItemExp: armorExp > 0 ? { before: armorExpBefore, after: target.equip.armorExp } : null,
+      armorItemExp: c.armorExp > 0 ? { before: armorExpBefore, after: t.equip.armorExp } : null,
       beanHeal,
-    });
+    };
+  };
 
-    if (applied.killed) break;
-    if (hit === 0) {
-      doubleAttack = doubleCheck(hit, counterDepth, attackerStats.agi, targetStats.agi, rng);
-      if (!doubleAttack) break;
-    } else break;
+  for (let hit = 0; hit < 2; hit++) {
+    const attackerStats = statsOf(attacker, m);
+    const calcs = targets.map((t, i) => calc(t, i, hit, attackerStats));
+    let critLinePick: number | null = null;
+    // 대사 연출(RNG ④, 승패에는 영향 없음): Rand_Percent(25) → 재생되면 대사 고르기 Rand_Below(3).
+    // 고유 대사 장수(표 `0x495248`)는 `0x40c4b2` 가 표에서 바로 고르므로 Rand_Below(3) 를 부르지 않는다.
+    if (calcs[0]!.critical && rng.percent(25)) critLinePick = hasOwnCritLine(attacker.personId) ? -1 : rng.below(3);
+    const [first, ...others] = calcs.map((c, i) => apply(c, attackerStats.equipment, i === 0 ? critLinePick : null));
+    first!.others = others;
+    strikes.push(first!);
+    // DoubleCheck(`0x4064e1`): 첫 대상이 쓰러졌는지 보지 않는다. 굴림이 걸리면 HP 0 인 대상에게 한 번 더 휘두른다 — 공격 그림
+    // (`0x40517d`·`0x4053e6`)과 함께 맞는 대상 그림(`0x404618`)에 HP 0 갈래가 따로 있다(서 있는 그림 + SE07, 피해 0).
+    if (hit === 1 || !doubleCheck(hit, counterDepth, attackerStats.agi, statsOf(target, m).agi, rng)) break;
+    doubleAttack = true;
   }
 
-  // Attack_GiveExp(0x405fcc): 공격자가 플레이어 부대일 때만(대상이 여럿이면 최댓값 — 여기선 대상 1명).
-  let attackerExp = 0;
+  // Attack_GiveExp(0x405fcc): 공격자가 플레이어 부대일 때만. 인물 → 무기 순서.
   let attackerLevelUps = 0;
   let attackerGrowth: AttackResult['attackerGrowth'] = null;
   const targetKilled = target.hp <= 0;
-  if (isPlayerArmy(attacker) && attacker.personId !== NO_PERSON) {
-    const isEnemyLeader = session.setup.enemyLeader !== null && target.personId === session.setup.enemyLeader;
-    attackerExp = physAttackExp(attacker.level, target.level, targetKilled, isEnemyLeader);
-    const equip = statsOf(attacker, m).equipment;
-    attackerExp = Math.floor((attackerExp * Math.max(equipEffectValue(0x1f, equip) ?? 10, 10)) / 10);
+  if (gainsExp && attacker.personId !== NO_PERSON) {
     const before = growthSnapshot(attacker);
     attackerLevelUps = addExp(attacker, attackerExp);
     if (attackerLevelUps > 0) session.refreshMaxHpMp(attacker);
     attackerGrowth = { before, after: growthSnapshot(attacker) };
-  }
+  } else attackerExp = 0;
   const weaponExpBefore = attacker.equip.weaponExp;
-  const weaponLevelUp = addItemExpToUnit(attacker, 'weapon', m.items, weaponExpTotal);
+  const weaponLevelUp = addItemExpToUnit(attacker, 'weapon', m.items, weaponExp);
 
+  // 반격은 첫 대상만 한다(`0x4066fa` 의 D = 목록 0번). 반격도 같은 Attack_Execute 라 반격하는 쪽의 효과 범위가 그대로 걸린다.
   const counter = targetKilled ? null : tryCounter(session, attackerSlot, targetSlot, counterDepth, rng, m);
 
   return {
     attackerSlot,
     targetSlot,
     strikes,
+    area,
     doubleAttack,
     attackerExp,
-    weaponExp: weaponExpTotal,
-    armorExp: armorExpTotal,
+    weaponExp,
+    armorExp: strikes.reduce((sum, st) => sum + st.armorExp, 0),
     attackerLevelUps,
     attackerGrowth,
     weaponLevelUp,
-    weaponItemExp: weaponExpTotal > 0 ? { before: weaponExpBefore, after: attacker.equip.weaponExp } : null,
+    weaponItemExp: weaponExp > 0 ? { before: weaponExpBefore, after: attacker.equip.weaponExp } : null,
     targetKilled,
     counter,
   };

@@ -29,7 +29,10 @@ export interface TacticTargetEffect {
   ailmentsCleared: boolean;
   buffChanges: { index: number; newLevel: number }[];
   killed: boolean;
-  /** 팔진도(38)·현무(66)가 이 대상에게 뽑은 효과 종류(+0x255+i). 그 밖의 책략은 없다(책략 하나의 종류를 그대로 쓴다). */
+  /**
+   * 이 대상의 효과 종류 바이트(+0x255+i)를 따로 정하는 책략만: 팔진도(38)·현무(66)는 대상마다 뽑은 종류, 33~36 은 상태이상 명중이면
+   * 종류·빗나가면 0(피해와 따로 굴린다). 그 밖의 책략은 없다(책략 하나의 종류를 그대로 쓴다).
+   */
   kind?: number;
   /** 피해 뒤 자동 콩(0x3E, `0x4252f9`~`0x4253d6`)이 회복한 HP. */
   beanHeal: number;
@@ -69,7 +72,8 @@ export interface TacticCastResult {
 const HEAL_HP_IDS = new Set([39, 40, 41, 42, 43, 67]);
 const HEAL_MP_IDS = new Set([44, 45]);
 const STATUS_ONLY_IDS = new Set([31, 32, 37]); // 혼란(허보·유언)·금책(봉책): 피해 없음
-const STATUS_WITH_DAMAGE_IDS = new Set([33, 34, 35, 36]); // 독연·독무(독) / 포박·주박(부동): 피해 + 생존 시 상태이상
+/** 독연·독무(독) / 포박·주박(부동): 피해 + 생존 시 상태이상. 값 = 효과 종류 바이트(this+0x254). */
+const STATUS_WITH_DAMAGE_KINDS: Readonly<Record<number, number>> = { 33: 0x70, 34: 0x70, 35: 0x72, 36: 0x72 };
 const CLEAR_AILMENT_IDS = new Set([46, 47]); // 각성·대각성(백호 67 은 회복 뒤에 따로)
 const WEATHER_IDS = new Set([58, 59, 60]);
 
@@ -208,8 +212,11 @@ export function resolveTacticCast(
       eff.hit = true;
       if (kind === 0x40) damage(tacticId);
       else if (kind === 0x70) {
-        const alive = tacticId === 66 || (damage(33) && target.hp > 0);
-        if (alive) {
+        // 팔진도의 독 갈래(`0x426710`)는 독연(33) 피해를 굴리되 종류 0x70 은 명중과 상관없이 쓴다 — 결과 적용(`0x424eaa`)은 피해가 남은
+        // HP 보다 작기만 하면 독을 건다. 그래서 피해가 빗나가도(0) 독에 걸리고, 쓰러졌을 때만 걸리지 않는다.
+        if (tacticId === 38) damage(33);
+        eff.hit = true;
+        if (target.hp > 0) {
           target.ailments |= Ailment.Poison;
           eff.ailmentApplied = Ailment.Poison;
         }
@@ -254,13 +261,18 @@ export function resolveTacticCast(
         }
         gainExp(target, 'other');
       } else {
-        if (damage(tacticId)) {
-          if (STATUS_WITH_DAMAGE_IDS.has(tacticId) && target.hp > 0) {
-            const ail = statusAilmentFor(tacticId);
-            if (ail !== null) {
-              target.ailments |= ail;
-              eff.ailmentApplied = ail;
-            }
+        // 33~36 은 상태이상 처리기 `0x425be1` 을 탄다: 상태이상 명중(`0x425cd5` → `0x43d5c0`)을 먼저 굴리고, 피해(`0x425d4b` → `0x43e0ba`)가
+        // 같은 확률을 **다시** 굴린다. 넷 다 나올 수 있다(둘 다·상태이상만·피해만·둘 다 빗나감).
+        const kind = STATUS_WITH_DAMAGE_KINDS[tacticId];
+        const statusHit = kind !== undefined && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly));
+        damage(tacticId);
+        if (kind !== undefined) {
+          eff.kind = statusHit ? kind : 0;
+          eff.hit ||= statusHit;
+          const ail = statusAilmentFor(tacticId);
+          if (statusHit && target.hp > 0 && ail !== null) {
+            target.ailments |= ail;
+            eff.ailmentApplied = ail;
           }
         }
         gainExp(target, eff.killed ? 'hpDamageKill' : 'hpDamageNonKill');

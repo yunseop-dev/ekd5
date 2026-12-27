@@ -6,7 +6,7 @@
 //  - 282: 131×191 DLU, 위에 이름(1002)·「MP」(1485)·MP 막대(1380), 리스트 뷰(1313) 열 「책략명/효과/MP」, 「취소」(80,176,50,14).
 //    영상 753.5s: 「조조 MP [33/33]」, 「선풍 | 공격 (바람) | 6」. 실제 창 높이는 줄 수에 맞춰 줄어든다(영상 창이 191 DLU 보다 낮다) [추정].
 //  - 효과 글자: 효과 이름 표(0x93d1c~ 문자열 열, 효능 59개 뒤) 59+효과 종류(0~27) [확인: 문자열 덤프 — 「공격 (불)」…「이동 상승」 28개].
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
+import { Container, Graphics, Sprite, type Text, type Texture } from 'pixi.js';
 import { C, label, patternFill, raised, sunken } from '../town/winKit.js';
 
 export const TACTIC_EFFECT_NAMES = [
@@ -19,7 +19,7 @@ export function tacticEffectName(effectType: number): string {
   return TACTIC_EFFECT_NAMES[effectType] ?? '';
 }
 
-export type MenuChild = Container & { onClick?: () => void; menuW?: number; menuH?: number; labelText?: string };
+export type MenuChild = Container & { onClick?: () => void; onHover?: (on: boolean) => void; menuW?: number; menuH?: number; labelText?: string };
 
 /** 행동 메뉴 단추 줄(px, 대화상자 279 좌표 × 1.5). */
 export const ACTION_MENU_ROWS: readonly { key: 'attack' | 'tactic' | 'item' | 'wait' | 'cancel'; label: string; y: number; icon: number | null }[] = [
@@ -37,6 +37,8 @@ export interface MenuArt {
   stone: Texture | null;
   marble: Texture | null;
   cmdIcon(index: number, disabled: boolean): Texture | null;
+  /** MP 막대 무늬(책략 창). */
+  barTile?(kind: 'spent' | 'left'): Texture | null;
 }
 
 function stoneBase(stone: Texture | null, w: number, h: number): Container {
@@ -82,10 +84,19 @@ export function buildActionMenu(art: MenuArt, handlers: Record<'attack' | 'tacti
   });
 }
 
+/** MP 막대의 안쪽 너비(`0x463742`~`0x4637ff`, 정수 나눗셈): now = 지금 MP, left = 쓴 뒤 남을 MP. */
+export function mpBarWidths(mp: number, maxMp: number, cost: number, w: number): { now: number; left: number } {
+  if (maxMp <= 0 || mp <= 0) return { now: 0, left: 0 };
+  const now = Math.trunc((w * Math.min(mp, maxMp)) / maxMp);
+  return { now, left: Math.trunc((now * Math.max(0, mp - cost)) / mp) };
+}
+
 export interface TableRow {
   cells: string[];
   icon?: Texture | null;
   onClick: (() => void) | null;
+  /** 이 줄에 마우스를 올린 동안 위쪽 MP 막대에 미리 뺄 양(고를 수 있는 줄만, `0x46835c`). */
+  previewCost?: number;
   /** 못 고르는 줄에서 열마다 다른 글자색(없으면 회색). */
   disabledColors?: Readonly<Record<number, number>>;
 }
@@ -98,7 +109,7 @@ export interface TableColumn {
 
 /**
  * 책략·도구 목록 창(282/242 근사): 무늬 바탕 + (머리 줄) + 리스트 뷰 + 취소. 첫 자식은 바탕(클릭 없음), 나머지 줄·취소는 onClick.
- * header 가 있으면 맨 위에 「이름 MP [막대 n/m]」.
+ * header 가 있으면 맨 위에 「이름 MP [막대 n/m]」. onColumn 이 있으면 머리 줄을 눌러 정렬한다(town/listSort.ts).
  */
 export function buildTableWindow(
   art: MenuArt,
@@ -107,6 +118,7 @@ export function buildTableWindow(
   rows: TableRow[],
   onCancel: () => void,
   header: { name: string; mp: number; maxMp: number } | null,
+  onColumn?: (column: number) => void,
 ): { children: MenuChild[]; w: number; h: number } {
   const ROW = 17;
   const top = header ? 20 : 3;
@@ -116,15 +128,35 @@ export function buildTableWindow(
   bg.addChild(raised(new Graphics(), 0, 0, w, h));
   // raised() 가 바탕을 단색으로 칠하므로 테두리 안쪽에 무늬를 다시 깐다.
   patternFill(bg, 2, 2, w - 4, h - 4, art.marble);
+  let showCost: (cost: number) => void = () => undefined;
   if (header) {
     bg.addChild(label(header.name, 6, 4));
     bg.addChild(label('MP', w - 112, 4));
     const bx = w - 92;
-    const g = new Graphics();
-    sunken(g, bx, 4, 86, 13, 0x404040);
-    const ratio = header.maxMp > 0 ? Math.max(0, Math.min(1, header.mp / header.maxMp)) : 0;
-    if (ratio > 0) g.rect(bx + 1, 5, Math.round(84 * ratio), 11).fill(0xe0d020);
-    bg.addChild(g, label(`${String(header.mp).padStart(3, ' ')}/${String(header.maxMp).padStart(3, ' ')}`, bx, 4, { align: 'center', w: 86, size: 11 }));
+    bg.addChild(sunken(new Graphics(), bx, 4, 86, 13, 0x404040));
+    const fill = new Container();
+    const clip = new Graphics();
+    bg.addChild(fill);
+    // 막대(`0x46342f` 종류 9): 지금 MP 만큼 빨간 무늬를 깔고 그 위에 「지금 − 올린 줄의 소비 MP」 만큼 노란 무늬를 덮는다. 글자는 지금/최대 그대로.
+    showCost = (cost) => {
+      for (const c of fill.removeChildren()) c.destroy({ children: true });
+      const bar = mpBarWidths(header.mp, header.maxMp, cost, 84);
+      const put = (x: number, bw: number, kind: 'spent' | 'left'): void => {
+        const t = art.barTile?.(kind);
+        if (t) patternFill(fill, x, 5, bw, 11, t);
+        else fill.addChild(new Graphics().rect(x, 5, bw, 11).fill(kind === 'left' ? 0xe0d020 : 0xc03020));
+      };
+      if (bar.now > bar.left) put(bx + 1, bar.now, 'spent');
+      if (bar.left > 0) put(bx + 1, bar.left, 'left');
+      clip.clear().rect(bx + 1, 4, bar.left, 13).fill(0xffffff);
+    };
+    // 글자는 남는 막대 위에서 파랑, 그 밖에서 노랑(`0x4635d0` 0x02ff0000·`0x4635e1` 0x0200ffff 를 영역별로 잘라 찍는다).
+    const text = `${String(header.mp).padStart(3, ' ')}/${String(header.maxMp).padStart(3, ' ')}`;
+    const mpText = (color: number): Text => label(text, bx, 4, { align: 'center', w: 86, size: 11, color });
+    const onFill = mpText(0x0000ff);
+    onFill.mask = clip;
+    bg.addChild(mpText(0xffff00), clip, onFill);
+    showCost(0);
   }
   const lx = 3;
   const lw = w - 6;
@@ -132,14 +164,23 @@ export function buildTableWindow(
   sunken(frame, lx, top, lw, listH);
   frame.rect(lx + 1, top + 1, lw - 2, listH - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
   bg.addChild(frame);
+  const out: MenuChild[] = [bg];
   let cx = lx + 2;
-  for (const col of columns) {
+  for (const [ci, col] of columns.entries()) {
     bg.addChild(raised(new Graphics(), cx, top + 2, col.width, 17));
     bg.addChild(label(col.title, cx + 3, top + 4, { align: col.align === 'right' ? 'right' : col.align === 'center' ? 'center' : 'left', w: col.width - 6 }));
+    if (onColumn) {
+      const head: MenuChild = new Container();
+      head.position.set(cx, top + 2);
+      head.menuW = col.width;
+      head.menuH = 17;
+      head.labelText = `[${col.title}]`;
+      head.onClick = () => onColumn(ci);
+      out.push(head);
+    }
     cx += col.width;
   }
   if (cx < lx + lw - 2) bg.addChild(raised(new Graphics(), cx, top + 2, lx + lw - 2 - cx, 17));
-  const out: MenuChild[] = [bg];
   rows.forEach((r, i) => {
     const row: MenuChild = new Container();
     row.position.set(lx + 2, top + 2 + 17 + i * ROW);
@@ -164,6 +205,8 @@ export function buildTableWindow(
     row.menuH = ROW;
     row.labelText = r.cells[0] ?? '';
     if (r.onClick) row.onClick = r.onClick;
+    const cost = r.onClick ? (r.previewCost ?? 0) : 0;
+    if (header) row.onHover = (on) => showCost(on ? cost : 0);
     out.push(row);
   });
   // 취소는 Win32 누름 단추 모양.
