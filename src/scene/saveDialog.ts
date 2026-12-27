@@ -2,7 +2,7 @@
 // 목록은 열 머리 없는 리스트 뷰(No·Lv·설명), 아이콘은 그룹 아이콘 137(금색 새). 영상 366 s·1243~1248 s 와 대조했다.
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { EMPTY_SLOT_TEXT, SAVED_TEXT, loadConfirmText, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
-import { C, DLU_X, button, dx, dy, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
+import { C, DLU_X, DLU_Y, button, dx, dy, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
 
 export interface SaveRow {
   level: number | null;
@@ -26,6 +26,8 @@ export interface MessageBoxOptions {
   text: string;
   buttons: string[];
   icon: Texture | null;
+  /** 글 맞춤(원작은 `0x476d79` 셋째 인자로 고른다). 기본 가운데. */
+  align?: 'left' | 'center';
 }
 
 export interface MessageBox {
@@ -35,18 +37,23 @@ export interface MessageBox {
   answer: Promise<number>;
 }
 
-/** 아이콘 + 가운데 맞춘 글 + 단추. 첫 단추가 기본 단추(검은 테두리). answer = 누른 단추 번호. */
+/**
+ * 아이콘 + 글 + 단추. 첫 단추가 기본 단추(검은 테두리). answer = 누른 단추 번호. 글이 글 칸보다 높으면 그만큼 창이 길어지고 단추도
+ * 내려간다(`0x4714xx`~`0x4717c6`).
+ */
 export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
   const lines = o.text.split('\n');
   const textW = Math.max(...lines.map(textWidth));
+  const extraH = Math.max(0, 12 + lines.length * 15 + 5 - dy(36));
+  const buttonY = dy(36) + extraH;
   const w = Math.max(o.buttons.length > 1 ? dx(121) : dx(63), 48 + textW + 18);
-  const win = makeWindow(stage, o.title, w / DLU_X, 57, 640, 480, { veilAlpha: 0 });
+  const win = makeWindow(stage, o.title, w / DLU_X, 57 + extraH / DLU_Y, 640, 480, { veilAlpha: 0 });
   if (o.icon) {
     const icon = new Sprite(o.icon);
     icon.position.set(dx(7), dy(7));
     win.body.addChild(icon);
   }
-  lines.forEach((l, i) => win.body.addChild(label(l, 48, 12 + i * 15, { align: 'center', w: win.w - 48 - 12 })));
+  lines.forEach((l, i) => win.body.addChild(label(l, 48, 12 + i * 15, o.align === 'left' ? {} : { align: 'center', w: win.w - 48 - 12 })));
   let resolve!: (i: number) => void;
   const answer = new Promise<number>((r) => (resolve = r));
   const gap = 20;
@@ -59,8 +66,8 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
   const accepts = openGuard();
   o.buttons.forEach((text, i) => {
     const x = Math.round((win.w - total) / 2) + i * (BUTTON_W + gap);
-    button(win.body, x, dy(36), BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
-    if (i === 0) win.body.addChild(new Graphics().rect(x - 1, dy(36) - 1, BUTTON_W + 2, BUTTON_H + 2).stroke({ color: C.dark, width: 1, alignment: 0 }));
+    button(win.body, x, buttonY, BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
+    if (i === 0) win.body.addChild(new Graphics().rect(x - 1, buttonY - 1, BUTTON_W + 2, BUTTON_H + 2).stroke({ color: C.dark, width: 1, alignment: 0 }));
   });
   return { root: win.root, choose, answer };
 }

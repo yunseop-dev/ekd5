@@ -66,7 +66,7 @@ describe('MinimapView 열기·불러오기', () => {
   /** 전투 중 저장 → 불러오기를 PixiRenderer 의 capture/restore 그대로 태운다(Pixi Application 없이 필요한 필드만). */
   const saveAndLoad = (minimap: MinimapView, loaded: MinimapView, autoMinimap: boolean, legacy?: object): BattleViewState => {
     const fake = (m: MinimapView) => ({
-      minimap: m, battleScroll: { x: 48, y: 96 }, personGfxOverride: new Map(), bgmTrackNo: -1, lastConditionsText: '',
+      minimap: m, battleScroll: { x: 48, y: 96 }, personGfxOverride: new Map(), bgmTrackNo: -1, conditionsText: '',
       townLabelLeft: '', townLabelRight: '', sceneLabels: () => ({ left: '', right: '' }), updateBattleHud: () => {},
     });
     const captured = PixiRenderer.prototype.captureBattleView.call(fake(minimap) as unknown as PixiRenderer);

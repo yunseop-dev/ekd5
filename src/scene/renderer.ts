@@ -68,8 +68,21 @@ export interface BattleViewState {
   bgm: number;
   /** 위 띠 장 제목·장소(다음 저장의 설명 줄에 쓴다). */
   labels: { left: string; right: string };
-  /** 마지막 SHOW_CONDITIONS_WND(0x1a) 문구(정보 > 승리 조건). 이 필드가 없는 옛 저장은 executor 가 스크립트에서 되찾는다. */
+  /**
+   * 정보 > 승리 조건에 뜨는 글(BATTLE_CONDITIONS 0x19, 「승리조건 1. … 패배조건 1. …」). 없거나 예전처럼 0x1a 의 짧은 글이 담긴
+   * 옛 저장은 executor 가 스크립트에서 되찾는다.
+   */
   conditions?: string;
+}
+
+/** 마을 저장에 함께 담는 화면 상태(vm/townSnapshot.ts). */
+export interface TownViewState {
+  /** 마지막 SCENE_SETUP 인자(모드, 값 4개). */
+  scene: { mode: number; vals: [number, number, number, number] };
+  actors: { id: number; x: number; y: number; dir: number; pose: number }[];
+  personGfx: [number, number][];
+  bgm: number;
+  labels: { left: string; right: string };
 }
 
 /**
@@ -147,8 +160,12 @@ export interface SceneRenderer {
   /** strip = 원작 `0x431c4c` 모드 2 의 화면 위 양피지 띠(아이템 획득·레벨업). 없으면 일반 안내 자막. */
   showMessage(text: string, opts?: { strip?: boolean }): Promise<void>;
   /**
-   * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 전투 중 승리 목표 화면(BATTLE_CONDITIONS 0x19 와 별개 — 그
-   * 본문은 보여 주지 않고 보관만 한다). 테두리 상자가 아니라 맵을 어둡게 하고 왼쪽 위 「승리조건」 + 큰 글자 본문 +
+   * BATTLE_CONDITIONS(0x19, `0x415fd0`): 승리·패배 조건 글을 보관만 한다(스크립트 상태 +0x3d10, 화면에는 아무것도 뜨지 않는다).
+   * 정보 > 승리 조건(명령 106, `0x44be6c`)이 이 글을 「승리조건」 상자로 보인다.
+   */
+  setBattleConditions(text: string): void;
+  /**
+   * SHOW_CONDITIONS_WND(0x1a, `0x44dd7e`): 전투 중 승리 목표 화면(BATTLE_CONDITIONS 0x19 와 별개). 테두리 상자가 아니라 맵을 어둡게 하고 왼쪽 위 「승리조건」 + 큰 글자 본문 +
    * 「제한 턴 수」(turnBanner.ts conditionsPlan, 영상 491~495 s). 전투 밖에서는 호출되지 않는다(executor.ts).
    */
   showConditionsWindow(text: string): Promise<void>;
@@ -274,6 +291,8 @@ export interface SceneRenderer {
   battleSavePrompt?(): Promise<void>;
   /** 전투 중 저장을 불러왔을 때 화면 쪽 상태(스크롤·띠·BGM 등)를 되돌린다(beginBattle·sceneSetup(3) 뒤). 선택 구현. */
   restoreBattleView?(view: BattleViewState): void;
+  /** 마을 저장을 불러왔을 때 배경·인물·라벨·BGM 을 되돌린다. 선택 구현. */
+  restoreTownView?(view: TownViewState): Promise<void>;
   /**
    * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
    * 모델(경험치)은 VM 이 이미 바꿨다 — 'end' 의 exp 는 표시용.

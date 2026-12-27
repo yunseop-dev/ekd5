@@ -32,6 +32,9 @@ class StopAt implements GameFiles {
 const view: SaveViewSource = {
   sceneLabels: () => ({ left: '조조 거병', right: '사수관 조조군 본진' }),
   captureBattleView: () => ({ scroll: { x: 48, y: 96 }, personGfx: [], bgm: 3, labels: { left: '조조 거병', right: '사수관 조조군 본진' } }),
+  captureTownView: () => {
+    throw new Error('전투·장면 경계 저장은 마을 화면을 담지 않는다');
+  },
   modeInput: () => ({ playerInput: true }),
 };
 
@@ -150,8 +153,11 @@ describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
       await runGameLoop(new StopAt('R_02.EEX'), r, loaded, {});
       return got;
     };
-    expect(await restored('저장된 문구')).toBe('저장된 문구');
-    expect(await restored(undefined)).toBe('적을 전멸시켜라!');
+    // 정보 > 승리 조건은 0x19 가 보관한 글을 보인다(`0x44be6c`). 예전 웹은 0x1a 의 짧은 글을 담았다.
+    const full = await restored(undefined);
+    expect(full).toMatch(/^승리조건\n[\s\S]*패배조건\n/);
+    expect(await restored('승리조건\n   1. 저장된 글.')).toBe('승리조건\n   1. 저장된 글.');
+    expect(await restored('적을 전멸시켜라!')).toBe(full);
   }, 60_000);
 
   it('[B15] 승리 뒤 저장 묻기 동안 다음 파일을 열지 않고, 저장하면 다음 시나리오에서 이어진다', async () => {

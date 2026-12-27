@@ -12,6 +12,7 @@ import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip 
 import { execDuelOp } from './duelOps.js';
 import { execBattleMiscOp } from './battleMiscOps.js';
 import { resumeBattle } from './battleSnapshot.js';
+import { resumeTown } from './townSnapshot.js';
 import { presentBattleItemGet } from './itemGetFx.js';
 import { itemGetCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
@@ -482,8 +483,9 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       state.endingNumber = a(0);
       throw new GameEndSignal(a(0));
     case 0x19:
-      // BATTLE_CONDITIONS: 전투 전 "승리조건…패배조건" 안내문 — 전투 자체는 스텁이지만 본문은 그대로 보여준다.
-      await renderer.showMessage(s(0));
+      // BATTLE_CONDITIONS(`0x415fd0` → `0x419dab(0x4a1418, 글)`): 글을 스크립트 상태 +0x3d10 에 옮겨 두기만 한다. 화면에는 아무것도
+      // 뜨지 않고, 정보 > 승리 조건(`0x44be6c`)이 이 글을 읽는다.
+      renderer.setBattleConditions(s(0));
       break;
     case 0x1a:
       // SHOW_CONDITIONS_WND(`0x41600d`→`0x44dd7e`, 디스패처 표 0x4134ff[0x1a]): 전투 중일 때만
@@ -616,6 +618,7 @@ async function runFreeRoamSection(triggers: Trigger[], ctx: ExecCtx): Promise<vo
         ctx.state.talkFlag = false;
       }
       ctx.renderer.restoreDir(personId);
+      ctx.debug?.onFreeRoam?.({ talkTargets }); // 대화가 끝나 다시 입력 대기 — 저장이 다시 켜진다
     },
     async sortie(selectedIds?: number[]) {
       // 출진 확정 시점의 동료로 출진 목록을 다시 만든다(패널을 연 뒤 말 걸기로 합류한 동료 포함, 0x41aac4).
@@ -809,21 +812,27 @@ function persistBattleProgress(ctx: ExecCtx, battle: BattleSession): void {
 }
 
 /**
- * 승리 조건 문구가 없는 옛 전투 중 저장용: 파일의 SHOW_CONDITIONS_WND(0x1a) 문구가 한 가지뿐이면 그것을 돌려준다.
- * 여러 가지(분기·전투 중 변경)면 어느 것이 떴는지 알 수 없으므로 비워 둔다.
+ * 옛 전투 중 저장의 승리 조건 글 되찾기. 예전 웹은 0x19(BATTLE_CONDITIONS) 글 대신 0x1a(SHOW_CONDITIONS_WND)의 짧은 글을 담았다.
+ * 모든 전투 파일에서 0x19 는 바로 뒤 0x1a 와 짝이므로, 담긴 짧은 글과 같은 0x1a 의 본문에서 앞에 있는 0x19 를 고른다. 짝이 없으면
+ * (S_00 은 둘이 다른 트리거) 파일의 0x19 가 한 가지뿐일 때만 그것을 쓴다 — 여러 가지면 어느 것이 유효한지 알 수 없다.
  */
-function soleConditionsText(data: Uint8Array): string | undefined {
-  const texts = new Set<string>();
+export function legacyConditionsText(data: Uint8Array, shown: string | undefined): string | undefined {
+  const all = new Set<string>();
+  const paired = new Set<string>();
   const offs = sections(data);
   for (let i = 0; i < offs.length; i++) {
     for (const t of section(data, offs[i]!, offs[i + 1] ?? data.length, true)) {
+      let last: string | null = null;
       for (const [, op, args] of t.body) {
-        const a = args[0];
-        if (op === 0x1a && Array.isArray(a) && typeof a[1] === 'string') texts.add(a[1]);
+        if (op !== 0x19 && op !== 0x1a) continue;
+        const text = tagStr(args[0]!);
+        if (op === 0x19) all.add((last = text));
+        else if (last !== null && text === shown) paired.add(last);
       }
     }
   }
-  return texts.size === 1 ? [...texts][0] : undefined;
+  const found = paired.size > 0 ? paired : all;
+  return found.size === 1 ? [...found][0] : undefined;
 }
 
 /**
@@ -846,15 +855,18 @@ export async function runFile(data: Uint8Array, ctx: ExecCtx, fileName?: string)
   let battle: BattleSession | null = null;
   let battleDone = false;
   const resume = ctx.state.battleResume;
+  const town = ctx.state.townResume;
   const offs = sections(data);
-  for (let i = 0; i < offs.length; i++) {
+  if (town) await resumeTown(town, ctx.state, ctx.renderer);
+  ctx.state.townResume = null;
+  for (let i = town?.section ?? 0; i < offs.length; i++) {
     ctx.debug?.onSection?.(i, offs.length);
     const end = i + 1 < offs.length ? offs[i + 1]! : data.length;
     const trigs = section(data, offs[i]!, end, true);
     try {
       if (resume && i === 0) {
         // 전투 중 저장에서 이어하기: 戦前処理(섹션 0)의 결과는 스냅샷·GameState 에 이미 들어 있다.
-        battle = await resumeBattle(resume, ctx.state, ctx.renderer, soleConditionsText(data));
+        battle = await resumeBattle(resume, ctx.state, ctx.renderer, (shown) => legacyConditionsText(data, shown));
         ctx.state.battleResume = null;
       } else if (battle && !battleDone) {
         battleDone = true;

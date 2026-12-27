@@ -4,6 +4,7 @@
 import { setUserBgmFiles } from '../scene/bgmFolder.js';
 import type { GameFiles } from '../data/fs.js';
 import type { BattleSnapshot } from '../vm/battleSnapshot.js';
+import type { TownSnapshot } from '../vm/townSnapshot.js';
 import type { SerializedGameState } from './saveData.js';
 import { SAVE_SLOT_COUNT, loadSlots } from './saveStorage.js';
 import { BrowserGameFiles } from './browserFiles.js';
@@ -16,6 +17,8 @@ export interface StartResult {
   resumeState?: SerializedGameState;
   /** 전투 중에 저장한 슬롯이면 그 전투 상태. */
   resumeBattle?: BattleSnapshot;
+  /** 마을 자유 행동 중 저장이면 그 자리. */
+  resumeTown?: TownSnapshot;
   /**
    * true = 타이틀 그림·시작 메뉴를 건너뛰고 바로 scenarioN(또는 이어하기 슬롯)으로 들어간다(테스트·디버그용).
    * false = 원작이 켜질 때처럼 타이틀 그림 → 시작 메뉴(`0x42e110` → `0x42e054`).
@@ -184,7 +187,7 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
             status.textContent = '먼저 원본 데이터 폴더를 선택하세요(이어하기도 데이터 파일이 필요합니다).';
             return;
           }
-          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle, skipTitle: true });
+          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle, resumeTown: slot.town, skipTitle: true });
         });
         continueList.appendChild(row);
       }

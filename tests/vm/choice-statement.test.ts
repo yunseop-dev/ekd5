@@ -33,8 +33,8 @@ describe.skipIf(!hasDataDir)('본문 독립 CHOICE(0x12) — 과제 c', () => {
     const attackRenderer = new FakeRenderer({ choiceAnswers: [0] });
     await runSection([trig], { state: attack, renderer: attackRenderer });
     expect(attack.choiceResult).toBe(1);
-    expect(attackRenderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).includes('원상을 퇴각시킨다'))).toBe(true);
-    expect(attackRenderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).includes('곽가를 남동쪽으로'))).toBe(false);
+    expect(attackRenderer.calls.some((c) => c.method === 'setBattleConditions' && String(c.args[0]).includes('원상을 퇴각시킨다'))).toBe(true);
+    expect(attackRenderer.calls.some((c) => c.method === 'setBattleConditions' && String(c.args[0]).includes('곽가를 남동쪽으로'))).toBe(false);
 
     // 1번째 줄("원정을 중단한다.") 선택 → choiceResult 2 → CHOICE_IS(2) → 원정 중단, 곽가를 피신시키는
     // 쪽으로 승리 조건이 바뀐다(과제 지시 "choice 2 → 곽가 escape objective").
@@ -42,12 +42,12 @@ describe.skipIf(!hasDataDir)('본문 독립 CHOICE(0x12) — 과제 c', () => {
     const rescueRenderer = new FakeRenderer({ choiceAnswers: [1] });
     await runSection([trig], { state: rescue, renderer: rescueRenderer });
     expect(rescue.choiceResult).toBe(2);
-    expect(rescueRenderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).includes('곽가를 남동쪽으로 도달시킨다'))).toBe(true);
-    expect(rescueRenderer.calls.some((c) => c.method === 'showMessage' && String(c.args[0]).includes('원상을 퇴각시킨다'))).toBe(false);
+    expect(rescueRenderer.calls.some((c) => c.method === 'setBattleConditions' && String(c.args[0]).includes('곽가를 남동쪽으로 도달시킨다'))).toBe(true);
+    expect(rescueRenderer.calls.some((c) => c.method === 'setBattleConditions' && String(c.args[0]).includes('원상을 퇴각시킨다'))).toBe(false);
 
     // 과거 결함 재현 확인: 두 선택 모두 같은 트리거·같은 state(choiceResult 공유 없음)인데도 서로 다른
     // 결과가 나온다 — execInstr이 0x12를 계속 무시했다면 choiceResult가 항상 0으로 남아 두 IF(CHOICE_IS
-    // 1/2) 모두 거짓이 되고, BATTLE_CONDITIONS(원상/곽가) 둘 다 showMessage에 안 잡혔을 것이다.
+    // 1/2) 모두 거짓이 되고, BATTLE_CONDITIONS(원상/곽가) 둘 다 setBattleConditions에 안 잡혔을 것이다.
   });
 
   it('showChoice가 실제로 불린다(renderer.calls) — 과거에는 execInstr이 0x12를 조건 전용으로 보고 무시해 호출 자체가 없었다', async () => {

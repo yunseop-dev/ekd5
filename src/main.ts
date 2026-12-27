@@ -30,7 +30,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { files, scenarioN, resumeState, resumeBattle: resumedBattle, skipTitle } = await mountStartScreen(app);
+  const { files, scenarioN, resumeState, resumeBattle: resumedBattle, resumeTown: resumedTown, skipTitle } = await mountStartScreen(app);
 
   app.innerHTML = '';
   const gameWrap = document.createElement('div');
@@ -59,6 +59,7 @@ async function main(): Promise<void> {
     // 정확하다(실제로 겪은 분기 그대로다). 전투 중 세이브면 전투 상태를 따로 들고 가 그 자리에서 잇는다.
     deserializeGameState(resumeState, state);
     state.battleResume = resumedBattle ?? null;
+    state.townResume = resumedTown ?? null;
   } else {
     // 0이 아닌 번호로 바로 시작하는 것도 "점프"다 — 얼굴 플래그·나이 단계를 앞 R 파일들에서 복원한다.
     if (scenarioN > 0) await restoreStateForScenarioJump(files, state, scenarioN);

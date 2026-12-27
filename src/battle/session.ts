@@ -21,6 +21,8 @@ import {
   type DeployRecord,
   type Direction,
   Faction,
+  type GateDraw,
+  GATE_KIND_MIN,
   type MapObject,
   NO_PERSON,
   SLOT_COUNT,
@@ -150,6 +152,11 @@ export class BattleSession {
    * 불 애니메이션을 그린다). grid.terrain 도 함께 바뀌므로 이동 비용(지형 26 불)이 저절로 따라온다.
    */
   readonly mapObjects: MapObject[] = [];
+  /**
+   * 맵 그림 위에 덮어 그린 GATE.E5 그림(놓은 순서). 원작은 맵 픽셀 버퍼(`0x4b8c20`)의 3×3 칸을 바로 덮어써서 치운 뒤에도 그 그림이
+   * 남고, 이웃 성문과 겹치는 칸은 나중 것이 이긴다. 저장에는 따로 담지 않는다(battleSnapshot.ts).
+   */
+  readonly gateDraws: GateDraw[] = [];
   private readonly classes: readonly Class[];
   private readonly moveTable: readonly MoveRow[];
   /** 아이템 표(phase 2a 추가). combat.ts/tactics.ts/ai.ts 가 getClasses()/getItems()/getMoveTable() 로 읽는다. */
@@ -729,6 +736,7 @@ export class BattleSession {
     }
     const g = this.grid;
     if (g && cur !== null && next !== null) g.terrain[y * g.w + x] = next;
+    if (kind >= GATE_KIND_MIN) this.drawGate(x, y, kind * 2 - 8);
     return o;
   }
 
@@ -739,7 +747,15 @@ export class BattleSession {
     const [o] = this.mapObjects.splice(i, 1);
     const g = this.grid;
     if (g && this.terrainAt(x, y) !== null) g.terrain[y * g.w + x] = o!.prevTerrain;
+    if (kind >= GATE_KIND_MIN) this.drawGate(x, y, kind * 2 - 7);
     return true;
+  }
+
+  /** GATE.E5 그림 한 장을 맵 위에 덮는다. 같은 칸의 앞 그림은 완전히 가려지므로 버린다. */
+  drawGate(x: number, y: number, image: number): void {
+    const i = this.gateDraws.findIndex((d) => d.x === x && d.y === y);
+    if (i >= 0) this.gateDraws.splice(i, 1);
+    this.gateDraws.push({ x, y, image });
   }
 
   /**

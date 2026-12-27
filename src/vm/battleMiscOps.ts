@@ -1,9 +1,10 @@
 // 그 밖의 전투 op(0x5a·0x5b·0x5d·0x6a·0x51·0x55·0x58). 근거: ekd5-battle-notes-map.md 9장 「날씨·기타 op」.
 // 모델은 BattleSession(공유 파일)을 고치지 않으려고 여기 WeakMap(목표 지역)과 기존 세션 API 로만 바꾼다.
 import type { BattleSession } from '../battle/session.js';
-import { UnitStatus, scriptDirToRuntime, type BattleUnit } from '../battle/types.js';
+import { DIR_OFFSETS, GATE_KIND_MIN, UnitStatus, scriptDirToRuntime, type BattleUnit } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
 import { BATTLE_START_TEXT } from '../scene/turnBanner.js';
+import { getSettings } from '../scene/hud/gameSettings.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { GameState } from './state.js';
 import { reappearFx } from './unitPresence.js';
@@ -145,6 +146,30 @@ export function mapObject2(s: BattleSession, kind: number, action: number, terra
   return s.removeMapObject(x, y, kind);
 }
 
+const TICK = 50;
+const TERRAIN_RIVER = 12;
+const TERRAIN_WALL = 15;
+const TERRAIN_GATE = 17;
+const SE_GATE = 18;
+/** 성문 소리 뒤 30틱, 마지막 칸 뒤 50틱(`0x4586e4`·`0x45876d`). */
+const GATE_SE_WAIT = 30 * TICK;
+const GATE_END_WAIT = 50 * TICK;
+
+/** 상하좌우에 성문(17) 칸이 있는가(`0x4582ac`~`0x4583d0`, `0x458af1`~`0x458c48`). */
+function gateNeighbor(s: BattleSession, x: number, y: number): boolean {
+  return DIR_OFFSETS.some(([dx, dy]) => s.terrainAt(x + dx, y + dy) === TERRAIN_GATE);
+}
+
+/** 성문 소리에 맞춘 대기: 환경설정의 효과음(플래그 0x1000)이 꺼져 있으면 기다리지 않는다. */
+async function gateWait(r: SceneRenderer, ms: number): Promise<void> {
+  if (getSettings().se) await r.wait(ms);
+}
+
+async function gateSe(r: SceneRenderer, se: number, ms: number): Promise<void> {
+  r.playSe(se, 1);
+  await gateWait(r, ms);
+}
+
 /**
  * 기타 전투 op 하나. 처리했으면 true. 전투 세션이 없으면(`0x40bd02` 거짓) 원작처럼 아무것도 하지 않는다.
  */
@@ -202,13 +227,34 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
       const kind = a(0), action = a(1) === NONE ? 0 : a(1), terrain = a(2), x = a(3), y = a(4);
       const scroll = a(5) !== NONE && a(5) !== 0;
       const quiet = a(6) !== NONE && a(6) !== 0;
-      if (action !== 0 && !s.mapObjectAt(x, y)) return true;
-      if (scroll && !quiet) await r.battleScrollTo(x, y);
-      mapObject2(s, kind, action, terrain, x, y);
-      if (action === 0 && !quiet && (kind === 0 || kind === 2)) {
-        r.playSe(19, 1);
-        await r.wait(50);
+      if (action !== 0) {
+        // 치우기 `0x4587a1`(x, y, 종류, s4): 조용히(s5) 인자가 없다. 종류가 다르면 아무것도 하지 않는다.
+        if (s.mapObjectAt(x, y)?.kind !== kind) return true;
+        if (scroll) await r.battleScrollTo(x, y);
+        const gate = kind >= GATE_KIND_MIN && s.terrainAt(x, y) === TERRAIN_GATE;
+        const paired = gate && gateNeighbor(s, x, y);
+        // 두 칸 성문의 첫 칸(이웃이 아직 성문)에서 삐걱 소리, 마지막 칸을 연 뒤 여운(`0x458c4f`~`0x458cf1`).
+        if (paired) await gateSe(r, SE_GATE, GATE_SE_WAIT);
+        mapObject2(s, kind, action, terrain, x, y);
+        if (gate && !paired) await gateWait(r, GATE_END_WAIT);
+        return true;
       }
+      if (scroll && !quiet) await r.battleScrollTo(x, y);
+      if (kind < GATE_KIND_MIN) {
+        if (!quiet && (kind === 0 || kind === 2)) r.playSe(19, 1);
+        mapObject2(s, kind, action, terrain, x, y);
+        if (!quiet) await r.wait(TICK);
+        return true;
+      }
+      // 성문·얼음벽(`0x4584e1`~`0x45877e`): 소리는 지형에 따라 강 16 · 성벽 15 · 성문 18(두 칸 성문은 첫 칸에서만), 그다음 그린다.
+      const paired = terrain === TERRAIN_GATE && gateNeighbor(s, x, y);
+      if (!quiet) {
+        if (terrain === TERRAIN_RIVER) r.playSe(16, 1);
+        else if (terrain === TERRAIN_WALL) r.playSe(15, 1);
+        else if (terrain === TERRAIN_GATE && !paired) await gateSe(r, SE_GATE, GATE_SE_WAIT);
+      }
+      mapObject2(s, kind, action, terrain, x, y);
+      if (!quiet && paired) await gateWait(r, GATE_END_WAIT);
       return true;
     }
   }
