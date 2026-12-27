@@ -179,7 +179,7 @@ export function statusIcon(ailments: number, tick: number): { offset: number; x:
   return single === null ? null : { offset: single, x: 4 + (tick & 1) * 24 };
 }
 
-/** 독 색 깜빡임(`0x440c8f` → `0x432aee`(4, 8, 4)): 틱 & 3 ≥ 2 인 동안 초록 쪽으로 물들인다. */
+/** 독 색 깜빡임(`0x440c8f` → `0x432aee`(4, 8, 4)): 틱 & 3 ≥ 2 인 동안 초록 쪽으로 물들인다. 색 계산은 unitColor.ts. */
 export function poisonTintOn(ailments: number, tick: number): boolean {
   return (ailments & 0x10) !== 0 && (tick & 3) >= 2;
 }

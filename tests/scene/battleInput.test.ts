@@ -201,7 +201,6 @@ describe('아군 선택(`0x43f772` → `0x4559bc`)', () => {
     Object.assign(r, {
       state: { personName: () => '조조' },
       renderUnitInfoPanel: () => undefined,
-      setBattleNotice: () => undefined,
       updateBattleHud: () => undefined,
       attackPatternOf: () => 0,
       paintBattleRange: (fill: Any[], kind: string, frames: Any[]) => painted.push({ fill, kind, frames }),

@@ -58,6 +58,9 @@ export type TacticFxStep =
   | { kind: 'summonViewCenter' }
   | { kind: 'meff'; id: number; hits: TacticHit[] }
   | { kind: 'clearNumbers' }
+  /** 결과 적용 시작(`0x424b40`): 전투 틱을 맞춘다(battleClock.ts). */
+  | { kind: 'applyStart' }
+  /** 칸이 화면 밖이면 가운데로(`0x456ef0(…, 1)`). */
   | { kind: 'reveal'; x: number; y: number };
 
 /** 전투 중 저장에 함께 담는 화면 상태. */
@@ -224,8 +227,11 @@ export interface SceneRenderer {
   // ---- 전투 연출(src/vm/battleFx.ts, ekd5-battle-notes-map.md 「전투 연출 op」) ----
   // 모델(방향·상태이상·맵 오브젝트)은 VM 이 바꾸고 화면은 매 프레임 session 을 읽어 그린다. 아래는 그 밖의 "시간이 드는" 연출.
 
-  /** 칸 (x, y)를 화면 가운데로(칸 단위, `0x45701f`). 원작 연출 op 대부분이 그리기 전에 부른다. */
-  battleScrollTo(x: number, y: number): Promise<void>;
+  /**
+   * 칸 (x, y)를 화면 가운데로(칸 단위, `0x45701f`). 원작 연출 op 대부분이 그리기 전에 부른다. also 가 있으면 그 칸까지 보이게 덜 옮긴다
+   * (`0x457103` — 공격 `0x405b76` 의 대상, 도구 결과 `0x41f342` 의 사용자).
+   */
+  battleScrollTo(x: number, y: number, also?: { x: number; y: number }): Promise<void>;
   /**
    * 전투 중 PERSON_MOVE(0x32, `0x45b467` → `0x43ca46`): 모델은 이미 도착 칸으로 옮겨져 있다. 유닛 칸으로 화면을 맞추고
    * (`0x45701f`) path(지금 칸 → 도착 칸)대로 한 칸씩 걷는다. 원작은 다 걸을 때까지 다음 명령으로 가지 않는다. 선택 구현 —

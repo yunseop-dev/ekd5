@@ -68,6 +68,7 @@ describe('presentTactic 호출 순서', () => {
       'wait(750)', // min(5 + 5·2, 20) = 15틱
       'step:restore',
       'step:clearNumbers',
+      'step:applyStart', // 전투 틱 맞춤(`0x424b8a`)
       'step:reveal', // 대상마다 먼저 화면 맞춤(`0x424b40`)
       'step:reveal',
       'battleEffect(45,6,6)',
