@@ -275,8 +275,7 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     session.setup.weatherStage = 1;
     // 선풍(바람, 종류 3)은 강(12)에 효과 없음, 평지(0)엔 있음.
     const r = resolveTacticCast(session, cheng.slot, 10, [{ x: 5, y: 6 }], session.rng);
-    expect(r.targets[0]!.hit).toBe(false);
-    expect(r.targets[0]!.hpDamage).toBe(0);
+    expect(r.targets).toEqual([]); // 지형이 안 맞는 유닛은 대상 목록에서 빠진다(`0x4279e1`)
   });
 
   it('제한 턴 초과로 진 뒤 남은 GAME_OVER 표시가 다음 파일(게임 오버 뒤 불러온 파일)을 곧바로 게임 오버로 만들지 않는다', async () => {

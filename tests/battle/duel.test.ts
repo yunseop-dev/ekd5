@@ -66,7 +66,7 @@ describe('경험치(0x44b25a·0x44ba60)', () => {
     d.sides[0].level = 12;
     settleDuel(s, d, 1);
     expect(d.exp).toBe(8 * 2 + 32);
-    expect(finishDuel(s, d)).toEqual({ slot: 1, personId: 6, exp: 48, levelUps: 0 });
+    expect(finishDuel(s, d)).toMatchObject({ slot: 1, personId: 6, exp: 48, levelUps: 0, growth: { before: { exp: 50 }, after: { exp: 98 } } });
     expect(s.units[1]!.exp).toBe(98);
 
     const s2 = setup(36).s;

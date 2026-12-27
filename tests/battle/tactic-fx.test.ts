@@ -68,6 +68,7 @@ describe('presentTactic 호출 순서', () => {
       'wait(750)', // min(5 + 5·2, 20) = 15틱
       'step:restore',
       'step:clearNumbers',
+      'step:reveal', // 대상마다 먼저 화면 맞춤(`0x424b40`)
       'step:reveal',
       'battleEffect(45,6,6)',
       'wait(400)',
@@ -103,7 +104,7 @@ describe('presentTactic 호출 순서', () => {
     expect(meff.hits).toEqual([{ slot: 1, x: 2, y: 6, pose: 'cheer', value: 25, mp: false }]);
     const r2 = new FakeRenderer();
     await presentTactic(session(), cast(53, [eff(1, { buffChanges: [{ index: 0, newLevel: 4 }] })]), '책략53', r2);
-    expect(trace(r2).slice(-2)).toEqual(['step:reveal', 'battleEffect(34,2,6)']);
+    expect(trace(r2).slice(-3)).toEqual(['step:reveal', 'battleEffect(34,2,6)', 'wait(400)']);
   });
 
   it('청룡(64)은 시전자 자세를 건너뛰고, 범위 깜빡임은 어느 책략에도 없다', async () => {

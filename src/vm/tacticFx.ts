@@ -8,6 +8,7 @@ import type { TacticCastResult, TacticTargetEffect } from '../battle/battleActio
 import { facingToward } from '../battle/facing.js';
 import type { BattleSession } from '../battle/session.js';
 import type { SceneRenderer, TacticFxStep, TacticHit } from '../scene/renderer.js';
+import { type DisplayState, type NameOf, presentAutoBean, presentEquip, presentGrowth } from './resultFx.js';
 
 /** 1틱 = 50 ms(`0x480fa5` GetTickCount/50). */
 const TICK = 50;
@@ -78,11 +79,13 @@ export function tacticHitPose(kind: number, r: number): TacticHit['pose'] {
  * B. MCALL(읽어 둔 것이 있으면): 첫 대상 칸 가운데(66·67 은 맵 화면 가운데)에서 재생 → 4틱.
  * C. MEFF: 첫 대상 칸을 화면 가운데로 → 화면에 보이는 대상마다 동시에 하나씩 재생, 표시 1 단계에서 대상 반응 자세 + 숫자 →
  *    min(5 + 5·대상 수, 20)틱 유지 → 대상을 평소 모습으로, 숫자 지움.
- * D. 결과 적용(`0x424b40`, 대상마다 차례로): 화면 밖이면 옮김 → 실패면 MEFF 45 + 8틱, 능력·상태 변화면 종류별 MEFF.
- *    (결과 창 `0x452964` 의 HP 막대·경험치 표시는 아직 없다 — 미구현.)
+ * D. 결과 적용(`0x424b40`, 대상마다 차례로): 화면 밖이면 옮김 → 실패면 MEFF 45 + 8틱, 능력·상태 변화면 종류별 MEFF → 값이 있으면
+ *    결과 창(−HP, −MP, 방어구 경험치) → HP/MP 쓰기 → 자동 콩 → 방어구 경험치(레벨업 표시). 공격과 달리 콩이 방어구 경험치보다 앞이다.
+ *    현무·백호(66·67)는 이 함수를 거치지 않아 결과 창 없이 HP 만 바뀐다.
+ * 시전자 쪽(E)은 presentTacticCaster 다. 부르는 쪽은 둘을 withDisplayState(tacticDisplayStart) 로 감싼다.
  * 사정·효과 범위를 연출 중에 깜빡이는 단계는 원작에 없다(범위는 플레이어 대상 고르기 화면에서만 보인다).
  */
-export async function presentTactic(session: BattleSession, result: TacticCastResult, name: string, r: SceneRenderer): Promise<void> {
+export async function presentTactic(session: BattleSession, result: TacticCastResult, name: string, r: SceneRenderer, nameOf: NameOf = () => ''): Promise<void> {
   const id = result.tacticId;
   const kind = tacticKind(id);
   const caster = session.units[result.casterSlot];
@@ -143,8 +146,8 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
   for (const { t, u } of targets) {
     const rb = tacticResultByte(kind, t);
     const v = tacticValue(t);
+    await step({ kind: 'reveal', x: u.x, y: u.y });
     if (rb === 0 && v === 0) {
-      await step({ kind: 'reveal', x: u.x, y: u.y });
       await r.battleEffect(MISS_MEFF, u.x, u.y);
       await r.wait(8 * TICK);
       continue;
@@ -154,8 +157,48 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     // 상태이상(0x70~0x74)은 살아남아 실제로 걸렸을 때만(`0x4254ac`: 값 < 현재 HP).
     const shows = applyId !== undefined && rb !== 0 && (((t.kind ?? kind) & 0xf0) !== 0x70 || t.ailmentApplied !== null);
     if (shows) {
-      await step({ kind: 'reveal', x: u.x, y: u.y });
       await r.battleEffect(applyId, u.x, u.y);
+      if (v === 0) await r.wait(8 * TICK);
     }
+    const dHp = t.heal - t.hpDamage;
+    const dMp = t.mpHeal - t.mpDamage;
+    u.hp += dHp;
+    u.mp += dMp;
+    if (id === 66 || id === 67) continue;
+    // 마지막 인자 = 효과 범위가 1칸(번호 0)인 책략이면 1(끝에 8틱 둔다), 범위 책략이면 0.
+    const hold = (session.getTactics()[id]?.areaPattern ?? 0) === 0;
+    await r.battleResultPopup?.(u.slot, dHp, dMp, { exp: 0, weaponExp: 0, armorExp: t.armorExp ?? 0 }, hold);
+    await presentAutoBean(r, session, u.slot, t.beanHeal);
+    if (t.armorItemExp) u.equip.armorExp = t.armorItemExp.after;
+    await presentEquip(r, session, nameOf, u, 'armor', t.armorLevelUp ?? null);
   }
+}
+
+/**
+ * E. 시전자(`0x4255a5`, 처리기가 끝난 뒤 한 번): 화면 맞춤 → 결과 창(+흡수 HP, 흡수 MP − 비용, 인물·무기 경험치) → HP/MP 쓰기 →
+ * 인물 경험치(레벨업 표시) → 무기 경험치(레벨업 표시). 우군·적 시전자도 MP 를 쓰면 창이 뜬다(경험치는 0).
+ */
+export async function presentTacticCaster(session: BattleSession, result: TacticCastResult, r: SceneRenderer, nameOf: NameOf): Promise<void> {
+  const u = session.units[result.casterSlot];
+  const c = result.caster;
+  if (!u || !c) return;
+  await r.battleTacticStep?.({ kind: 'reveal', x: u.x, y: u.y });
+  const dMp = c.mpGain - result.mpPaid;
+  u.hp += c.hpGain;
+  u.mp += dMp;
+  await r.battleResultPopup?.(u.slot, c.hpGain, dMp, { exp: result.casterExpGained, weaponExp: c.weaponExp, armorExp: 0 });
+  await presentGrowth(r, session, nameOf, u, c.growth);
+  if (c.weaponItemExp) u.equip.weaponExp = c.weaponItemExp.after;
+  await presentEquip(r, session, nameOf, u, 'weapon', c.weaponLevelUp);
+}
+
+/** 책략 한 번의 연출을 시작할 때 화면에 보일 값: 대상·시전자의 적용 전 HP/MP 와 옛 레벨·경험치. */
+export function tacticDisplayStart(result: TacticCastResult): Map<number, DisplayState> {
+  const out = new Map<number, DisplayState>();
+  for (const t of result.targets) {
+    if (t.before) out.set(t.slot, { ...t.before, ...(t.armorItemExp && { armorExp: t.armorItemExp.before }) });
+  }
+  const c = result.caster;
+  if (c) out.set(result.casterSlot, { ...out.get(result.casterSlot), ...c.before, ...c.growth?.before, ...(c.weaponItemExp && { weaponExp: c.weaponItemExp.before }) });
+  return out;
 }

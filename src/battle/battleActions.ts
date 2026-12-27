@@ -4,9 +4,9 @@
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
 import { familyOf, isMageFamily } from './family.js';
 import { arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
-import { applyAutoBean, resolveAttack, type AttackResult } from './combat.js';
+import { addItemExpToUnit, applyAutoBean, type AttackResult, type EquipLevelUp, type GrowthSnapshot, growthSnapshot, type ItemExpChange, resolveAttack } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, statusAilmentFor, tacticArmorExpFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeaponExpFor, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
@@ -33,6 +33,24 @@ export interface TacticTargetEffect {
   kind?: number;
   /** 피해 뒤 자동 콩(0x3E, `0x4252f9`~`0x4253d6`)이 회복한 HP. */
   beanHeal: number;
+  /** 이 대상에 적용하기 직전의 HP/MP(결과 창이 여기서부터 채운다). */
+  before?: { hp: number; mp: number };
+  /** 플레이어 부대가 맞아 얻은 방어구 경험치(`0x423a3b`)와 그 결과(`0x4086c6(1, …)`). */
+  armorExp?: number;
+  armorItemExp?: ItemExpChange | null;
+  armorLevelUp?: EquipLevelUp | null;
+}
+
+/** 시전자 결과 창과 쓰기(`0x4255a5`). MP 소비·흡수·경험치는 모든 대상에 적용한 뒤 여기서 한꺼번에 일어난다. */
+export interface TacticCasterResult {
+  before: { hp: number; mp: number };
+  /** 유혹(20)으로 얻은 HP, 첩보(22)로 얻은 MP. */
+  hpGain: number;
+  mpGain: number;
+  growth: { before: GrowthSnapshot; after: GrowthSnapshot } | null;
+  weaponExp: number;
+  weaponItemExp: ItemExpChange | null;
+  weaponLevelUp: EquipLevelUp | null;
 }
 
 export interface TacticCastResult {
@@ -44,6 +62,7 @@ export interface TacticCastResult {
   /** 58~60(호우·맑음·흐림) 성공 시 새 날씨 단계. */
   weatherChangedTo: number | null;
   mpPaid: number;
+  caster?: TacticCasterResult;
 }
 
 /** id→분류(0.5 "회복량"·"책략 피해"·능력 증감·상태이상 표를 그대로 옮긴 것, resolveTacticCast 전용). */
@@ -59,9 +78,10 @@ function emptyEffect(slot: number): TacticTargetEffect {
 }
 
 /**
- * 책략 하나를 실행한다(Tactic_Execute 0x427cbf 근사). MP 를 먼저 내고, targetCells(이미 효과 범위를 펼친
- * 칸 목록, tactics.tacticAreaCells)마다 그 칸의 유닛을 찾아 id 에 맞는 효과를 적용한다. canCast() 로
- * 가능 여부를 먼저 확인하는 것은 호출부(UI/AI) 책임이다 — 여기서는 "이미 쓰기로 한" 시전만 처리한다.
+ * 책략 하나를 실행한다(Tactic_Execute 0x427cbf 근사). targetCells(이미 효과 범위를 펼친 칸 목록, tactics.tacticAreaCells)마다
+ * 그 칸의 유닛을 찾아 id 에 맞는 효과를 적용하고, **맨 끝에** 시전자의 MP 소비·흡수·경험치를 쓴다(`0x4255a5`) — 그래서 자기에게
+ * 쓴 명상·MP 회복은 비용을 내기 전 MP 로 계산된다. canCast()/tacticCastReject() 로 가능 여부를 먼저 확인하는 것은
+ * 호출부(UI/AI) 책임이다 — 여기서는 "이미 쓰기로 한" 시전만 처리한다.
  */
 export function resolveTacticCast(
   session: BattleSession,
@@ -77,10 +97,43 @@ export function resolveTacticCast(
   const items = session.getItems();
   const casterStats = computeCombatStats(caster, classes, items);
   const mpPaid = tactic ? mpCost(tactic, casterStats.equipment) : 0;
-  if (tactic) payMpCost(caster, tactic, casterStats.equipment);
 
   const result: TacticCastResult = { casterSlot, tacticId, targets: [], casterExpGained: 0, casterLevelUps: 0, weatherChangedTo: null, mpPaid };
   if (!tactic) return result;
+  const casterBefore = { hp: caster.hp, mp: caster.mp };
+  /** 대상별로 구한 값 중 최댓값 하나씩만 준다(+0x2d0·+0x2d4). */
+  let bestExp = 0;
+  let bestWeaponExp = 0;
+  /** 첫 대상의 값(+0x84): 유혹·첩보의 흡수량. */
+  let firstValue = 0;
+  const payCaster = (): TacticCastResult => {
+    // `0x4255a5`: 유혹은 HP, 첩보는 (비용을 뺀 뒤의) MP 를 첫 대상 값만큼 최대치까지 얻는다 → HP/MP 쓰기 → 경험치 → 무기 경험치.
+    const mpAfter = Math.max(caster.mp - mpPaid, 0);
+    const hpGain = tacticId === 20 ? Math.min(firstValue, caster.maxHp - caster.hp) : 0;
+    const mpGain = tacticId === MP_DAMAGE_TACTIC_ID ? Math.min(firstValue, caster.maxMp - mpAfter) : 0;
+    caster.hp += hpGain;
+    caster.mp = mpAfter + mpGain;
+    let growth: TacticCasterResult['growth'] = null;
+    if (bestExp > 0) {
+      const before = growthSnapshot(caster);
+      result.casterExpGained = bestExp;
+      result.casterLevelUps = addExp(caster, bestExp);
+      if (result.casterLevelUps > 0) session.refreshMaxHpMp(caster);
+      growth = { before, after: growthSnapshot(caster) };
+    }
+    const weaponBefore = caster.equip.weaponExp;
+    const weaponLevelUp = addItemExpToUnit(caster, 'weapon', items, bestWeaponExp);
+    result.caster = {
+      before: casterBefore,
+      hpGain,
+      mpGain,
+      growth,
+      weaponExp: bestWeaponExp,
+      weaponItemExp: bestWeaponExp > 0 ? { before: weaponBefore, after: caster.equip.weaponExp } : null,
+      weaponLevelUp,
+    };
+    return result;
+  };
 
   if (WEATHER_IDS.has(tacticId)) {
     const next = tacticWeatherChange(tacticId, session.setup.climate);
@@ -90,26 +143,19 @@ export function resolveTacticCast(
       result.weatherChangedTo = next;
     }
     // 날씨 처리기는 바뀌었든 아니든(`0x4262cd`·`0x42627b` 둘 다 `0x426323` 으로 간다) Exp_Tactic(진영 2) = 20 × expMult/10 을 준다.
-    const levelBefore = caster.level;
-    const exp = tacticExpFor(caster, caster, 'weather', false, casterStats);
-    if (exp > 0) {
-      result.casterExpGained = exp;
-      if (addExp(caster, exp) > 0) session.refreshMaxHpMp(caster);
-    }
-    result.casterLevelUps = Math.max(0, caster.level - levelBefore);
-    return result;
+    bestExp = tacticExpFor(caster, caster, 'weather', false, casterStats);
+    bestWeaponExp = tacticWeaponExpFor(caster, caster, casterStats);
+    return payCaster();
   }
 
   // 책략 경험치는 대상별로 구한 값 중 최댓값 하나만 준다(formula-notes 0.6 "대상별 최댓값", `0x423593`).
   // 예전에는 대상마다 addExp 를 불러 범위 책략이 대상 수만큼 경험치를 겹쳐 받았다.
-  let bestExp = 0;
   const gainExp = (target: BattleUnit, kind: 'hpDamageKill' | 'hpDamageNonKill' | 'other'): void => {
     const isEnemyLeader = session.setup.enemyLeader !== null && target.personId === session.setup.enemyLeader;
     bestExp = Math.max(bestExp, tacticExpFor(caster, target, kind, isEnemyLeader, casterStats));
+    bestWeaponExp = Math.max(bestWeaponExp, tacticWeaponExpFor(caster, target, casterStats));
   };
 
-  let firstHit = true; // 20 유혹(HP 흡수)·22 첩보(MP 흡수)는 "첫 대상"만 흡수한다.
-  const levelBefore = caster.level;
   for (const cell of targetCells) {
     const target = session.unitAt(cell.x, cell.y);
     if (!target) continue;
@@ -120,18 +166,17 @@ export function resolveTacticCast(
     // 모래폭풍(`0x4268d2`)은 맞을 적이 하나도 없으면 시전자를 목록에 넣고 값 0(실패)으로 끝낸다 — 경험치는 받는다(`0x423593(0)`).
     if (tacticId === 14 && isAllySide(target.slot) === isAllySide(caster.slot)) {
       result.targets.push(emptyEffect(target.slot));
-      gainExp(target, 'other');
+      bestExp = tacticExpFor(caster, target, 'other', false, casterStats); // 이 갈래(`0x4269c4`)는 무기 경험치를 구하지 않는다
       continue;
     }
     // 대상 칸 지형 검사(0x422aba): 불·물·바람·땅 계열(효과 종류 0~3)은 허용 지형에서만 효과가 난다(0.5).
+    // 안 맞는 유닛은 `0x4279e1` 이 목록에서 뺀다 — 실패 연출도 경험치도 없다.
     const terr = session.terrainAt(cell.x, cell.y);
-    if (tactic.effectType <= 3 && terr !== null && !terrainAllowsTarget(tactic.effectType, terr)) {
-      result.targets.push(emptyEffect(target.slot));
-      continue;
-    }
+    if (tactic.effectType <= 3 && terr !== null && !terrainAllowsTarget(tactic.effectType, terr)) continue;
     const targetStats = computeCombatStats(target, classes, items);
     const swapToAlly = isAllySide(caster.slot) === isAllySide(target.slot);
     const eff = emptyEffect(target.slot);
+    eff.before = { hp: target.hp, mp: target.mp };
     const targetIsMage = isMageFamily(familyOf(target.classId));
     const shiftStats = (indices: readonly number[], up: boolean): void => {
       for (const idx of indices) {
@@ -175,7 +220,8 @@ export function resolveTacticCast(
       } else if (kind === 0x6f) shiftStats(allStatIndices(targetIsMage), false);
       else if (kind === 0xaf) shiftStats([...allStatIndices(targetIsMage), 5], true);
       else heal();
-      gainExp(target, eff.killed ? 'hpDamageKill' : 'other');
+      // `0x423593` 은 값을 부호 없는 수로 HP 와 비교하므로, 팔진도가 뽑은 회복(음수)도 「쓰러뜨림」 식으로 계산된다. 현무는 이 갈래가 아니다.
+      gainExp(target, eff.killed || (tacticId === 38 && eff.heal > 0) ? 'hpDamageKill' : 'other');
     } else if (tacticId === 62) {
       const m = meditation(target);
       target.hp -= m.hpCost;
@@ -205,12 +251,10 @@ export function resolveTacticCast(
         if (dmg.hit) {
           target.mp = Math.max(0, target.mp - dmg.value);
           eff.mpDamage = dmg.value;
-          if (firstHit) caster.mp = Math.min(caster.maxMp, caster.mp + dmg.value); // 22 첩보: MP 흡수
         }
         gainExp(target, 'other');
       } else {
         if (damage(tacticId)) {
-          if (tacticId === 20 && firstHit) caster.hp = Math.min(caster.maxHp, caster.hp + eff.hpDamage); // 20 유혹: HP 흡수
           if (STATUS_WITH_DAMAGE_IDS.has(tacticId) && target.hp > 0) {
             const ail = statusAilmentFor(tacticId);
             if (ail !== null) {
@@ -258,15 +302,17 @@ export function resolveTacticCast(
     }
 
     eff.beanHeal = applyAutoBean(session, target, targetStats.equipment, eff.hpDamage);
-    firstHit = false;
+    const value = eff.hpDamage || eff.mpDamage || -eff.heal;
+    if (result.targets.length === 0) firstValue = value;
+    eff.armorExp = tacticArmorExpFor(tacticId, tactic, caster, target, targetStats, value);
+    if (eff.armorExp > 0) {
+      const before = target.equip.armorExp;
+      eff.armorLevelUp = addItemExpToUnit(target, 'armor', items, eff.armorExp);
+      eff.armorItemExp = { before, after: target.equip.armorExp };
+    }
     result.targets.push(eff);
   }
-  if (bestExp > 0) {
-    result.casterExpGained = bestExp;
-    if (addExp(caster, bestExp) > 0) session.refreshMaxHpMp(caster);
-  }
-  result.casterLevelUps = Math.max(0, caster.level - levelBefore);
-  return result;
+  return payCaster();
 }
 
 /** 지금 casterSlot 이 tacticId 를 쓸 수 있는가(UI 가 목록을 거를 때 쓴다). */

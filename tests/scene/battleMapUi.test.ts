@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { RANGE_COLOR, checkerRgba, rangeColorIndex } from '../../src/scene/battleUi/rangeTint.js';
 import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, greyIconRgba, sidePopupPosition, terrainPopupContent } from '../../src/scene/battleUi/terrainPopup.js';
-import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor } from '../../src/scene/battleUi/moveClick.js';
+import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from '../../src/scene/battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../src/scene/battleUi/itemList.js';
 import { POPUP_H, POPUP_W, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
 import type { Item } from '../../src/data/master.js';
@@ -67,6 +67,17 @@ describe('unit popup 자리(절반 규칙)', () => {
   });
   it('오른쪽 절반 칸은 왼쪽(영상 S_01 172s 하후돈)', () => {
     expect(popupPosition({ x: 526, y: 216 }, POPUP_H, view).x).toBe(526 - POPUP_W - 2);
+  });
+});
+
+describe('조작할 수 없는 유닛(0x43f677~0x43f6ee)', () => {
+  const u = (o: object) => ({ slot: 0, aiMode: 7, ailments: 0, actionDone: false, ...o });
+  it('적 → 사람 조작 아님 → 혼란 → 행동 끝 순서로 한 가지만 알린다', () => {
+    expect(unitRefuseMessage(u({ slot: 40, aiMode: 1, ailments: 8 }))).toBe('적군 부대입니다.');
+    expect(unitRefuseMessage(u({ aiMode: 1, ailments: 8 }))).toBe('우군 부대입니다.');
+    expect(unitRefuseMessage(u({ ailments: 8, actionDone: true }))).toBe('혼란 상태입니다.');
+    expect(unitRefuseMessage(u({ actionDone: true }))).toBe('행동이 이미 끝났습니다.');
+    expect(unitRefuseMessage(u({ ailments: 2 | 4 }))).toBeNull(); // 부동·금책은 고를 수 있다
   });
 });
 

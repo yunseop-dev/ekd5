@@ -13,7 +13,7 @@
 //    매번 "지금 가장 점수가 높은 유닛"부터 움직인다(처치 가능한 유닛이 먼저 움직여 위협을 줄이도록).
 // 4. 책략: ai.ts 의 책략 목록(usableTacticsOf)을 그대로 쓰되, 점수는 위와 같은 가치 단위로 다시 매긴다(피해·회복).
 // 5. HP 가 낮으면 가장 안전한 칸으로 물러나 회복 도구(콩·쌀·복숭아)를 쓴다.
-import { attackCells, effectAreaOffsets } from '../../src/battle/attackRange.js';
+import { areaDirection, attackCells, effectAreaOffsets } from '../../src/battle/attackRange.js';
 import { usableTacticsOf } from '../../src/battle/ai.js';
 import { castAt, resolveItemUse } from '../../src/battle/battleActions.js';
 import { critChance, physDamage, physHitChance, resolveAttack } from '../../src/battle/combat.js';
@@ -494,12 +494,11 @@ function planUnit(ctx: PhaseCtx, U: BattleUnit, state: GameState): Plan | null {
     // 책략
     for (const [id, values] of tacValue) {
       const t = tactics[id]!;
-      const area = effectAreaOffsets(t.areaPattern);
       const centers = t.rangePattern === 11 ? [cell] : attackCells(t.rangePattern, cell.x, cell.y, g.w, g.h);
       if (t.targetFaction === 1) centers.push(cell);
       for (const c of centers) {
         let v = 0;
-        for (const [dx, dy] of area) {
+        for (const [dx, dy] of effectAreaOffsets(t.areaPattern, areaDirection(cell, c))) {
           const x = c.x + dx;
           const y = c.y + dy;
           let who: BattleUnit | null;

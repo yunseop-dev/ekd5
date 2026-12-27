@@ -10,7 +10,10 @@
 //   종류가 바뀌었으면 MEFF.E5[종류+0x34] 연출 → 날씨 그림 다시 읽기(0x44c061).
 // - 날씨 책략(58~60, Tactic_Weather 0x4261c7): 성공했고 목표 단계가 지금 단계와 다를 때만 0x44c102(목표) — 같은 Rand_Below(8)
 //   소비가 일어난다[확인: 0x4262c8].
-import { canCast, weatherKindOf } from './tactics.js';
+import { computeCombatStats } from './combatStats.js';
+import { LEARNABLE_TACTICS } from './exp.js';
+import { hasEquipEffect } from './items.js';
+import { weatherKindOf } from './tactics.js';
 import type { BattleSession } from './session.js';
 import type { Rng } from './rng.js';
 import type { BattleSetup } from './types.js';
@@ -64,25 +67,32 @@ export function turnStartWeather(session: { turn: number; setup: BattleSetup; rn
 }
 
 /**
- * 시전 가능 검사(Tactic_CanCast 0x422439)를 **날씨 종류**로 돌린 책략 목록. battleActions.usableTacticIds 는 단계 번호를
- * 종류로 쓰는 간이판이라(그 파일은 balance 브랜치가 고치는 중), 화면 메뉴는 이 함수를 쓴다.
+ * 플레이어 책략 창에 오르는 책략(`0x467a14`)과 행동 메뉴 책략 단추(`0x43ffcd`~`0x4401fb`)의 공통 조건: 병과 습득 레벨 ≠ 0 이고 ≤ 레벨.
+ * 장비 효과 0x33 이 있으면 상하좌우에 선 유닛(편을 가리지 않음)마다 **그 유닛의** 병과·레벨로 배운 책략도 더한다. MP·날씨·보옥은 보지
+ * 않는다 — MP 가 모자란 줄은 회색으로 남고(`0x4679cd`), 나머지는 고른 뒤 띠 문구로 알린다(tactics.ts tacticCastReject).
+ * AI 목록(`0x43a5d4`)은 0x33 을 보지 않는다(ai.ts usableTacticsOf).
  */
-export function usableTacticIdsByWeather(session: BattleSession, casterSlot: number): number[] {
-  const caster = session.units[casterSlot];
-  if (!caster) return [];
-  const tactics = session.getTactics();
-  const ctx = { classes: session.getClasses(), items: session.getItems(), moveTable: session.getMoveTable(), tactics };
-  const kind = currentWeatherKind(session.setup);
-  const out: number[] = [];
-  for (let id = 0; id < tactics.length; id++) {
-    const t = tactics[id];
-    if (t && canCast(id, caster, t, ctx, kind).ok) out.push(id);
+export function learnedTacticIds(session: BattleSession, slot: number): number[] {
+  const u = session.units[slot];
+  if (!u) return [];
+  const from = [u];
+  const { equipment } = computeCombatStats(u, session.getClasses(), session.getItems());
+  if (hasEquipEffect(0x33, equipment)) {
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
+      const n = session.unitAt(u.x + dx, u.y + dy);
+      if (n) from.push(n);
+    }
   }
-  return out;
+  return session.getTactics().flatMap((t, id) => {
+    const learned = from.some((v) => {
+      const lv = t.learnLevel[v.classId] ?? 0;
+      return lv !== 0 && lv <= v.level;
+    });
+    return id < LEARNABLE_TACTICS && learned ? [id] : [];
+  });
 }
 
-/** 지금 레벨까지 배운 책략이 하나라도 있는가 — 행동 메뉴 책략 단추를 켜는 조건(`0x44014b`~`0x4401fb`: 병과 습득 레벨 ≠ 0 이고 ≤ Lv). */
+/** 행동 메뉴 책략 단추를 켜는 조건. */
 export function hasLearnedTactic(session: BattleSession, slot: number): boolean {
-  const u = session.units[slot];
-  return !!u && session.getTactics().some((t) => (t.learnLevel[u.classId] ?? 0) !== 0 && t.learnLevel[u.classId]! <= u.level);
+  return learnedTacticIds(session, slot).length > 0;
 }
