@@ -48,7 +48,7 @@ export interface StartMenuWindow {
 
 /** 시작 메뉴 대화상자(RT_DIALOG 193). 닫기(×) 단추가 없어 단추 넷 중 하나를 눌러야 닫힌다. */
 export function openStartMenuWindow(stage: Container): StartMenuWindow {
-  const win = makeWindow(stage, APP_TITLE, 135, 95, 640, 480, { veilAlpha: 0 });
+  const win = makeWindow(stage, APP_TITLE, 135, 95, 640, 480, { veilAlpha: 0, enter: () => choose(StartMenuItem.NewGame) }); // Esc 는 받는 단추가 없다(`0x41e71e`)
   let resolve!: (i: StartMenuItem) => void;
   const answer = new Promise<StartMenuItem>((r) => (resolve = r));
   const choose = (i: StartMenuItem): void => {

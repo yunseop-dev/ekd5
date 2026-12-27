@@ -81,4 +81,9 @@ describe('띠 글자·게이지', () => {
     expect(gaugeSplit(150)).toEqual({ red: 200, blue: 0 });
     expect(gaugeSplit(-3)).toEqual({ red: 0, blue: 200 });
   });
+
+  it('툴바 말풍선 글자는 메뉴 글자와 다르다(문자열 표)', () => {
+    const tips = Object.fromEntries(toolbarLayout(true).map((b) => [b.cmd, b.tip]));
+    expect([tips[Cmd.Items], tips[Cmd.Treasure], tips[Cmd.Victory]]).toEqual(['소지 아이템 일람', '보물도감', '승리조건']);
+  });
 });

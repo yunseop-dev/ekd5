@@ -1,12 +1,12 @@
 // 「아이템 정보」 창(RT_DIALOG 167, 204×145 DLU). 여는 곳 `0x40c2e7(창, 아이템, 레벨, 경험치)`: 아이템 목록의 줄(`0x4696ed`),
 // 장수 정보 장비 탭의 그림(`0x47972d`), 보물 도감의 칸(`0x47234c`, 레벨 1·경험치 0). 채우기 `0x40ccc6`, 그림 `0x4721e2`, Exp 막대 `0x47226b`.
-// 자리는 대화상자 템플릿의 (270, 400) DLU 지만 화면 밖이라 Windows 가 안으로 밀어 넣는다 — 여기서는 가운데에 둔다 [근사].
+// 제목 없는 창이고 자리·소리·오른쪽 단추 닫기는 winKit makeInfoWindow(`0x471abc`·`0x470931`).
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import type { Class, Item } from '../data/master.js';
 import { canPersonClassEquip, itemKind } from '../town/items.js';
 import { itemAttrName } from '../town/shop.js';
 import { equipEffectLines } from './town/personPanel.js';
-import { C, bar, button, dx, dy, groupBox, label, makeWindow, sunken, wrapByWidth } from './town/winKit.js';
+import { C, bar, button, dx, dy, groupBox, label, makeInfoWindow, sunken, wrapByWidth } from './town/winKit.js';
 
 /** 「장비 가능 부대」 13칸(1472~1484). 칸 번호 = 병과 계열(`0x406ca6`). */
 export const CLASS_FAMILY_LABELS = ['군주계', '보병계', '궁병계', '기병계', '궁기병계', '포차계', '무도가계', '적병계', '책사계', '풍수사계', '도사계', '기마책사계', '무희계'] as const;
@@ -58,7 +58,7 @@ export function openItemInfo(host: ItemInfoHost, d: ItemInfoData | null): Promis
       win.destroy();
       resolve();
     };
-    const win = makeWindow(host.stage, '아이템 정보', 204, 145, 640, 480, { veilAlpha: 0, onClose: close });
+    const win = makeInfoWindow(host.stage, 204, 145, close);
     const b = win.body;
     const icon = new Graphics();
     sunken(icon, dx(10), dy(5), 34, 34, C.face);

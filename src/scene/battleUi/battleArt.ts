@@ -31,6 +31,7 @@ function indexed(data: Uint8Array, w: number, h: number, pal: readonly RGB[], tr
 export class BattleArt {
   private mark: Uint8Array | null | undefined;
   private mgcDll: Uint8Array | null | undefined;
+  private mapAttrDll: Uint8Array | null | undefined;
   private pal: readonly RGB[] = [];
   private cache = new Map<string, Texture | null>();
   private readonly files: GameFiles;
@@ -39,16 +40,23 @@ export class BattleArt {
     this.files = files;
   }
 
+  private async tryRead(name: string): Promise<Uint8Array | null> {
+    try {
+      return await this.files.read(name);
+    } catch {
+      return null;
+    }
+  }
+
+  /** DLL 그림(책략·지형)만 읽는다 — 전투 밖에서 여는 창(장수 정보·지형 정보 일람)도 쓴다. 팔레트와 상관없다. */
+  async loadIcons(): Promise<void> {
+    if (this.mgcDll === undefined) this.mgcDll = await this.tryRead('MGCICON.DLL');
+    if (this.mapAttrDll === undefined) this.mapAttrDll = await this.tryRead('MAPATR.DLL');
+  }
+
   async load(pal: readonly RGB[]): Promise<void> {
-    const tryRead = async (name: string): Promise<Uint8Array | null> => {
-      try {
-        return await this.files.read(name);
-      } catch {
-        return null;
-      }
-    };
-    if (this.mark === undefined) this.mark = await tryRead('MARK.E5');
-    if (this.mgcDll === undefined) this.mgcDll = await tryRead('MGCICON.DLL');
+    if (this.mark === undefined) this.mark = await this.tryRead('MARK.E5');
+    await this.loadIcons();
     if (pal !== this.pal) {
       for (const t of this.cache.values()) t?.destroy(true);
       this.cache.clear();
@@ -122,6 +130,14 @@ export class BattleArt {
       const bmp = this.mgcDll ? extractBitmapResource(this.mgcDll, 100 + iconIndex * 2 + (size === 32 ? 1 : 0), 1041) : null;
       if (!bmp) return null;
       return tex(new Uint8Array(bmp.rgba), bmp.width, bmp.height);
+    });
+  }
+
+  /** MAPATR.DLL 48×48 지형 그림(비트맵 100 + 지형 번호, 28개, `0x46e6e2`). */
+  terrainIcon(terrain: number): Texture | null {
+    return this.memo(`map:${terrain}`, () => {
+      const bmp = this.mapAttrDll ? extractBitmapResource(this.mapAttrDll, 100 + terrain, 1041) : null;
+      return bmp ? tex(new Uint8Array(bmp.rgba), bmp.width, bmp.height) : null;
     });
   }
 }

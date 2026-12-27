@@ -82,6 +82,15 @@ export function bagLevels(state: GameState, itemId: number): number[] {
 export function grantItem(state: GameState, itemId: number, qty = 1, level = 1, exp = 0): void {
   if (qty <= 0) return;
   const cur = state.itemBag.get(itemId) ?? 0;
+  const item = state.items[itemId];
+  if (item && itemKind(item) === 'consumable') {
+    // 소모품 넣기(`0x40deb3`): 99개면(`0x40df41`) 넣지 않고 그 자리에서 매각가(레벨 0, `0x40cc2c`)만큼 금으로(999999 상한, `0x40e05b`).
+    // 비매품 가격 255 는 65535 로 계산된다(`0x40cc5e`). 문구 없이 조용히 바뀐다.
+    const room = Math.max(0, Math.min(qty, MAX_TOOL_COUNT - cur));
+    if (room > 0) state.itemBag.set(itemId, cur + room);
+    if (qty > room) state.gold = Math.min(999999, state.gold + (sellPrice(item, 0) ?? 0xffff) * (qty - room));
+    return;
+  }
   state.itemBag.set(itemId, cur + qty);
   if (level > 1 || exp > 0) {
     const lv = state.itemLevels.get(itemId) ?? [];

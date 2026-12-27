@@ -15,7 +15,8 @@ import { itemAttrName } from '../../town/shop.js';
 import type { GameState } from '../../vm/state.js';
 import { buildUnitInfo, personBiography } from '../unitInfoView.js';
 import { equipEffectLines } from '../town/personPanel.js';
-import { C, bar, button, dx, dy, groupBox, label, listView, makeWindow, sunken, wrapByWidth } from '../town/winKit.js';
+import { stretchColumns } from '../../town/listSort.js';
+import { C, bar, button, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, playDialogSound, sunken, wrapByWidth } from '../town/winKit.js';
 import { aptitudeRows, classDescription, classGradeRows, HIT_COLORS, hitAreaFromImage, hitAreaPixels, hitAreaRuns, type HitColor, lastGeneralInfoTab, rememberGeneralInfoTab } from './generalInfoModel.js';
 import { tacticEffectName } from './menus.js';
 
@@ -44,7 +45,7 @@ export interface GeneralInfoData {
   status: string;
   stats: { atk: number; spi: number; def: number; agi: number; mor: number; move: number };
   equip: { title: string; itemId: number | null; name: string; level: number; exp: number; effects: string[] }[];
-  tactics: { name: string; effect: string; mp: number }[];
+  tactics: { id: number; name: string; effect: string; mp: number }[];
   biography: string | null;
   aptitudes: [number, number, number, number, number];
   attackPattern: number;
@@ -62,8 +63,8 @@ export function statusText(ailments: number): string {
   return names.length ? names.join(' ') : '정상';
 }
 
-function tacticRows(tactics: readonly Tactic[], classId: number, level: number): { name: string; effect: string; mp: number }[] {
-  return tactics.filter((t) => (t.learnLevel[classId] ?? 0) > 0 && (t.learnLevel[classId] ?? 0) <= level).map((t) => ({ name: t.name, effect: tacticEffectName(t.effectType), mp: t.mpCost }));
+function tacticRows(tactics: readonly Tactic[], classId: number, level: number): { id: number; name: string; effect: string; mp: number }[] {
+  return tactics.filter((t) => (t.learnLevel[classId] ?? 0) > 0 && (t.learnLevel[classId] ?? 0) <= level).map((t) => ({ id: tactics.indexOf(t), name: t.name, effect: tacticEffectName(t.effectType), mp: t.mpCost }));
 }
 
 /** 전투 밖의 동료(장수 일람 → 장수 정보 `0x47cfea` → `0x47b99b`). slot 자리에는 장수 번호를 넣는다. HP·MP 는 최대값. */
@@ -158,6 +159,8 @@ export interface GeneralInfoHost {
   hitAreaImage?(pattern: number): Promise<ArrayLike<number> | null>;
   /** 장비 탭의 그림을 누르면 여는 「아이템 정보」 창(`0x47972d` → `0x40c2e7`). */
   itemInfo?(itemId: number, level: number, exp: number): Promise<void>;
+  /** 책략 탭의 줄을 누르면(왼쪽·오른쪽 단추 모두) 여는 「책략 정보」 창(`0x40e690` → `0x46780d`). */
+  tacticInfo?(tacticId: number): Promise<void>;
 }
 
 /**
@@ -183,6 +186,7 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
         close();
         return;
       }
+      // 이 창만 모달리스(`0x47bd96` CreateDialogParam)라 원작에서도 Esc·Enter 로 닫히지 않는다 — 닫음·× 만(winKit 대화상자 키보드).
       win = makeWindow(host.stage, '장수 정보', 184, 207, 640, 480, { veilAlpha: 0, x: 333, y: 71, onClose: close });
       const b = win.body;
       // 얼굴(1076: 3,3,38,57)
@@ -222,6 +226,7 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
       drawTabs(b, tab, (t) => {
         tab = t;
         rememberGeneralInfoTab(t);
+        playDialogSound(0);
         draw();
       });
       const page = new Container();
@@ -229,14 +234,15 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
       b.addChild(page);
       drawPage(host, page, d, tab);
       const nav = (step: number): void => {
-        if (order.length === 0) return;
-        idx = (idx + step + order.length) % order.length;
+        if (idx + step < 0 || idx + step >= order.length) return;
+        idx += step;
         draw();
       };
       const prev = button(b, dx(4), dy(189), dx(50), dy(13), '앞의 장수로', () => nav(-1));
       const next = button(b, dx(54), dy(189), dx(50), dy(13), '다음 장수로', () => nav(1));
-      prev.setEnabled(order.length > 1);
-      next.setEnabled(order.length > 1);
+      // 돌지 않는다 — 양 끝에서 그쪽 단추가 꺼진다(`0x47a8aa`·`0x47b51a`·`0x47b55d`).
+      prev.setEnabled(idx > 0);
+      next.setEnabled(idx < order.length - 1);
       button(b, dx(130), dy(189), dx(50), dy(13), '닫음', close);
     };
     draw();
@@ -400,7 +406,7 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
     });
     return;
   }
-  // 200 책략: 리스트 뷰(이름·효과·MP). 목록 클래스 `0x4901a8`(짝·홀 줄무늬). 줄을 누르면 열리는 책략 정보(285)는 아직 없다.
-  const list = listView<number>(p, 0, dy(1), dx(95), dy(152), [{ title: '책략명', width: 48 }, { title: '효과', width: 62 }, { title: 'MP', width: 24, align: 'right' }], { striped: true });
-  list.setRows(d.tactics.map((t, i) => ({ cells: [t.name, t.effect, String(t.mp)], data: i })));
+  // 200 책략: 리스트 뷰(이름·효과·MP). 목록 클래스 `0x4901a8`(짝·홀 줄무늬). 줄을 누르면 책략 정보(285). 열은 스크롤 막대를 뺀 폭에 맞춘다(`0x47bf9e` → `0x4660a3`).
+  const list = listView<number>(p, 0, dy(1), dx(95), dy(152), stretchColumns([{ title: '책략명', width: 48 }, { title: '효과', width: 62 }, { title: 'MP', width: 24, align: 'right' }], listClientWidth(dx(95), dy(152), d.tactics.length)), { striped: true, onInfo: (id) => void host.tacticInfo?.(id) });
+  list.setRows(d.tactics.map((t) => ({ cells: [t.name, t.effect, String(t.mp)], data: t.id })));
 }

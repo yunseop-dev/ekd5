@@ -1,0 +1,201 @@
+// 대화상자 키보드(Esc·Enter)·제목 없는 정보 창(167·285)·목록 창(282/242) 크기와 스크롤 — 원작 대화상자 관리자·`0x467fcd`·`0x471abc`·`0x470931`.
+import { Container, Text, type FederatedPointerEvent } from 'pixi.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MoveRow, Tactic } from '../../src/data/master.js';
+import { openGeneralInfo } from '../../src/scene/battleUi/generalInfo.js';
+import { type MenuChild, battleMenuPosition, buildTableWindow, tableWindowRows } from '../../src/scene/battleUi/menus.js';
+import { openItemInfo } from '../../src/scene/itemInfo.js';
+import { messageBox } from '../../src/scene/saveDialog.js';
+import { openTacticInfo, tacticInfoData } from '../../src/scene/tacticInfo.js';
+import { compareTerrains, openTerrainListWindow, terrainEffectCell, terrainListIcons, terrainMoveCell } from '../../src/scene/terrainList.js';
+import { confirmBox, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogSound } from '../../src/scene/town/winKit.js';
+
+// 글자 폭 재기는 캔버스가 필요하다.
+beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
+afterEach(() => {
+  setDialogSound(() => undefined);
+  vi.restoreAllMocks();
+});
+const settled = async (p: Promise<unknown>): Promise<boolean> => {
+  let done = false;
+  void p.then(() => (done = true));
+  await Promise.resolve();
+  await Promise.resolve();
+  return done;
+};
+const ITEM = { itemId: 87, name: '콩', level: null, exp: null, attr: '도구', price: '100', effects: [], description: '', families: [] };
+const itemHost = (stage: Container) => ({ stage, itemIcon: async () => null });
+
+describe('대화상자 키보드', () => {
+  it('Esc = 취소, Enter = 처음 초점 단추', async () => {
+    const yes = confirmBox(new Container(), '확인', '?');
+    expect(dispatchDialogKey('Enter')).toBe(true);
+    expect(await yes).toBe(true);
+    const no = confirmBox(new Container(), '확인', '?');
+    dispatchDialogKey('Escape');
+    expect(await no).toBe(false);
+    const msg = messageBox(new Container(), { title: '저장', text: '?', buttons: ['예', '아니오'], icon: null });
+    dispatchDialogKey('Escape');
+    expect(await msg.answer).toBe(1);
+  });
+
+  it('맨 위 창만 받고, 누르고 있어 되풀이되는 키는 창을 닫지 않는다', async () => {
+    const stage = new Container();
+    const below = openItemInfo(itemHost(stage), ITEM);
+    const above = openItemInfo(itemHost(stage), ITEM);
+    dispatchDialogKey('Escape', true);
+    expect(await settled(above)).toBe(false);
+    dispatchDialogKey('Escape');
+    expect(await settled(above)).toBe(true);
+    expect(await settled(below)).toBe(false);
+    dispatchDialogKey('Enter');
+    expect(await settled(below)).toBe(true);
+    expect(dispatchDialogKey('Escape')).toBe(false);
+  });
+
+  it('장수 정보(모달리스 166)는 Esc·Enter 로 닫히지 않고, 양 끝에서 앞/다음 장수로 돌지 않는다', async () => {
+    const stage = new Container();
+    const shown: number[] = [];
+    const tacticInfo = vi.fn(async () => undefined);
+    const data = (slot: number) => {
+      shown.push(slot);
+      return { personId: slot, name: `p${slot}`, belong: '', gold: null, className: '', level: 1, exp: 0, hp: 1, maxHp: 1, mp: 1, maxMp: 1, status: '정상', tactics: [{ id: 33, name: '책략', effect: '', mp: 4 }], stats: [], equips: [], grades: [], aptitudes: [] } as never;
+    };
+    const p = openGeneralInfo({ stage, faceTexture: () => undefined, unitTexture: () => null, itemIcon: async () => null, tacticInfo }, data, [3, 4], 4, 4);
+    expect(dispatchDialogKey('Escape')).toBe(false);
+    expect(dispatchDialogKey('Enter')).toBe(false);
+    expect(await settled(p)).toBe(false);
+    const buttons: Container[] = [];
+    let body: Container | null = null;
+    const walk = (c: Container): void => {
+      if (c.cursor === 'pointer' && c.listenerCount('pointerup')) buttons.push(c);
+      if (c.label === 'list-body') body = c;
+      c.children.forEach((k) => walk(k as Container));
+    };
+    walk(stage);
+    // 단추 차례: 앞의 장수로, 다음 장수로, 닫음. 마지막 장수에서 「다음」은 꺼져 있다.
+    expect(buttons.map((b) => b.cursor)).toHaveLength(2);
+    // 책략 탭의 줄을 누르면 그 책략의 정보 창.
+    vi.spyOn(body!, 'toLocal').mockReturnValue({ x: 5, y: 5 } as never);
+    body!.emit('pointertap' as 'pointerdown', { button: 0, global: { x: 0, y: 0 }, stopPropagation: () => undefined } as unknown as FederatedPointerEvent);
+    expect(tacticInfo).toHaveBeenCalledWith(33);
+    expect(shown).toEqual([4]);
+  });
+});
+
+describe('제목 없는 정보 창(167·285)', () => {
+  it('자리: 커서에서 열리고 오른쪽 절반이면 왼쪽으로, 세로는 비례해 올린다(`0x471abc`)', () => {
+    expect(infoWindowPosition({ x: 100, y: 0 }, 200, 100)).toEqual({ x: 100, y: 0 });
+    expect(infoWindowPosition({ x: 500, y: 240 }, 200, 100)).toEqual({ x: 300, y: 190 });
+    expect(infoWindowPosition({ x: 320, y: 480 }, 200, 100)).toEqual({ x: 320, y: 380 });
+  });
+
+  it('열 때 SE00, 오른쪽 단추로 닫으면 SE01(`0x470931`)', async () => {
+    const se: number[] = [];
+    setDialogSound((n) => se.push(n));
+    const stage = new Container();
+    const p = openItemInfo(itemHost(stage), ITEM);
+    const frame = (stage.children[0] as Container).children[1] as Container;
+    frame.emit('rightclick' as 'pointerdown', { stopPropagation: () => undefined } as unknown as FederatedPointerEvent);
+    expect(await settled(p)).toBe(true);
+    expect(se).toEqual([0, 1]);
+  });
+
+  it('책략 정보: 설명은 IMSG 150 + 번호, 범위 번호 0xFF 는 16·1 로 바꾼다(`0x40c372`·`0x471d89`·`0x471eb2`)', async () => {
+    const t = { name: '선풍', effectType: 3, targetFaction: 0, rangePattern: 0xff, areaPattern: 0xff, mpCost: 6, animation: 2, learnLevel: [], raw: new Uint8Array() } as Tactic;
+    const imsg: string[] = [];
+    imsg[151] = '바람을 일으킨다.';
+    const d = tacticInfoData([t, t], imsg, 1)!;
+    expect(d).toMatchObject({ name: '선풍', effect: '공격 (바람)', mp: 6, description: '바람을 일으킨다.', rangeImage: 16, effectImage: 1 });
+    const areas: string[] = [];
+    const p = openTacticInfo({ stage: new Container(), tacticIcon: () => null, areaImage: async (f, n) => (areas.push(`${f}:${n}`), null) }, d);
+    expect(areas).toEqual(['HITAREA.E5:16', 'EFFAREA.E5:1']);
+    dispatchDialogKey('Escape');
+    expect(await settled(p)).toBe(true);
+  });
+});
+
+describe('책략·도구 목록 창(282/242)', () => {
+  const art = { stone: null, marble: null, cmdIcon: () => null };
+  const build = (n: number, firstRow = 0) =>
+    buildTableWindow(art, 196, [{ title: '책략명', width: 70 }], Array.from({ length: n }, (_, i) => ({ cells: [`t${i}`], onClick: () => undefined })), () => undefined, { name: '가후', mp: 1, maxMp: 1 }, undefined, firstRow);
+  const shown = (w: { children: MenuChild[] }): string[] => w.children.filter((c) => c.visible && c.labelText?.startsWith('t')).map((c) => c.labelText!);
+
+  it('줄 수만큼 길어지되 5~23줄, 넘으면 스크롤 막대(`0x467fcd`)', () => {
+    expect(tableWindowRows(1)).toEqual({ visible: 5, scroll: false });
+    expect(tableWindowRows(23)).toEqual({ visible: 23, scroll: false });
+    expect(tableWindowRows(40)).toEqual({ visible: 23, scroll: true });
+    const w = build(40);
+    expect(w.h).toBeLessThanOrEqual(480);
+    expect(w.h).toBe(build(23).h);
+    expect(w.w).toBe(build(23).w + 16);
+  });
+
+  it('굴리면 보이는 줄만 창 안에 있고, 끝까지 가면 마지막 줄이 보인다', () => {
+    const w = build(40);
+    expect(shown(w)).toHaveLength(23);
+    expect(w.setTop(3)).toBe(true);
+    expect(shown(w)[0]).toBe('t3');
+    w.setTop(99);
+    expect(w.top()).toBe(17);
+    expect(shown(w).at(-1)).toBe('t39');
+    expect(w.setTop(99)).toBe(false);
+    const last = w.children.find((c) => c.labelText === 't39')!;
+    expect(last.y + last.menuH!).toBeLessThan(w.children.at(-1)!.y);
+    expect(shown(build(40, 5))[0]).toBe('t5');
+  });
+
+  it('스크롤 막대: 화살표 한 줄, 궤도 한 쪽, 손잡이 끌기', () => {
+    const w = build(40);
+    const bar = w.children.find((c) => c.onPress)!;
+    const H = bar.menuH!;
+    expect(bar.onPress!(H - 2)).toBeNull();
+    expect(w.top()).toBe(1);
+    bar.onPress!(H - 20);
+    expect(w.top()).toBe(17);
+    bar.onPress!(2);
+    expect(w.top()).toBe(16);
+    w.setTop(0);
+    const drag = bar.onPress!(18)!;
+    drag(H);
+    expect(w.top()).toBe(17);
+    drag(0);
+    expect(w.top()).toBe(0);
+    for (const top of [0, 5, 17]) expect(scrollTopAt(359, 40, 23, scrollThumb(359, 40, 23, top).y)).toBe(top);
+  });
+
+  it('자리: 부대가 맵 화면 왼쪽 절반이면 +64, 아니면 −(폭 + 16). 세로 가운데 맞춤(`0x4681de`~, 영상 S_01 168s)', () => {
+    const view = { x: 0, y: 56, w: 640, h: 400 };
+    expect(battleMenuPosition({ x: 298, y: 250 }, 83, 116, view)).toEqual({ x: 362, y: 216 });
+    expect(battleMenuPosition({ x: 400, y: 250 }, 83, 116, view)).toEqual({ x: 301, y: 216 });
+    // 맵 화면보다 긴 창도 화면 안에 든다.
+    const p = battleMenuPosition({ x: 298, y: 250 }, 212, 461, view);
+    expect(p.y + 461).toBeLessThanOrEqual(480);
+    expect(p.y).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('지형 정보 일람(335)', () => {
+  const row = (eff: number, cost: number): MoveRow => ({ terrainEffect: new Array(30).fill(eff), moveCost: new Array(30).fill(cost) });
+  it('지형 효과 글자(`0x46ece3`)와 소비 이동력(`0x46edfe`)', () => {
+    expect([13, 12, 11, 10, 9, 8].map((v) => terrainEffectCell(row(v, 1), 0).text)).toEqual(['★', '★', '◎', '○', '△', '×']);
+    expect(terrainEffectCell(row(12, 0xff), 0).text).toBe('--'); // 못 들어가는 지형
+    expect(terrainMoveCell(row(10, 3), 0).text).toBe('3');
+    expect(terrainMoveCell(row(10, 0xff), 0).text).toBe('--');
+  });
+  it('속성 그림은 불·물·땅·바람 차례로 쓸 수 있는 것만(`0x46e97c`~)', () => {
+    expect(terrainListIcons(0)).toEqual([0, 10]); // 평지: 불·바람
+    expect(terrainListIcons(3)).toEqual([15, 10]); // 황무지: 땅·바람
+    expect(terrainListIcons(12)).toEqual([]);
+  });
+  it('머리 정렬: 지형은 번호 순, 계열은 값이 큰 것부터(`0x46ebd6`)', () => {
+    const t = [{ terrainEffect: [8, 12], moveCost: [1, 2] }];
+    expect(compareTerrains('effect', t, 0, 0, 1)).toBeLessThan(0);
+    expect(compareTerrains('effect', t, 1, 0, 1)).toBeGreaterThan(0);
+  });
+  it('창을 열고 Esc 로 닫는다', async () => {
+    const p = openTerrainListWindow({ stage: new Container(), moveTable: [], terrainIcon: () => null, tacticIcon: () => null });
+    dispatchDialogKey('Escape');
+    expect(await settled(p)).toBe(true);
+  });
+});

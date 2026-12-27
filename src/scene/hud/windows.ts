@@ -98,7 +98,7 @@ export const SETTINGS_WINDOW_POS = { x: 286, y: 67 } as const;
 export function openSettingsWindow(host: WindowHost): Promise<GameSettings | null> {
   return new Promise((resolve) => {
     const s: GameSettings = { ...DEFAULT_SETTINGS, ...getSettings() };
-    const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, veilAlpha: 0 });
+    const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, veilAlpha: 0, enter: () => done(true), escape: () => done(false) });
     const b = win.body;
     b.addChild(label('항목을 누르고 설정해 주십시오.', dx(9), dy(3)));
     b.addChild(label('설정을 종료한 후「OK」를 선택해 주십시오.', dx(9), dy(16)));
@@ -127,7 +127,11 @@ export function openSettingsWindow(host: WindowHost): Promise<GameSettings | nul
 
 export function openItemListWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
-    const win = makeWindow(host.stage, '소유 아이템 일람', 288, 209);
+    const close = (): void => {
+      win.destroy();
+      resolve();
+    };
+    const win = makeWindow(host.stage, '소유 아이템 일람', 288, 209, 640, 480, { enter: close, escape: close });
     const b = win.body;
     const page = new Container();
     tabs(b, dx(1), dy(1), dx(286), dy(190), ['무기 일람', '도구 일람'], (i) => draw(i));
@@ -149,10 +153,7 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
       list.setRows(rows.map((r) => ({ cells: r.cells, colors: r.cells.map((c, k) => ((kinds[k] === 'owner' && c === '창고') || (kinds[k] === 'special' && c === '있음') ? DARK_RED : undefined)), icon: host.itemIcon(r.itemId, 16), data: r })));
     };
     draw(0);
-    button(b, dx(235), dy(194), dx(50), dy(14), '닫음', () => {
-      win.destroy();
-      resolve();
-    });
+    button(b, dx(235), dy(194), dx(50), dy(14), '닫음', close);
   });
 }
 
@@ -191,7 +192,11 @@ export function openTreasureWindow(host: WindowHost): Promise<void> {
     const CW = dx(109) + 4;
     const CH = dy(40) + 4;
     const VIS = 6;
-    const win = makeWindow(host.stage, '보물도감', (CW * 3 + 22) / 1.5, (CH * VIS + 34) / 1.5);
+    const close = (): void => {
+      win.destroy();
+      resolve();
+    };
+    const win = makeWindow(host.stage, '보물도감', (CW * 3 + 22) / 1.5, (CH * VIS + 34) / 1.5, 640, 480, { enter: close, escape: close });
     const b = win.body;
     const grid = new Container();
     grid.position.set(2, 2);
@@ -252,10 +257,7 @@ export function openTreasureWindow(host: WindowHost): Promise<void> {
     b.eventMode = 'static';
     b.on('wheel', (e: FederatedWheelEvent) => scroll(e.deltaY > 0 ? 1 : -1));
     b.addChild(label(`지금까지 발견한 보물: ${ids.filter((id) => found.has(id)).length} / ${ids.length}`, 8, CH * VIS + 12));
-    button(b, win.w - dx(50) - 8, CH * VIS + 8, dx(50), dy(14), '닫음', () => {
-      win.destroy();
-      resolve();
-    });
+    button(b, win.w - dx(50) - 8, CH * VIS + 8, dx(50), dy(14), '닫음', close);
   });
 }
 
@@ -264,7 +266,11 @@ export function openTreasureWindow(host: WindowHost): Promise<void> {
 /** 장수 일람(대화상자 186) 창. 열 11개·정렬 = generalList.ts. 전투 중이면 왼쪽 아래 「아군 / 적군」 라디오로 편을 바꾼다. */
 export function openGeneralListWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
-    const win = makeWindow(host.stage, '장수 일람', 397, 177);
+    const close = (): void => {
+      win.destroy();
+      resolve();
+    };
+    const win = makeWindow(host.stage, '장수 일람', 397, 177, 640, 480, { enter: close, escape: close });
     const layer = new Container();
     win.body.addChild(layer);
     const w = dx(389);
@@ -285,10 +291,7 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
         draw(i === 0);
       });
     }
-    button(win.body, dx(343), dy(159), dx(50), dy(13), '닫음', () => {
-      win.destroy();
-      resolve();
-    });
+    button(win.body, dx(343), dy(159), dx(50), dy(13), '닫음', close);
   });
 }
 
@@ -296,12 +299,13 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
 
 export function openVersionWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
-    const win = makeWindow(host.stage, '버전 정보', 134, 70);
-    win.body.addChild(label('三國志曹操傳 (웹 재구현)', dx(8), dy(10)));
-    win.body.addChild(label('ekd5-web', dx(8), dy(26)));
-    button(win.body, dx(42), dy(48), dx(50), dy(14), 'OK', () => {
+    const close = (): void => {
       win.destroy();
       resolve();
-    });
+    };
+    const win = makeWindow(host.stage, '버전 정보', 134, 70, 640, 480, { enter: close, escape: close });
+    win.body.addChild(label('三國志曹操傳 (웹 재구현)', dx(8), dy(10)));
+    win.body.addChild(label('ekd5-web', dx(8), dy(26)));
+    button(win.body, dx(42), dy(48), dx(50), dy(14), 'OK', close);
   });
 }

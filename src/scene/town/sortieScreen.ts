@@ -42,7 +42,8 @@ let sortState: SortieSortState = initialSortieSortState();
 /** 결정이면 고른 명단(강제 포함), 취소면 null. */
 export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Promise<number[] | null> {
   return new Promise((resolve) => {
-    const win = makeWindow(host.stage, '장수 선택', 410, 303);
+    // 처음 초점 = 취소(236 의 첫 탭 정지 단추이자 기본 단추), IDCANCEL 도 취소(`0x4609d1`).
+    const win = makeWindow(host.stage, '장수 선택', 410, 303, 640, 480, { enter: () => done(null), escape: () => done(null) });
     let selected = initialSortieSelection(roster);
     let hovered: number | null = roster.candidates[0] ?? null;
     // 격자 순서: 열 때 레벨→부대속성 순으로 정렬(B11), 단추를 누르면 지금 순서를 그 모드로 다시 정렬(강제 인원 포함) [확인].

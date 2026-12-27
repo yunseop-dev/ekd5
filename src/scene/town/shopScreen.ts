@@ -84,7 +84,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       resolve();
     };
     // 제목 막대 오른쪽 × 단추(대화상자 style WS_SYSMENU) = 종료 [확인: 영상 12s, D-S4].
-    const win = makeWindow(host.stage, '구입', 395, 227, 640, 480, { onClose: () => close() });
+    const win = makeWindow(host.stage, '구입', 395, 227, 640, 480, { onClose: () => close(), enter: close, escape: close });
     const roster = rosterIds(state);
     const rosterItems = roster.map((id) => ({ name: state.personName(id), cls: personSheet(state, id).className }));
     let personIdx = 0;
@@ -230,7 +230,11 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
 export function openSellScreen(host: TownScreenHost): Promise<void> {
   return new Promise((resolve) => {
     const state = host.state;
-    const win = makeWindow(host.stage, '매각', 313, 227);
+    const close = (): void => {
+      win.destroy();
+      resolve();
+    };
+    const win = makeWindow(host.stage, '매각', 313, 227, 640, 480, { enter: close, escape: close });
     let tab: 0 | 1 = 0;
     groupBox(win.body, dx(3), dy(2), dx(307), dy(204), '창고 일람');
     const left = new Container();
@@ -320,9 +324,6 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
 
     buildList();
     drawGold();
-    button(win.body, dx(257), dy(209), dx(50), dy(15), '종료', () => {
-      win.destroy();
-      resolve();
-    });
+    button(win.body, dx(257), dy(209), dx(50), dy(15), '종료', close);
   });
 }

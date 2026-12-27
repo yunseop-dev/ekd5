@@ -117,9 +117,10 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
     expect(battleGeneralRows(session, s, true).map((x) => x.id)).toContain(sou.personId);
   });
 
-  it('열 너비 늘리기(`0x4660a3`): 좁으면 비례해서, 나머지는 첫 열. 넓으면 그대로', () => {
+  it('열 너비 맞추기(`0x4660a3`): 비례해서 나누고 나머지는 첫 열', () => {
     expect(stretchColumns([{ width: 101 }, { width: 48 }, { width: 24 }], 346).map((c) => c.width)).toEqual([202, 96, 48]);
-    expect(stretchColumns([{ width: 101 }], 50).map((c) => c.width)).toEqual([101]);
+    // 넓을 때도 줄인다(`0x466129`·`0x466151` 은 같을 때만 건너뜀) — 장수 정보 책략 탭 142px 에 스크롤 막대가 생기면 122px.
+    expect(stretchColumns([{ width: 48 }, { width: 62 }, { width: 24 }], 122).map((c) => c.width)).toEqual([44, 56, 22]);
   });
 
   it('도구 일람은 소모품만', () => {

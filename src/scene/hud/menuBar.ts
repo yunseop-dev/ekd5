@@ -89,11 +89,11 @@ export function mountMenuBar(host: HTMLElement, sink: HudCommandSink): MenuBarHa
     t.setAttribute('role', 'menuitem');
     t.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      if (openIndex === i) close();
+      if (openIndex === i || t.classList.contains('off')) close();
       else open(i);
     });
     t.addEventListener('pointerenter', () => {
-      if (openIndex >= 0 && openIndex !== i) open(i);
+      if (openIndex >= 0 && openIndex !== i && !t.classList.contains('off')) open(i);
     });
     titles.push(t);
     el.appendChild(t);
