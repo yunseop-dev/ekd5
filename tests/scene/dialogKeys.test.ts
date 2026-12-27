@@ -193,6 +193,32 @@ describe('지형 정보 일람(335)', () => {
     expect(compareTerrains('effect', t, 0, 0, 1)).toBeLessThan(0);
     expect(compareTerrains('effect', t, 1, 0, 1)).toBeGreaterThan(0);
   });
+  it('목록에 초점이 있으면 위·아래·End·Home 으로 고른 줄이 움직이고 보이게 굴러간다(SysListView32)', async () => {
+    const stage = new Container();
+    const p = openTerrainListWindow({ stage, moveTable: [], terrainIcon: () => null, tacticIcon: () => null });
+    const walk = (c: Container): Container[] => [c, ...c.children.flatMap((k) => walk(k as Container))];
+    // 보이는 줄 가운데 고른 줄(띠가 켜진 줄)의 지형 번호.
+    const state = (): { first: number; picked: number[] } => {
+      const rows = walk(stage).filter((c) => c.label?.startsWith('terrain-row-') && c.parent!.parent!.visible);
+      const n = (c: Container): number => Number(c.label.slice('terrain-row-'.length));
+      return { first: n(rows[0]!), picked: rows.filter((c) => c.children[1]!.visible).map(n) };
+    };
+    expect(state()).toEqual({ first: 0, picked: [] });
+    dispatchDialogKey('ArrowDown'); // 닫음 → 목록
+    expect(state().picked).toEqual([]);
+    dispatchDialogKey('ArrowDown');
+    dispatchDialogKey('ArrowDown');
+    expect(state()).toEqual({ first: 0, picked: [1] });
+    dispatchDialogKey('End');
+    expect(state().picked).toEqual([27]);
+    expect(state().first).toBeGreaterThan(0);
+    dispatchDialogKey('Home');
+    expect(state()).toEqual({ first: 0, picked: [0] });
+    dispatchDialogKey('Tab');
+    expect(state().picked).toEqual([]); // 초점을 잃으면 푼다
+    dispatchDialogKey('Escape');
+    expect(await settled(p)).toBe(true);
+  });
   it('창을 열고 Esc 로 닫는다', async () => {
     const p = openTerrainListWindow({ stage: new Container(), moveTable: [], terrainIcon: () => null, tacticIcon: () => null });
     dispatchDialogKey('Escape');

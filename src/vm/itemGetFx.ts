@@ -46,6 +46,7 @@ export async function presentBattleItemGet(state: GameState, r: SceneRenderer, a
   // 레벨(태그73, 0 이면 동료 기준 레벨로 자동 `0x4168cb`) → 상한이면 경험치 0xFF(`0x45bc5c`~`0x45bd21`). town/shop.ts itemGetStoredCopy.
   const copy = item ? itemGetStoredCopy(item, state.partyBaseLevel(), val(args[1]) === NONE ? 0 : val(args[1])) : { level: 1, exp: 0 };
   await storeItem(state, r, itemId, copy.level, copy.exp);
+  state.record.addTreasures([itemId], state.items); // `0x416ac8`
   // 되돌림은 `0x441e2a` 다시 그리기뿐(화면 맞춤 없음) — UNIT_ANIM 0 그림만.
   if (restore && u && u.status === UnitStatus.OnMap) await r.battleUnitAnim(u.slot, 0);
 }

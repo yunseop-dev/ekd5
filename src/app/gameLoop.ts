@@ -13,6 +13,7 @@ import { battleTitleFor } from '../scene/battleTitle.js';
 import { LoadGameSignal } from '../vm/loadGame.js';
 import { hasImsg, setImsg } from '../vm/imsgStore.js';
 import { GameState } from '../vm/state.js';
+import { recordHeldTreasures } from '../town/personSheet.js';
 import { deserializeGameState, serializeGameState, type SaveSlot } from './saveData.js';
 
 function pad2(n: number): string {
@@ -95,6 +96,7 @@ function applySlot(state: GameState, hooks: GameLoopHooks, index: number): boole
   if (!slot) return false;
   resetGameState(state);
   deserializeGameState(slot.gameState, state);
+  recordHeldTreasures(state);
   state.battleResume = slot.battle ?? null;
   state.townResume = slot.town ?? null;
   return true;

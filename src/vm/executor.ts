@@ -399,6 +399,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       if (itemId !== undefined) {
         const copy = item ? itemGetStoredCopy(item, state.partyBaseLevel(), args.length > 1 ? a(1) : 0) : { level: 1, exp: 0 };
         await storeItem(state, renderer, itemId, copy.level, copy.exp);
+        state.record.addTreasures([itemId], state.items); // `0x416ac8`: 창고가 가득해 판 것도 적는다
       }
       break;
     }
@@ -483,6 +484,7 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // GAME_END(n, `0x417cc6`): 엔딩 n — 실행 스택을 곧바로 빠져나간다.
       state.gameEnded = true;
       state.endingNumber = a(0);
+      state.record.addEnding(a(0));
       throw new GameEndSignal(a(0));
     case 0x19:
       // BATTLE_CONDITIONS(`0x415fd0` → `0x419dab(0x4a1418, 글)`): 글을 스크립트 상태 +0x3d10 에 옮겨 두기만 한다. 화면에는 아무것도
@@ -524,7 +526,10 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       }
       // 금(`0x418f2b`)과 아이템(`0x419056`)은 결과 화면을 닫은 뒤에 넣는다.
       state.gold = Math.min(999999, state.gold + gold);
-      for (const [itemId, level] of loot) await storeItem(state, renderer, itemId, level);
+      for (const [itemId, level] of loot) {
+        await storeItem(state, renderer, itemId, level);
+        state.record.addTreasures([itemId], state.items); // `0x41906f`
+      }
       break;
     }
     case 0x22:

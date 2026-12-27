@@ -5,7 +5,9 @@ import { parseMaster } from '../../src/data/master.js';
 import { load } from '../../src/data/ls12.js';
 import { extractBitmapResource } from '../../src/data/peResources.js';
 import { toolbarIconRgba } from '../../src/scene/hud/assets.js';
-import { foundTreasures, treasureCellText, treasureList } from '../../src/scene/hud/windows.js';
+import { treasureCellText } from '../../src/scene/hud/windows.js';
+import { heldItemIds, recordHeldTreasures } from '../../src/town/personSheet.js';
+import { treasureIds } from '../../src/vm/systemRecord.js';
 import { type ItemRow, LIST_COLUMNS, itemRowCompare, ownedEquipRows, ownedToolRows } from '../../src/town/shopModel.js';
 import { stretchColumns } from '../../src/town/listSort.js';
 import { battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../src/town/generalList.js';
@@ -26,7 +28,7 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
   };
 
   it('보물 = 고유 아이템 50개, 의천검이 3번째(영상 725s 「No. 3: 의천검」)', () => {
-    const ids = treasureList(master!.items);
+    const ids = treasureIds(master!.items);
     expect(ids).toHaveLength(50);
     expect(master!.items[ids[2]!]!.name).toBe('의천검');
     const t = treasureCellText(3, master!.items[ids[2]!], true);
@@ -34,13 +36,17 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
     expect(treasureCellText(1, master!.items[ids[0]!], false)).toEqual({ title: 'No. 1: 미발견', sub: '' });
   });
 
-  it('찾은 보물 = 파티 장비 + 창고', () => {
+  it('불러온 게임이 가진 보물을 공용 기록에 채운다(파티 장비 + 창고, 고유 아이템만)', () => {
     const s = state();
     s.personEquip.set(0, { weaponId: 23, weaponLevel: 1, armorId: 38, armorLevel: 1, accessoryId: -1 });
     s.itemBag.set(76, 1);
-    const f = foundTreasures(s);
+    const f = heldItemIds(s);
     expect(f.has(23)).toBe(true);
     expect(f.has(76)).toBe(true);
+    recordHeldTreasures(s);
+    s.itemBag.clear(); // 팔거나 써도 기록은 남는다
+    expect([23, 38, 76].map((id) => s.record.hasTreasure(id))).toEqual([23, 38, 76].map((id) => master!.items[id]!.uniqueFlag === 1));
+    expect(s.record.hasTreasure(23)).toBe(true);
   });
 
   it('소유 아이템 일람 무기 줄: 「의천검 조조 검 +16 1 0 있음」(영상 705s)', () => {

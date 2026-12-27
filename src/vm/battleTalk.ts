@@ -7,6 +7,8 @@
 //   옮기고 대사창. 둘 다 없으면 화자 B 로 대사창만. 본문에는 "&이름" 머리가 없다(화자는 인자로 정한다). [확인]
 // - TUTORIAL(0x10, `0x417d1d` → `0x4354f9`): 인자 없음. 허자장(장수 157)이 조조에게 전투 기본을 가르치는 대화. 대사는 스크립트가
 //   아니라 EXE 문자열(`0x496c90`~`0x498740`)에 들어 있고, 흐름은 아래 runTutorial 이 원작 순서 그대로 옮긴 것이다. [확인]
+import { MAX_LEVEL, levelUp } from '../battle/exp.js';
+import { itemCategory } from '../battle/items.js';
 import { scriptMoveUnit } from '../battle/scriptMove.js';
 import { UnitStatus } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
@@ -14,6 +16,9 @@ import type { SceneRenderer, TutorialDemo } from '../scene/renderer.js';
 import { UNIT_REF_ANY } from '../battle/session.js';
 import { execBattleFxOp } from './battleFx.js';
 import { splitTalkBlocks } from './dialog.js';
+import { presentLevelUps } from './levelUpFx.js';
+import { storeItem } from './storeItem.js';
+import { treasureIds } from './systemRecord.js';
 import { resolveUnitRef } from './unitRefs.js';
 import type { GameState } from './state.js';
 
@@ -24,6 +29,7 @@ const PERSON_SOUSOU = 0;
 const PERSON_RYUUBI = 32;
 /** 커서 한 칸 이동 뒤 대기 `0x4036a0(4)` + `0x42eaa0` = 4틱. */
 const CURSOR_STEP_MS = 200;
+const TICK_MS = 50;
 
 /** 화자 장수의 유닛이 전투 맵 위에 있으면 그 유닛. */
 function onMapUnit(state: GameState, personId: number) {
@@ -103,8 +109,8 @@ async function anim(state: GameState, r: SceneRenderer, person: number, n: numbe
  * 튜토리얼 한 번(`0x4354f9`). 선택은 renderer.showChoice(0 = 첫 항목). 시연(흰 테두리·정보창·이동 범위·행동 메뉴·지형 정보)은
  * renderer.battleTutorial 로 넘긴다(선택 구현 — 없으면 대사·몸짓만 나온다).
  *
- * 미구현: 게임을 깬 횟수(`0x4bd388`, 시스템 기록 3개 `0x41c804`)에 따른 레벨 올려 주기/금 지급(`0x43699f`)과 보물도감 완성
- * 보상(`0x436ed3`). 이 구현은 깬 기록을 갖고 있지 않아 둘 다 "처음 하는 게임"(0)으로 본다.
+ * 게임을 깬 적이 있으면(공용 기록의 본 엔딩 수 `0x4bd388`) 시작 대사가 다르고 끝에 레벨을 올려 주며(`0x43699f`), 보물도감을 다 채웠으면
+ * (`0x4bd380`) 모든 보물을 준다(`0x436ed3`).
  */
 export async function runTutorial(state: GameState, r: SceneRenderer): Promise<void> {
   const session = state.battle;
@@ -118,7 +124,8 @@ export async function runTutorial(state: GameState, r: SceneRenderer): Promise<v
   };
   const say = (person: number, text: string): Promise<void> => battleTalk(state, r, person, state.personName(person), text);
   const kSay = (text: string): Promise<void> => say(PERSON_KYOSHISHOU, text);
-  const choose = (a: string, b: string): Promise<number> => r.showChoice([a, b], PERSON_SOUSOU, false);
+  const choose = (...lines: string[]): Promise<number> => r.showChoice(lines, PERSON_SOUSOU, false);
+  const { clears } = state.record;
   const kFace = (dir: number): Promise<void> => face(state, r, PERSON_KYOSHISHOU, NONE, dir);
   const kAnim = (n: number): Promise<void> => anim(state, r, PERSON_KYOSHISHOU, n);
   /** 걷기(`0x45b467` = 전투 중 PERSON_MOVE, battle/scriptMove.ts). 원작은 다 걸을 때까지 돌아오지 않는다(`0x43ca46`). */
@@ -151,9 +158,15 @@ export async function runTutorial(state: GameState, r: SceneRenderer): Promise<v
   await kSay('드디어 시작이군요.\n조조님.');
   await face(state, r, PERSON_SOUSOU, PERSON_KYOSHISHOU, 0xff);
   await say(PERSON_SOUSOU, '오오, 아까 만난 관상가 노인장.\n왜 이런 전장까지 오셨소?');
-  // 깬 기록 0 → "첫출진" 쪽(`0x4355ef`).
-  await kSay('아니, 이것이 조조님의\n첫출진이라고 나중에 들었기에\n뒤를 쫓아왔지요.');
-  await kSay('전장에서 기본적으로 유의해야 할 점\n등을 가르쳐 드릴 수 있었으면 해서요.\n어떻습니까? 조조님?');
+  if (clears === 0) {
+    await kSay('아니, 이것이 조조님의\n첫출진이라고 나중에 들었기에\n뒤를 쫓아왔지요.');
+    await kSay('전장에서 기본적으로 유의해야 할 점\n등을 가르쳐 드릴 수 있었으면 해서요.\n어떻습니까? 조조님?');
+  } else {
+    // `0x43561d`
+    await kSay('아니, 조조님에게 있어서는\n이것이 첫출진이라고…….');
+    await kSay('아니, 실례했습니다.\n아무래도 첫출진이 아닌 것 같군요.');
+    await kSay('일단 여쭙겠습니다.\n전장에서의 기본적인 유의점\n등을 가르쳐 드릴까요?');
+  }
   if ((await choose('그건 고맙소.', '그럴 필요는 없소.')) !== 0) {
     await say(PERSON_SOUSOU, '아니, 그 마음은 고맙지만\n나도 조금은 병법을 배운 몸.\n가르침을 받을 필요는 없소.');
     await kSay('그렇군요. 역시 조조님.\n아니, 노인의 쓸데없는\n참견이라고 생각해 주십시오.');
@@ -169,7 +182,85 @@ export async function runTutorial(state: GameState, r: SceneRenderer): Promise<v
     await say(PERSON_SOUSOU, '음, 도움이 되었소.\n고맙소, 노인장.');
     await kSay('아니, 지식이라고 해 봐야 고작 이 정도.\n앞으로는 조조님 스스로 전투 속에서\n배워 가십시오.');
   }
+  if (clears > 0) await levelGift();
+  if (state.record.treasuresComplete(state.items)) await treasureGift();
   await kSay('그럼 저는 떠나겠습니다.\n흐흐흐.');
+
+  // ---- 거절했을 때의 금(`0x436af3`·`0x436c98`·`0x436e6a`·`0x4370cf`) ----
+  async function goldInstead(gold: number): Promise<void> {
+    await say(PERSON_SOUSOU, '아니, 마음은 고맙지만\n현재의 상태로 충분하다고 생각하오.');
+    await kSay('그렇습니까…….\n그러면 이것만이라도\n받아 주십시오.');
+    se(0x0a);
+    state.gold = Math.min(999999, state.gold + gold);
+    await r.showMessage(`금 ${gold}을 손에 넣었다!`, { strip: true });
+  }
+
+  /** 허자장의 술법: 몸짓 5 → SE 0x27 → n틱 → 몸짓 0. */
+  async function castSpell(ticks: number): Promise<void> {
+    await kAnim(5);
+    se(0x27);
+    await r.wait(ticks * TICK_MS);
+    await kAnim(0);
+  }
+
+  // ---- 게임을 깬 적이 있을 때: 조조의 레벨 올려 주기 `0x43699f` ----
+  async function levelGift(): Promise<void> {
+    let up: number;
+    if (clears < 3) {
+      if (clears === 1) await kSay('그런데 요즘\n희한한 요술을 배워서 말입니다.');
+      else await kSay('그런데\n전번에 배운 희한한 요술이\n다소 강력해졌습니다.');
+      await kAnim(1);
+      await kSay(`조조님의 Lv을 ${clears} 올릴 수\n있게 되었습니다.`);
+      await kAnim(0);
+      await kSay('조조님, 어떻습니까?\nLv을 올려 보시겠습니까?');
+      up = (await choose('그건 고맙소.', '그럴 필요는 없소.')) === 0 ? clears : 0;
+    } else {
+      await kSay('그런데\n전번에 배운 희한한 요술이\n한층 더 강력해졌습니다.');
+      await kAnim(1);
+      await kSay('올릴 Lv을 조절할 수\n있게 되었습니다.');
+      await kAnim(0);
+      await kSay('조조님, 어떻습니까?\nLv을 얼마 올려보시겠습니까?');
+      up = [6, 3][await choose('6정도 올려 주오.', '3정도 올려 주오.', '그럴 필요는 없소.')] ?? 0;
+    }
+    if (up > 0) {
+      await say(PERSON_SOUSOU, '그건 고맙군.\n꼭 부탁하고 싶소.');
+      await kSay('그럼 시작하겠습니다.\n얏!');
+      await castSpell(10);
+      if (sou) {
+        // LevelUp(n, 표시 1)은 몇 레벨을 올리든 띠와 책략 습득이 마지막 레벨 한 번뿐이다(`0x407758`).
+        levelUp(sou, up);
+        if (sou.level >= MAX_LEVEL) sou.exp = 0xff;
+        s.refreshMaxHpMp(sou);
+        await presentLevelUps(r, s, PERSON_SOUSOU, state.personName(PERSON_SOUSOU), sou.classId, sou.level - 1, sou.level);
+        sou.hp = sou.maxHp;
+        sou.mp = sou.maxMp;
+      }
+      await anim(state, r, PERSON_SOUSOU, 0);
+    } else await goldInstead([2000, 4000, 10000][clears - 1]!);
+    await kSay('조조님이 앞으로 어떤 인생을\n걸어 갈 것인지\n매우 기대하고 있습니다.');
+  }
+
+  // ---- 보물도감을 다 채웠을 때: 모든 보물 `0x436ed3` ----
+  async function treasureGift(): Promise<void> {
+    await kFace(0);
+    await kSay('그건 그렇고\n보물도감을 완성시키다니\n놀랐습니다.');
+    await kFace(2);
+    await kSay('이제 보물도감의\n진정한 힘을 보여 드릴\n때가 왔습니다!');
+    await kAnim(2);
+    await kSay('보물도감의 진정한 힘,\n그것은 보물도감이 완성되었을 때…….');
+    await kAnim(1);
+    await kSay('그 소유자는 모든 보물을\n손에 넣을 수 있는 것입니다!');
+    await kAnim(0);
+    await kSay('조조님, 어떻습니까?\n보물을 받으시겠습니까?');
+    if ((await choose('기꺼이 받겠소.', '그런 건 필요없소.')) !== 0) return goldInstead(30000);
+    await say(PERSON_SOUSOU, '음, 기꺼이 받겠소.');
+    await kSay('알았습니다.\n지금이야말로 해방할 때!\n잠에서 깨어나라, 보물도감!');
+    await castSpell(20);
+    // 이미 가진 것도 가리지 않고 하나씩 더 준다. 무기·방어구는 레벨 3(`0x437090`).
+    for (const id of treasureIds(state.items)) await storeItem(state, r, id, itemCategory(state.items[id]!.type) < 2 ? 3 : 1);
+    se(0x0e);
+    await r.showMessage('모든 보물을 손에 넣었다!', { strip: true });
+  }
 
   // ---- 1. 기본 설명 `0x4356dc` ----
   async function part1(): Promise<void> {

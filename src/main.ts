@@ -14,7 +14,9 @@ import { mountStartScreen } from './app/startScreen.js';
 import { mountMenuBar } from './scene/hud/menuBar.js';
 import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
 import { restoreStateForScenarioJump } from './vm/scenarioRestore.js';
+import { recordHeldTreasures } from './town/personSheet.js';
 import { GameState } from './vm/state.js';
+import { openSystemRecord } from './vm/systemRecord.js';
 
 async function main(): Promise<void> {
   const app = document.getElementById('app');
@@ -52,12 +54,14 @@ async function main(): Promise<void> {
   (pixiApp.canvas as HTMLCanvasElement).style.height = '720px';
 
   const state = new GameState();
+  state.record = openSystemRecord();
   const renderer = new PixiRenderer(pixiApp, files, state);
   await renderer.preload();
   if (resumeState) {
     // "이어하기": 저장된 스냅샷을 그대로 되먹인다(scenarioN 포함) — 정적 재스캔(restoreStateForScenarioJump)보다
     // 정확하다(실제로 겪은 분기 그대로다). 전투 중 세이브면 전투 상태를 따로 들고 가 그 자리에서 잇는다.
     deserializeGameState(resumeState, state);
+    recordHeldTreasures(state);
     state.battleResume = resumedBattle ?? null;
     state.townResume = resumedTown ?? null;
   } else {

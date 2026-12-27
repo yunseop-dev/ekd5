@@ -353,6 +353,7 @@ function sellWindow(host: TownScreenHost, unstored: UnstoredCopy | null): Promis
     drawGold();
     const quit = button(win.body, dx(257), dy(209), dx(50), dy(15), '종료', close);
     quit.setEnabled(!unstored);
-    focus = win.setFocus(() => [quit.focus('quit'), list!.focus('list', 1), tabBar!.focus('tab', 1)]);
+    // 새 장비를 넣느라 연 창은 종료와 탭이 꺼져 있어(`0x47130a`·`0x47139f`) 처음 초점이 목록이고 Tab 으로도 떠나지 않는다.
+    focus = win.setFocus(() => [quit.focus('quit'), list!.focus('list', 1), { ...tabBar!.focus('tab', 1), enabled: () => !unstored }]);
   });
 }

@@ -105,6 +105,7 @@ import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
 import type { GameState } from '../vm/state.js';
+import { ENDING_COUNT } from '../vm/systemRecord.js';
 import { HudAssets, rgbaTexture } from './hud/assets.js';
 import { type TacticInfoHost, openTacticInfo, tacticInfoData } from './tacticInfo.js';
 import { openTerrainListWindow } from './terrainList.js';
@@ -4826,7 +4827,6 @@ export class PixiRenderer implements SceneRenderer {
       await this.showCaptionText(`보상금 ${gold}`);
       return;
     }
-    // 결과 화면 동안은 고를 행동이 없다 — 아래 안내 띠에 남은 「행동을 고르십시오」를 지운다(원작에는 이 띠가 없다).
     await this.mapOverlay.play(victoryPlan(gold, loot, final, BATTLE_VIEW_W, BATTLE_VIEW_H));
   }
 
@@ -5180,6 +5180,16 @@ export class PixiRenderer implements SceneRenderer {
     this.logoScreenEntry = pic.entry;
   }
 
+  /** 타이틀 그림 위에 본 엔딩마다 LOGO.E5[1 + i](64×64)를 (188 + 100i, 340)에 그린다(`0x42e478`~`0x42e4dc`). 색 0 은 비친다(그리기 모드 4 `0x42e438` → `0x481bcf`). */
+  private drawEndingMarks(): void {
+    const pal = this.logoPalettes[TITLE_PICTURE.palette] ?? this.logoPalette ?? this.windowPalette();
+    for (let i = 0; i < ENDING_COUNT; i++) {
+      const img = this.logoEntries?.[1 + i];
+      if (!this.state.record.hasEnding(i) || !img || img.length < 64 * 64) continue;
+      this.logoScreen?.addChild(Object.assign(new Sprite(indexedToTexture(img.subarray(0, 64 * 64), pal, 64, 64, 0)), { x: 188 + 100 * i, y: 340 }));
+    }
+  }
+
   private clearLogoPicture(): void {
     this.logoScreen?.destroy({ children: true });
     this.logoScreen = null;
@@ -5239,8 +5249,8 @@ export class PixiRenderer implements SceneRenderer {
     try {
       this.clearSceneForLogo();
       await this.ensureLogo();
-      // 엔딩 표시(LOGO.E5[1~3], `0x41c804`)는 엔딩 기록(SVCMN.E5S)을 아직 남기지 않아 그리지 않는다 — 엔딩을 하나도 안 본 원작 화면과 같다.
       this.showLogoPicture(TITLE_PICTURE);
+      this.drawEndingMarks();
       await this.fadeIn();
       this.playBgm(START_MENU_BGM); // `0x476824(0x12)`
       for (;;) {
