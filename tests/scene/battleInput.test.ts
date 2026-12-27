@@ -2,6 +2,7 @@
 // 메서드만 가짜 this 로 부른다.
 import { Container, Graphics, Text } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attackCells } from '../../src/battle/attackRange.js';
 import { buildActionMenu, buildTableWindow } from '../../src/scene/battleUi/menus.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 
@@ -189,5 +190,28 @@ describe('맵 입력 루프(0x450130·0x456189) 밖의 커서·스크롤', () =>
     expect(se).toEqual([1]);
     expect(r.bp.mode).toBe('idle');
     expect(r.trySelectBattleUnit).not.toHaveBeenCalled();
+  });
+});
+
+describe('아군 선택(`0x43f772` → `0x4559bc`)', () => {
+  it('이동 범위와 함께 지금 자리에서 닿는 공격 칸을 테두리로 넘긴다', () => {
+    const r = fake('idle');
+    const u = { slot: 0, personId: 0, x: 3, y: 3, classId: 0, moveDone: false, aiMode: 7, ailments: 0, actionDone: false };
+    const painted: Any[] = [];
+    Object.assign(r, {
+      state: { personName: () => '조조' },
+      renderUnitInfoPanel: () => undefined,
+      setBattleNotice: () => undefined,
+      updateBattleHud: () => undefined,
+      attackPatternOf: () => 0,
+      paintBattleRange: (fill: Any[], kind: string, frames: Any[]) => painted.push({ fill, kind, frames }),
+    });
+    Object.assign(r.battleSession, { unitAt: () => u, moveRangeOf: () => null });
+    proto.trySelectBattleUnit.call(r, 3, 3);
+    expect(r.bp.mode).toBe('selected');
+    expect(painted).toHaveLength(1);
+    expect(painted[0].kind).toBe('move');
+    expect(painted[0].frames).toEqual(attackCells(0, 3, 3, 20, 20));
+    expect(painted[0].frames.length).toBeGreaterThan(0);
   });
 });
