@@ -103,6 +103,7 @@ export class HudAssets {
   private cmdDll: Uint8Array | null | undefined;
   private logo: Uint8Array[] | null | undefined;
   private mark: Uint8Array | null | undefined;
+  private sortie: Uint8Array[] | null | undefined;
   private cache = new Map<string, Texture | null>();
   private bitmaps = new Map<number, DecodedBitmap | null>();
   private pal: readonly RGB[] = [];
@@ -135,6 +136,14 @@ export class HudAssets {
         this.logo = b ? load(b) : null;
       } catch {
         this.logo = null;
+      }
+    }
+    if (this.sortie === undefined) {
+      const b = await tryRead('U_SELECT.E5');
+      try {
+        this.sortie = b ? load(b) : null;
+      } catch {
+        this.sortie = null;
       }
     }
     this.loaded = true;
@@ -220,19 +229,13 @@ export class HudAssets {
     });
   }
 
-  /** 출진 창 왼쪽 파란 무늬(LOGO.E5[5] 를 파랑으로) [추정]. */
-  bluePattern(): Texture | null {
-    return this.memo('logo5blue', () => {
-      const e = this.logo?.[5];
+  /** 출진 창 그림(U_SELECT.E5, `0x460c35`~): 0 빈 칸·1 채워야 할 칸(▽)·2 강제 칸(50×50, 0번 = 투명), 3 격자 바탕 400×296, 4 출진장수 바탕 400×128. */
+  sortieArt(index: number): Texture | null {
+    return this.memo(`sortie:${index}`, () => {
+      const e = this.sortie?.[index];
       if (!e || !this.pal.length) return null;
-      const rgba = indexedRgba(e, 624, 384, this.pal);
-      for (let i = 0; i < rgba.length; i += 4) {
-        const l = rgba[i]! * 0.3 + rgba[i + 1]! * 0.59 + rgba[i + 2]! * 0.11;
-        rgba[i] = Math.round(l * 0.12);
-        rgba[i + 1] = Math.round(l * 0.2);
-        rgba[i + 2] = Math.min(255, Math.round(70 + l * 0.9));
-      }
-      return rgbaTexture(rgba, 624, 384);
+      const [w, h] = index === 3 ? [400, 296] : index === 4 ? [400, 128] : [50, 50];
+      return rgbaTexture(indexedRgba(e, w, h, this.pal, index < 3 ? 0 : undefined), w, h);
     });
   }
 

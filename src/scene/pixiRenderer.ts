@@ -1907,8 +1907,7 @@ export class PixiRenderer implements SceneRenderer {
         const c = this.curPalette[idx];
         return c ? (c[0] << 16) | (c[1] << 8) | c[2] : null;
       },
-      // 출진 창 파란 무늬(D37): LOGO.E5[5] 파랑 칠 [추정], 출진장수 칸 = LOGO.E5[9] 회색 무늬를 하늘색으로.
-      pattern: (k) => (k === 'blue' ? this.hudAssets.bluePattern() : this.hudAssets.pattern(9)),
+      sortieArt: (i) => this.hudAssets.sortieArt(i),
       commandIcon: (i) => this.hudAssets.commandIcon(i),
       dialogArt: () => ({ skin: this.dialogSkin, pal: this.windowPalette() }),
     };

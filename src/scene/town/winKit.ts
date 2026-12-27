@@ -33,8 +33,9 @@ export function textStyle(color: number = C.text, size = 12, bold = false): Text
   return new TextStyle({ fill: color, fontFamily: WIN_FONT, fontSize: size, fontWeight: bold ? 'bold' : 'normal' });
 }
 
-export function label(text: string, x: number, y: number, opts: { color?: number; align?: 'left' | 'right' | 'center'; w?: number; size?: number; bold?: boolean } = {}): Text {
+export function label(text: string, x: number, y: number, opts: { color?: number; align?: 'left' | 'right' | 'center'; w?: number; size?: number; bold?: boolean; outline?: number } = {}): Text {
   const t = new Text({ text, style: textStyle(opts.color ?? C.text, opts.size ?? 12, opts.bold ?? false) });
+  if (opts.outline !== undefined) t.style.stroke = { color: opts.outline, width: 2 };
   t.resolution = 2;
   const align = opts.align ?? 'left';
   if (align === 'left') t.position.set(x, y);
