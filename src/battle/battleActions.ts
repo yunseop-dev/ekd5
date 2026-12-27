@@ -490,6 +490,8 @@ export interface AiHooks {
   onBeforeAct?(slot: number): Promise<void> | void;
   /** 공격을 계산하기 직전(화면의 「손해·명중」 미리보기 — 결과가 상태를 바꾸기 전에 불러야 한다). */
   onBeforeAttack?(attackerSlot: number, targetSlot: number): Promise<void> | void;
+  /** 책략을 시전하기 직전(대상 표시 — 결과가 상태를 바꾸기 전). */
+  onBeforeTactic?(casterSlot: number, targetSlot: number, tacticId: number): Promise<void> | void;
   /** 유닛이 움직이기 전에 한 번(걷기 애니메이션 등). path 는 출발 칸 포함. */
   onMove?(slot: number, path: readonly { x: number; y: number }[]): Promise<void> | void;
   /** 공격 실행 결과(애니메이션·대미지 표시용). 인도 공격(0x2E)이면 한 행동에 두 번 불린다. */
@@ -538,6 +540,7 @@ export async function runAiPhase(session: BattleSession, kind: 'ally' | 'enemy',
       await hooks.onBeforeAttack?.(slot, plan.targetSlot);
       await attackCommand(session, slot, plan.targetSlot, session.rng, (r) => hooks.onAttack?.(r));
     } else if (plan.action === 'tactic' && plan.tacticId !== undefined && plan.tacticCenter) {
+      if (plan.targetSlot !== null) await hooks.onBeforeTactic?.(slot, plan.targetSlot, plan.tacticId);
       const result = castAt(session, slot, plan.tacticId, plan.tacticCenter);
       if (result) await hooks.onTactic?.(result, plan.tacticCenter);
     }

@@ -5,7 +5,7 @@ import { partyGrowth, statsFromGrowth } from '../battle/stats.js';
 import type { EquipState } from '../battle/types.js';
 import type { PersonEquip } from '../vm/state.js';
 import type { GameState } from '../vm/state.js';
-import { personClassId } from './inventory.js';
+import { effectiveEquip, personClassId } from './inventory.js';
 
 /** 병과 이름 53개(EXE 문자열 표 0x496200 → 0x4968f0~) [확인]. */
 export const CLASS_NAMES = [
@@ -128,4 +128,23 @@ export function rosterIds(state: GameState): number[] {
   const out = [0];
   for (const id of state.partyMembers) if (!out.includes(id)) out.push(id);
   return out;
+}
+
+/** 지금 파티가 가진 아이템 번호(장수들의 장비 + 창고). */
+export function heldItemIds(state: GameState): Set<number> {
+  const s = new Set<number>();
+  for (const pid of rosterIds(state)) {
+    const e = effectiveEquip(state, pid);
+    for (const id of [e.weaponId, e.armorId, e.accessoryId]) if (id >= 0) s.add(id);
+  }
+  for (const [id, n] of state.itemBag) if (n > 0) s.add(id);
+  return s;
+}
+
+/**
+ * 불러온 게임이 가진 보물을 공용 기록에 채운다. 원작은 얻을 때 이미 적어 두므로 이 일이 없다 — 웹이 기록을 남기기 전에 만든 세이브와
+ * 다른 브라우저에서 가져온 세이브를 위한 것이다.
+ */
+export function recordHeldTreasures(state: GameState): void {
+  state.record.addTreasures(heldItemIds(state), state.items);
 }

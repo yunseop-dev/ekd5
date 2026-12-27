@@ -20,6 +20,8 @@ export interface UnitOverride {
   dy: number;
   /** 덮어쓸 때의 유닛 방향·상태이상·HP. 바뀌면(op 0x4f·0x4d 가 `0x441e2a` 로 유닛을 다시 그린다) 덮어쓰기를 지운다. */
   key: string;
+  /** 행동을 마친 유닛이면 어둡게 그린다(책략 명중 자세 `0x42459c` 만). */
+  dim?: boolean;
 }
 
 export interface BattleFxHooks {
@@ -358,11 +360,11 @@ export class BattleFxView {
    * UNIT_ANIM 연출 anim 의 첫 장면을 효과음 없이 덮어쓴다. 책략 시전자 자세(ATK 첫 장 = 연출 5)와 명중 콜백 `0x42459c` 의 대상 반응
    * (맞음 3 · 만세 1 · 막기 2, 효과음 없음)에 쓴다. 되돌리기는 clearOverride.
    */
-  async showPose(slot: number, setIdx: number, dir: Direction, anim: number, unitKey: string, movFrame: (set: number, frame: number) => Texture): Promise<void> {
+  async showPose(slot: number, setIdx: number, dir: Direction, anim: number, unitKey: string, movFrame: (set: number, frame: number) => Texture, dim = false): Promise<void> {
     await this.ensureLoaded();
     const f = unitAnimPlan(anim, dir)?.frames[0];
     if (!f) return;
-    this.overrides.set(slot, { ...this.frameOverride(f, setIdx, movFrame), key: unitKey });
+    this.overrides.set(slot, { ...this.frameOverride(f, setIdx, movFrame), key: unitKey, dim });
   }
 
   /** MEFF.E5[id] 의 표시 1 단계(명중 콜백)가 보이기 시작하는 시각(ms, 재생 시작 기준). 그런 단계가 없거나 못 읽으면 null. */

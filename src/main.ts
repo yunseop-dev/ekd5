@@ -14,7 +14,9 @@ import { mountStartScreen } from './app/startScreen.js';
 import { mountMenuBar } from './scene/hud/menuBar.js';
 import { PixiRenderer, setDevTimeScale } from './scene/pixiRenderer.js';
 import { restoreStateForScenarioJump } from './vm/scenarioRestore.js';
+import { recordHeldTreasures } from './town/personSheet.js';
 import { GameState } from './vm/state.js';
+import { openSystemRecord } from './vm/systemRecord.js';
 
 async function main(): Promise<void> {
   const app = document.getElementById('app');
@@ -52,12 +54,14 @@ async function main(): Promise<void> {
   (pixiApp.canvas as HTMLCanvasElement).style.height = '720px';
 
   const state = new GameState();
+  state.record = openSystemRecord();
   const renderer = new PixiRenderer(pixiApp, files, state);
   await renderer.preload();
   if (resumeState) {
     // "이어하기": 저장된 스냅샷을 그대로 되먹인다(scenarioN 포함) — 정적 재스캔(restoreStateForScenarioJump)보다
     // 정확하다(실제로 겪은 분기 그대로다). 전투 중 세이브면 전투 상태를 따로 들고 가 그 자리에서 잇는다.
     deserializeGameState(resumeState, state);
+    recordHeldTreasures(state);
     state.battleResume = resumedBattle ?? null;
     state.townResume = resumedTown ?? null;
   } else {
@@ -154,8 +158,6 @@ async function main(): Promise<void> {
       battleActionCells: () => renderer.debugBattleActionCells(),
       /** 지금 열려 있는 행동 메뉴 버튼의 라벨 + 좌표(Playwright 로 "공격"/"도구" 등을 라벨로 찾아 클릭할 때). */
       battleMenuButtons: () => renderer.debugBattleMenuButtons(),
-      /** 지금 아래 띠 안내 문구(선택 실패 사유 확인용). */
-      battleNotice: () => renderer.debugBattleNotice(),
       /** 배속을 즉시 바꾼다(브라우저 확인용 — 짧게 보이는 연출을 느리게 보려고 임시로 쓴다). */
       setSpeed: (n: number) => setDevTimeScale(n),
       /** 승리 목표 창(SHOW_CONDITIONS_WND 0x1a)이 보이는지(사용자 보고 4·5 확인용). */

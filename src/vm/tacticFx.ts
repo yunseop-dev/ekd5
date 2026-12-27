@@ -145,6 +145,7 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
 
   // D. 결과 적용. 날씨(58~60)는 목표 날씨가 지금과 같으면 실패 MEFF 만 보인다(`0x4262c8`).
   if ((kind & 0xff) === 0xc0 && result.weatherChangedTo === null && caster) await r.battleEffect(MISS_MEFF, caster.x, caster.y);
+  await step({ kind: 'applyStart' });
   // 결과 적용은 대상을 위 → 아래, 왼쪽 → 오른쪽 칸 순서로 다시 줄 세운다(`0x427aea`). 앞의 연출(A~C)은 고른 칸부터인 원래 순서다.
   for (const { t, u } of [...targets].sort((a, b) => a.u.y - b.u.y || a.u.x - b.u.x)) {
     const rb = tacticResultByte(kind, t);

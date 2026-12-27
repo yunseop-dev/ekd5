@@ -38,7 +38,7 @@ export interface UnitPresenceHooks {
   /** 필살 준비 그림(UNIT_ATK 64×64, 방향 반영). */
   critWindup(slot: number): FxFrame | null;
   /** 칸이 화면 밖이면 옮긴다(`0x456ef0`). */
-  reveal(x: number, y: number): void;
+  reveal(x: number, y: number): Promise<void>;
   /** 지형에 가린 그림(unitCover.ts, `0x45335c`). flip = 뒤집어 그린다. */
   cover(slot: number, texture: Texture, flip: boolean): Texture;
   /** 유닛 위에 덧그릴 나룻배(대하 위에서만). */
@@ -138,7 +138,7 @@ export class UnitPresenceView {
   async play(step: UnitFxStep): Promise<void> {
     switch (step.kind) {
       case 'reveal':
-        this.hooks.reveal(step.x, step.y);
+        await this.hooks.reveal(step.x, step.y);
         return;
       case 'withdrawBlink':
         return this.withdrawBlink(step.slot);

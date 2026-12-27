@@ -6,6 +6,7 @@ import type { BattleSnapshot } from './battleSnapshot.js';
 import type { TownSnapshot } from './townSnapshot.js';
 import { autoEquipFor, initialEquipExp, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
 import { joinGrowth } from '../battle/stats.js';
+import { SystemRecord } from './systemRecord.js';
 import type { Class, Item, MoveRow, Person, Shop, Tactic } from '../data/master.js';
 
 export const NUM_FLAGS = 256;
@@ -57,6 +58,8 @@ export class GameState {
   choiceResult = 0;
   /** 간웅도(0~100). 시작값은 R_00의 VAR_OP(2, 설정, 50)이 정한다. */
   kanyuudo = 0;
+  /** 세이브와 따로 있는 게임 전체 공용 기록(본 엔딩·얻은 보물). 저장소에 잇는 것은 main.ts 가 한다. */
+  record = new SystemRecord();
   /** 금(0~999999). */
   gold = 0;
   /** 상태+6(VAR 대상 1). 의미 [미확인]. */
@@ -354,6 +357,7 @@ export class GameState {
    * [미확인/단순화] 원작은 세 칸 모두 "무기 인자"로 해제 여부를 판단하는 버그가 있다고 추정되나(노트 9.0) 재현하지 않았다.
    */
   applyPersonEquip(personId: number, weaponId: number, weaponLevel: number, armorId: number, armorLevel: number, accessoryId: number): void {
+    const given: number[] = [];
     const norm = (v: number) => (v === 0xffff ? 0 : v);
     const next: PersonEquip = { ...this.currentEquip(personId) };
     const lvOf = this.personLevel(personId);
@@ -369,6 +373,7 @@ export class GameState {
       const id = scriptEquipToItemId(slot, v);
       const item = id === null ? undefined : this.items[id];
       if (id === null || (this.items.length > 0 && (!item || itemCategory(item.type) !== slot))) return;
+      given.push(id);
       const level = item ? scriptEquipLevel(item, lvOf, norm(rawLevel)) : Math.max(1, norm(rawLevel));
       if (slot === 0) Object.assign(next, { weaponId: id, weaponLevel: level, weaponExp: initialEquipExp(item, level) });
       else if (slot === 1) Object.assign(next, { armorId: id, armorLevel: level, armorExp: initialEquipExp(item, level) });
@@ -378,6 +383,8 @@ export class GameState {
     apply(1, armorId, armorLevel);
     apply(2, accessoryId, 0);
     this.personEquip.set(personId, next);
+    // 우리 편 장수(+0x2a == 0)가 받은 보물은 보물도감에 오른다(`0x408399`~`0x4083c9`).
+    if (personId === 0 || this.partyMembers.has(personId)) this.record.addTreasures(given, this.items);
   }
 
   /** 장수의 현재 장비(override 가 없으면 마스터 기본, -1 = 미장착). town/inventory.ts effectiveEquip 과 같은 규칙. */

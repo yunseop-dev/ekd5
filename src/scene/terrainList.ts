@@ -6,7 +6,7 @@ import { TERRAIN_NAMES } from '../data/battleMap.js';
 import type { MoveRow } from '../data/master.js';
 import { INITIAL_SORT, type SortedColumn, sortByColumn, stretchColumns } from '../town/listSort.js';
 import type { FocusControl } from './town/dialogFocus.js';
-import { C, ROW_HOVER, SCROLL_BAR_W, WIN_FONT, button, drawScrollBar, dx, dy, getRowPattern, headerLabel, label, makeWindow, patternFill, playDialogSound, pressScrollBar, raised, sunken, tabs } from './town/winKit.js';
+import { C, ROW_HOVER, SCROLL_BAR_W, WIN_FONT, button, drawScrollBar, dx, dy, getRowPattern, headerLabel, label, listKeyTarget, makeWindow, patternFill, playDialogSound, pressScrollBar, raised, sunken, tabs } from './town/winKit.js';
 
 /** 목록에 오르는 지형 수(이미지 목록 MAPATR.DLL 100~127, 48×48 × 28, `0x46e6e2`). 제단(28)·지중(29)은 없다. */
 export const TERRAIN_LIST_ROWS = 28;
@@ -73,7 +73,7 @@ const HEAD_H = 17;
 export const TERRAIN_ROW_H = 49;
 
 /** 보고서 목록 하나(줄 높이가 달라 winKit listView 를 쓰지 않는다). */
-function terrainTable(host: TerrainListHost, tab: TerrainListTab): { view: Container; scrollBy(n: number): void } {
+function terrainTable(host: TerrainListHost, tab: TerrainListTab): { view: Container; focus: FocusControl } {
   const w = dx(382);
   const h = dy(216);
   const view = new Container();
@@ -174,8 +174,8 @@ function terrainTable(host: TerrainListHost, tab: TerrainListTab): { view: Conta
     bar.clear();
     drawScrollBar(bar, 2 + rowW, 2 + HEAD_H, bodyH, order.length, visible, top);
   }
-  const setHover = (): void => {
-    const i = cursorY === null || cursorY < 0 || cursorY >= bodyH ? -1 : top + Math.floor(cursorY / TERRAIN_ROW_H);
+  // 고른 줄은 하나뿐이다: 커서가 닿으면 그 줄(`0x466e64`), 목록에 초점이 있으면 키로 옮긴 줄.
+  const setHover = (i = cursorY === null || cursorY < 0 || cursorY >= bodyH ? -1 : top + Math.floor(cursorY / TERRAIN_ROW_H)): void => {
     if (i === hover) return;
     paints[hover]?.(false);
     hover = i;
@@ -186,7 +186,7 @@ function terrainTable(host: TerrainListHost, tab: TerrainListTab): { view: Conta
     if (next === top) return;
     top = next;
     render();
-    setHover();
+    if (cursorY !== null) setHover();
   };
   rows.eventMode = 'static';
   rows.hitArea = new Rectangle(0, 0, rowW, bodyH);
@@ -218,7 +218,18 @@ function terrainTable(host: TerrainListHost, tab: TerrainListTab): { view: Conta
     scrollBy(e.deltaY > 0 ? 3 : -3);
   });
   render();
-  return { view, scrollBy };
+  // 다른 목록 창과 같은 SysListView32 다: 위·아래·PageUp·PageDown·Home·End 로 고른 줄이 움직이고 보이게 굴러간다.
+  const key = (k: string): boolean => {
+    const next = listKeyTarget(k, hover, order.length, visible);
+    if (next === null) return k === 'ArrowLeft' || k === 'ArrowRight';
+    if (next < top) top = next;
+    else if (next >= top + visible) top = next - visible + 1;
+    render();
+    setHover(next);
+    return true;
+  };
+  const focus: FocusControl = { id: 'list', view, w, h, tab: false, group: 1, mark: () => null, key, blur: () => cursorY === null && setHover(-1) };
+  return { view, focus };
 }
 
 export function openTerrainListWindow(host: TerrainListHost): Promise<void> {
@@ -238,24 +249,10 @@ export function openTerrainListWindow(host: TerrainListHost): Promise<void> {
     for (const t of tables) pages.push(win.body.addChild(t.view));
     pages[1]!.visible = false;
     const closeBtn = button(win.body, dx(339), dy(237), dx(50), dy(14), '닫음', close);
-    // 목록·탭은 탭 정지가 아니라(0x50800445·0x50002000) 화살표나 마우스로만 초점을 받는다. 목록의 위·아래는 화면을 한 줄씩 굴린다 [근사: 원작은 고른 줄이 움직인다].
+    // 목록·탭은 탭 정지가 아니라(0x50800445·0x50002000) 화살표나 마우스로만 초점을 받는다. WS_GROUP 이 하나도 없어 셋이 한 묶음이다.
     win.setFocus(() => {
-      const at = pages.findIndex((p) => p.visible);
-      const list: FocusControl = {
-        id: 'list',
-        view: pages[at]!,
-        w: dx(382),
-        h: dy(216),
-        tab: false,
-        group: 1,
-        mark: () => null,
-        key: (key) => {
-          const step = ({ ArrowUp: -1, ArrowDown: 1, PageUp: -10, PageDown: 10, Home: -999, End: 999 } as Record<string, number>)[key];
-          if (step) tables[at]!.scrollBy(step);
-          return !!step || key === 'ArrowLeft' || key === 'ArrowRight';
-        },
-      };
-      return [closeBtn.focus('close', 1), list, { ...tabBar.focus('tab', 1), tab: false }];
+      const at = Math.max(0, pages.findIndex((p) => p.visible));
+      return [closeBtn.focus('close', 1), tables[at]!.focus, { ...tabBar.focus('tab', 1), tab: false }];
     });
   });
 }

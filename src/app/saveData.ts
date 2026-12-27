@@ -18,6 +18,7 @@ import type { TownSnapshot } from '../vm/townSnapshot.js';
  * 데이터(DATA.E5 유래), 혹은 현재 트리거/섹션에 종속된 일시 상태. 전투 중 세이브의 턴·유닛 상태는 GameState 가 아니라
  * SaveSlot.battle(vm/battleSnapshot.ts)에 따로 담는다. */
 const TRANSIENT_FIELDS = new Set<string>([
+  'record', // 슬롯과 따로 두는 공용 기록(vm/systemRecord.ts)
   'battle',
   'battleResume',
   'townResume',

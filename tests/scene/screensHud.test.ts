@@ -64,10 +64,11 @@ describe('B05 환경설정 창 위치', () => {
   });
 });
 
-describe('D-T4 마을 화면 아래 자르기', () => {
-  it('마을은 440, 전투는 480, 아래로 넘치는 창이 있으면 그 끝까지', () => {
+describe('D-T4 창 아래 자르기', () => {
+  it('마을은 440, 전투는 456(맵 끝 — 안내 줄 없음), 아래로 넘치는 창이 있으면 그 끝까지', () => {
     expect(visibleCanvasHeight(false, [])).toBe(TOWN_CLIENT_H);
-    expect(visibleCanvasHeight(true, [])).toBe(480);
+    expect(visibleCanvasHeight(true, [])).toBe(456);
+    expect(visibleCanvasHeight(true, [470])).toBe(470); // 행동 메뉴가 창 밖으로 넘친 때
     expect(visibleCanvasHeight(false, [300])).toBe(440);
     expect(visibleCanvasHeight(false, [479.2])).toBe(480);
     expect(visibleCanvasHeight(false, [600])).toBe(480);

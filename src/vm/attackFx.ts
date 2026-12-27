@@ -58,7 +58,7 @@ export function critLineText(state: GameState, personId: number, strike: Pick<St
 }
 
 /**
- * 타격 하나의 휘두름 앞 VM 단계: 필살 대사(있으면) → 공격자 칸을 화면 가운데로 → 2단계 무기 드는 그림 + 휘두름 소리(strikeRaise) →
+ * 타격 하나의 휘두름 앞 VM 단계: 필살 대사(있으면) → 공격자 칸을 화면 가운데로(대상도 보이게) → 2단계 무기 드는 그림 + 휘두름 소리(strikeRaise) →
  * 8단계 필살이면 SE33 + 준비 그림 하얗게(critWindup), 아니면 그 그림으로 8틱(strikeHold).
  * 휘두름 자체(UNIT_ANIM 6 근사)와 반응은 호출자(renderer)가 이어서 그린다.
  */
@@ -67,7 +67,8 @@ export async function presentStrikeWindup(state: GameState, r: SceneRenderer, s:
   if (!attacker) return;
   const line = critLineText(state, attacker.personId, strike);
   if (line) await battleTalk(state, r, attacker.personId, state.personName(attacker.personId), line);
-  await r.battleScrollTo(attacker.x, attacker.y);
+  const target = s.units[strike.targetSlot];
+  await r.battleScrollTo(attacker.x, attacker.y, ...(target ? [{ x: target.x, y: target.y }] : []));
   await r.battleUnitFx?.({ kind: 'strikeRaise', slot: attackerSlot, se: swingSe(attacker.classId) });
   if (strike.critical) {
     r.playSe(SE_CRIT_WINDUP, 1);

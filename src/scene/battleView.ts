@@ -84,6 +84,40 @@ export function phaseStartFocusCell(units: readonly Pick<BattleUnit, 'slot' | 'x
   return { x: 0, y: 0 };
 }
 
+type Point = { x: number; y: number };
+
+/** 화면을 옮길 때의 한 걸음(`0x456ccf`): 축마다 min(4, 남은 칸/4 + 1)칸. 멀수록 크게, 가까워지면 한 칸씩 간다. 스크롤 값은 px(칸 × 48). */
+export function scrollStepToward(from: Point, to: Point): Point {
+  const axis = (a: number, b: number): number => {
+    const left = Math.round((b - a) / CELL_PX);
+    if (left === 0) return b; // 칸에 맞지 않는 옛 저장의 스크롤 값
+    return a + Math.sign(left) * Math.min(4, (Math.abs(left) >> 2) + 1, Math.abs(left)) * CELL_PX;
+  };
+  return { x: axis(from.x, to.x), y: axis(from.y, to.y) };
+}
+
+/** 칸이 보이도록 가장 적게 옮긴 스크롤(`0x456ef0`·`0x457103` 의 뒷부분). 이미 보이면 그대로. */
+export function scrollToInclude(cell: Point, scroll: Point): Point {
+  const axis = (c: number, s: number, n: number): number => {
+    const top = Math.floor(s / CELL_PX);
+    return (c < top ? c : c >= top + n ? c - n + 1 : top) * CELL_PX;
+  };
+  return { x: axis(cell.x, scroll.x, VIEW_CELLS_W), y: axis(cell.y, scroll.y, VIEW_CELLS_H) };
+}
+
+/** 걷는 유닛을 따라가는 스크롤(`0x444170`): 옮겨 갈 칸이 화면 가장자리 칸에 닿고 그쪽에 맵이 더 있으면 한 칸 민다. cell = 떠나는 칸. */
+export function walkFollowScroll(dir: Direction, cell: Point, scroll: Point, gridW: number, gridH: number): Point {
+  const left = Math.floor(scroll.x / CELL_PX);
+  const top = Math.floor(scroll.y / CELL_PX);
+  const right = left + VIEW_CELLS_W;
+  const bottom = top + VIEW_CELLS_H;
+  if (dir === 0 && cell.y - 1 <= top && top > 0) return { x: scroll.x, y: (top - 1) * CELL_PX };
+  if (dir === 2 && cell.y + 1 >= bottom && bottom < gridH) return { x: scroll.x, y: (top + 1) * CELL_PX };
+  if (dir === 1 && cell.x + 1 >= right && right < gridW) return { x: (left + 1) * CELL_PX, y: scroll.y };
+  if (dir === 3 && cell.x - 1 <= left && left > 0) return { x: (left - 1) * CELL_PX, y: scroll.y };
+  return scroll;
+}
+
 /** 칸이 뷰 안에 (margin 칸 여유를 두고) 보이는가. */
 export function cellVisible(cx: number, cy: number, scroll: { x: number; y: number }, margin = 0): boolean {
   const px = cx * CELL_PX - scroll.x;

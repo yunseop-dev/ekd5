@@ -5,14 +5,13 @@
 // 공격 방어 보조」, 못 찾은 칸 「No. 1: 미발견」 연한 글씨, 아래 「지금까지 발견한 보물: 1 / 50」·닫음).
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import type { Item } from '../../data/master.js';
-import { effectiveEquip } from '../../town/inventory.js';
 import { INITIAL_SORT, type SortedColumn, stretchColumns } from '../../town/listSort.js';
-import { rosterIds } from '../../town/personSheet.js';
 import { COLUMNS, type ItemRow, LIST_COLUMNS, itemRowCompare, ownedEquipRows, ownedToolRows } from '../../town/shopModel.js';
 import { itemEfficacyName } from '../../town/shop.js';
 import type { BattleSession } from '../../battle/session.js';
 import { GENERAL_COLUMNS, type GeneralRow, battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../town/generalList.js';
 import type { GameState } from '../../vm/state.js';
+import { treasureIds } from '../../vm/systemRecord.js';
 import type { FocusControl } from '../town/dialogFocus.js';
 import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, sunken, tabs, type ListView } from '../town/winKit.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
@@ -174,26 +173,6 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
 
 // ---- 보물 도감 ----
 
-/** 보물 = 고유 아이템(uniqueFlag 1) 50개, 아이템 번호 순 [확인: DATA.E5 고유 아이템이 정확히 50개, 의천검 = 3번째 = 영상 「No. 3」]. */
-export function treasureList(items: readonly Item[]): number[] {
-  const out: number[] = [];
-  items.forEach((it, i) => {
-    if (it.uniqueFlag === 1) out.push(i);
-  });
-  return out;
-}
-
-/** 찾은 보물 = 지금 파티가 가진 것(장비 + 창고) [추정: 원작은 「한 번이라도 얻음」 표시를 따로 둘 수 있다 — 미확인]. */
-export function foundTreasures(state: GameState): Set<number> {
-  const s = new Set<number>();
-  for (const pid of rosterIds(state)) {
-    const e = effectiveEquip(state, pid);
-    for (const id of [e.weaponId, e.armorId, e.accessoryId]) if (id >= 0) s.add(id);
-  }
-  for (const [id, n] of state.itemBag) if (n > 0) s.add(id);
-  return s;
-}
-
 export function treasureCellText(no: number, item: Item | undefined, found: boolean): { title: string; sub: string } {
   const n = no < 10 ? ` ${no}` : String(no);
   if (!found || !item) return { title: `No.${n}: 미발견`, sub: '' };
@@ -202,8 +181,8 @@ export function treasureCellText(no: number, item: Item | undefined, found: bool
 
 export function openTreasureWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
-    const ids = treasureList(host.state.items);
-    const found = foundTreasures(host.state);
+    const ids = treasureIds(host.state.items);
+    const found = new Set(ids.filter((id) => host.state.record.hasTreasure(id))); // 지금 없어도 한 번 얻었으면 남는다(`0x472743`)
     const CW = dx(109) + 4;
     const CH = dy(40) + 4;
     const VIS = 6;

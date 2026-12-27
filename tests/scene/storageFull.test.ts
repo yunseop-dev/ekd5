@@ -89,4 +89,17 @@ describe('창고가 가득 찼을 때', () => {
       expect(s.gold).toBeGreaterThan(0);
     }
   });
+
+  it('매각 창의 처음 초점은 목록이고(종료·탭이 꺼짐) Tab 으로도 옮기지 않는다', async () => {
+    const s = fullState();
+    const host = hostOf(s);
+    void openForcedSellScreen(host, { itemId: 1, level: 1, exp: 0 });
+    const infoOf = (i: number): boolean => all(host.stage).find((c) => c.label === `list-row-${i}`)!.children[1]!.visible;
+    dispatchDialogKey('Tab');
+    dispatchDialogKey('ArrowDown');
+    expect([infoOf(0), infoOf(1)]).toEqual([true, false]);
+    dispatchDialogKey('Tab');
+    dispatchDialogKey('ArrowDown');
+    expect([infoOf(0), infoOf(1)]).toEqual([false, true]);
+  });
 });
