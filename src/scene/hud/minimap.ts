@@ -1,6 +1,8 @@
 // 「전장 지도」(축소 전장도) 창의 순수 계산. 그림은 minimapView.ts.
 // 근거: SMLMAP.E5[k] = (w·6)×(h·6) 8bpp, 배경(48 px/칸)의 1/8 [확인: map 노트 0.1, `0x44ca5d` 가 (크기−1)·6/48 계산].
 // 영상(252s~): 첫 「아군 차례」 배너 뒤 맵 오른쪽 위에 제목 「전장 지도」·닫기 단추가 있는 작은 자식 창으로 뜬다. 안에 축소 지형 +
+// 놓인 성문·얼음벽은 비치지 않는다: 바탕 버퍼(`0x4b9bf0`)는 전투 시작 때 SMLMAP.E5 로 한 번 채울 뿐이고(`0x44cc3a`), 성문 그리기
+// (`0x458120`·`0x4587a1`)는 큰 맵 버퍼(`0x4b8c20`)만 고친다.
 // 유닛 점(파랑 = 적군, 빨강 = 아군, 주황 = 우군) + 흰 사각형(지금 보이는 맵 영역) [확인: 영상 267s·711s·769s].
 import { BATTLE_VIEW_H, BATTLE_VIEW_W, CELL_PX } from '../battleView.js';
 import { Faction, NO_PERSON, UnitStatus, type BattleUnit } from '../../battle/types.js';
@@ -40,12 +42,15 @@ export function dotColor(faction: BattleUnit['faction']): number {
   return faction === Faction.Player ? MINIMAP_COLORS.player : faction === Faction.Ally ? MINIMAP_COLORS.ally : MINIMAP_COLORS.enemy;
 }
 
-/** 맵 위 유닛마다 칸 크기 점 하나. */
+/** 유닛 점 크기: 칸 왼쪽 위에서 (칸 + 1) × 6 − 2 까지(끝 포함, `0x44c67b`~`0x44c700`) — 5 px, 칸 사이 1 px 이 빈다. */
+export const MINIMAP_DOT = MINIMAP_CELL - 1;
+
+/** 맵 위 유닛마다 점 하나. */
 export function minimapDots(units: readonly Pick<BattleUnit, 'x' | 'y' | 'faction' | 'status' | 'personId'>[]): MinimapDot[] {
   const out: MinimapDot[] = [];
   for (const u of units) {
     if (u.status !== UnitStatus.OnMap || u.personId === NO_PERSON) continue;
-    out.push({ x: u.x * MINIMAP_CELL, y: u.y * MINIMAP_CELL, size: MINIMAP_CELL, color: dotColor(u.faction) });
+    out.push({ x: u.x * MINIMAP_CELL, y: u.y * MINIMAP_CELL, size: MINIMAP_DOT, color: dotColor(u.faction) });
   }
   return out;
 }

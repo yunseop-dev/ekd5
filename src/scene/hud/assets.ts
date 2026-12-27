@@ -17,6 +17,16 @@ export function rgbaTexture(rgba: Uint8ClampedArray | Uint8Array, w: number, h: 
   return new Texture({ source: new BufferImageSource({ resource: buf, width: w, height: h, scaleMode: 'nearest' }) });
 }
 
+/** rowPattern 의 화소 계산. */
+export function tintRow(rgba: Uint8Array, pal: readonly RGB[], color: number): void {
+  const n4 = (v: number): number => v & 0xf0;
+  const base = pal[0x16]!.reduce((a, v) => a + n4(v), 0);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const sum = n4(rgba[i]!) + n4(rgba[i + 1]!) + n4(rgba[i + 2]!);
+    for (let k = 0; k < 3; k++) rgba[i + k] = Math.min(255, Math.trunc((n4(pal[color]![k]!) * sum) / base));
+  }
+}
+
 /** 8bpp 인덱스 → RGBA. transparent 번호는 알파 0. */
 export function indexedRgba(data: Uint8Array, w: number, h: number, pal: readonly RGB[], transparent?: number): Uint8Array {
   const out = new Uint8Array(w * h * 4);
@@ -193,6 +203,20 @@ export class HudAssets {
       const e = this.logo?.[index];
       if (!e || !this.pal.length) return null;
       return rgbaTexture(indexedRgba(e, 48, 48, this.pal), 48, 48);
+    });
+  }
+
+  /**
+   * 목록 줄 바탕 무늬: 대리석 무늬(LOGO.E5[8])를 팔레트 color 번 색으로 물들인 타일(`0x40ae29`). 화소마다 밝기(R+G+B)를 바탕색 0x16 의
+   * 밝기로 나눈 비율을 color 에 곱하고 255 에서 자른다. 색은 원작 팔레트 `0x4a1ee8` 처럼 4비트(×16)로 줄여서 셈한다 [확인].
+   */
+  rowPattern(color: number): Texture | null {
+    return this.memo(`row:${color}`, () => {
+      const e = this.logo?.[8];
+      if (!e || !this.pal.length) return null;
+      const rgba = indexedRgba(e, 48, 48, this.pal);
+      tintRow(rgba, this.pal, color);
+      return rgbaTexture(rgba, 48, 48);
     });
   }
 

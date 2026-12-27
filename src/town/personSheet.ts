@@ -53,7 +53,7 @@ export interface PersonSheet {
   aux: EquipSlotView | null;
 }
 
-function toEquipState(e: PersonEquip): EquipState {
+export function toEquipState(e: PersonEquip): EquipState {
   return {
     weaponId: e.weaponId >= 0 ? e.weaponId : null,
     weaponLevel: Math.max(1, e.weaponLevel),

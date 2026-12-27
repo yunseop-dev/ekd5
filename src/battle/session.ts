@@ -100,6 +100,10 @@ export interface BattleSessionInit {
    * (테스트 등) 전투 전용 빈 주머니를 새로 만든다 — 그 경우 소비는 이 세션 밖으로 전달되지 않는다.
    */
   partyBag?: Map<number, number>;
+  /** 동료 집합(GameState.partyMembers). 우군 슬롯에 놓인 동료는 지금 레벨·병과·장비로 나온다. */
+  partyMembers?: ReadonlySet<number>;
+  /** 이야기 단계(GameState.ageStage) — 이름 없는 병사의 클래스 단계(stats.ts npcStageMode). */
+  ageStage?: number;
   /**
    * 아군 출진 장수의 현재 장비(GameState.personEquip — 마을 장비·PERSON_EQUIP 0x3e·JOIN_PARTY 자동 장비).
    * 있으면 마스터 기본 장비 대신 이 값을 쓴다. 예전에는 출진 유닛이 늘 마스터 장비(단검 Lv1 등)로 싸웠다.
@@ -280,14 +284,17 @@ export class BattleSession {
         slot = nextEnemy++;
       }
       const playerSlot = slot < SORTIE_SLOT_END;
+      // 우군 슬롯의 장수가 이미 동료면(`0x44edd4` → `0x41c710`) 마스터·상대 레벨 대신 지금 상태로 나온다(S_35·S_46 조조). 적 슬롯은 아니다.
+      const partyAlly = !playerSlot && slot < ALLY_NPC_SLOT_END && init.partyMembers?.has(rec.personId) === true;
+      const own = playerSlot || partyAlly;
       const person = persons[rec.personId];
-      const prog = playerSlot ? progress?.get(rec.personId) : undefined;
-      const level = playerSlot ? (prog?.level ?? person?.level ?? 1) : unitLevel(L0, rec.relLevel);
+      const prog = own ? progress?.get(rec.personId) : undefined;
+      const level = own ? (prog?.level ?? person?.level ?? 1) : unitLevel(L0, rec.relLevel);
       let unit: BattleUnit;
       if (person && classes[person.classId]) {
-        const classOverride = playerSlot && prog?.classId !== undefined && classes[prog.classId] ? prog.classId : undefined;
-        const equipOverride = playerSlot ? init.playerEquip?.get(rec.personId) : undefined;
-        unit = initUnit({ slot, rec, person, classes, level, items: init.items, classIdOverride: classOverride, equipOverride, growthOverride: prog?.growth });
+        const classOverride = own && prog?.classId !== undefined && classes[prog.classId] ? prog.classId : undefined;
+        const equipOverride = own ? init.playerEquip?.get(rec.personId) : undefined;
+        unit = initUnit({ slot, rec, person, classes, level, items: init.items, classIdOverride: classOverride, equipOverride, growthOverride: prog?.growth, ageStage: init.ageStage, partyAlly });
         if (prog) unit.exp = prog.exp; // phase 2b: 영속화된 경험치(레벨은 이미 initUnit 에 반영됨).
       } else {
         // 마스터가 없거나(헤드리스 테스트) 병과 표가 없으면 HP/MP 를 자리표시 값으로 둔다.
@@ -565,10 +572,10 @@ export class BattleSession {
   // ---- 등장/퇴장 ----
 
   /**
-   * 유닛을 (x, y) 에 놓을 칸(`0x4411b0(칸, 병과 이동 종류)`). 원작은 넓게 찾지 않는다 — 「중심 칸 → 그 4 이웃(방향 0~3 차례)」을 보고,
+   * 유닛을 (x, y) 에 놓을 칸(`0x4411b0(칸, 병과 이동 종류)`). 먼저 「중심 칸 → 그 4 이웃(방향 0~3 차례)」을 보고,
    * 못 찾으면 중심을 방향 d(0 위 → 1 오른쪽 → 2 아래)로 한 칸 옮겨 다시 본다. 중심은 (x,y), (x,y−1), (x+1,y−1), (x+1,y) 넷뿐이다.
    * 쓸 수 있는 칸 = 맵 안 · 맵 위 유닛이 없음(`0x437a24`) · 그 병과가 지나갈 수 있는 지형(이동 비용 ≠ 0xFF, `0x4451d0`).
-   * 넷 다 막혔으면 원작은 0xFF 칸을 돌려주지만 여기서는 (x, y) 그대로 둔다.
+   * 넷 다 막혔으면 맵 전체를 행 우선으로 훑어 (x, y) 에서 |dx| + |dy| 가 가장 작은(같으면 먼저 본) 쓸 수 있는 칸(`0x44135c`~`0x4414ea`).
    * selfSlot = 차지 판정에서 빼는 슬롯(맵에 나오는 중인 유닛 자신). occupied 를 주면 그것으로 차지를 판정한다(배치 순서 재현용).
    */
   nearestFreeCell(x: number, y: number, selfSlot: number, occupied?: (cx: number, cy: number) => boolean): { x: number; y: number } {
@@ -596,7 +603,18 @@ export class BattleSession {
       cy += dy;
       valid = valid && inMap(cx, cy);
     }
-    return { x, y };
+    let best = { x, y };
+    let bestDist = 0xffff;
+    for (let cy2 = 0; cy2 < g.h; cy2++) {
+      for (let cx2 = 0; cx2 < g.w; cx2++) {
+        const dist = Math.abs(y - cy2) + Math.abs(x - cx2);
+        if (dist < bestDist && free(cx2, cy2)) {
+          best = { x: cx2, y: cy2 };
+          bestDist = dist;
+        }
+      }
+    }
+    return best;
   }
 
   /**

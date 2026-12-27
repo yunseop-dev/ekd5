@@ -297,11 +297,11 @@ export function tacticDamage(
   const reduce = equipEffectValue(0x3b, targetStats.equipment);
   if (reduce !== null) d -= Math.floor((d * reduce) / 100);
 
-  d = Math.max(d, 1);
   if (random) {
     const r = rng.below(7);
-    d = r > 2 ? d + (r - 2) : Math.max(sat(d, r), 1);
+    d = r > 2 ? d + (r - 2) : sat(d, r);
   }
+  d = Math.max(d, 1); // 분산 뒤에 0 이면 1(`0x43e416`)
   return { hit: true, value: Math.min(d, id === 22 ? target.mp : target.hp) };
 }
 

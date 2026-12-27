@@ -2,7 +2,7 @@
 // 목록은 열 머리 없는 리스트 뷰(No·Lv·설명), 아이콘은 그룹 아이콘 137(금색 새). 영상 366 s·1243~1248 s 와 대조했다.
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { EMPTY_SLOT_TEXT, SAVED_TEXT, loadConfirmText, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
-import { C, DLU_X, DLU_Y, button, dx, dy, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
+import { C, DLU_X, DLU_Y, ROW_HOVER, button, dx, dy, getRowPattern, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
 
 export interface SaveRow {
   level: number | null;
@@ -78,7 +78,7 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
  */
 function slotListWindow<T>(
   stage: Container,
-  o: { title: string; prompt: string; rows: () => (SaveRow | null)[]; onPick: (i: number) => Promise<T | null>; cancelValue: T },
+  o: { /** 못 고르는 줄(`0x41e9b0`: 불러오기 창의 빈 칸)인가. */ disabled?: (row: SaveRow | null) => boolean; title: string; prompt: string; rows: () => (SaveRow | null)[]; onPick: (i: number) => Promise<T | null>; cancelValue: T },
 ): { answer: Promise<T>; pick(i: number): void } {
   let busy = false;
   let resolve!: (v: T) => void;
@@ -95,7 +95,7 @@ function slotListWindow<T>(
   list.position.set(dx(4), dy(15));
   const w = dx(249);
   const h = dy(102);
-  patternFill(list, 0, 0, w, h);
+  patternFill(list, 0, 0, w, h, getRowPattern(0x13) ?? undefined);
   list.addChild(sunken(new Graphics(), 0, 0, w, h));
   for (const x of [COL_LV, COL_TEXT]) list.addChild(new Graphics().rect(x, 2, 1, h - 4).fill(C.shadow));
   const rowsLayer = new Container();
@@ -114,7 +114,8 @@ function slotListWindow<T>(
     const rc = new Container();
     rc.label = `save-row-${i}`;
     rc.position.set(0, i * ROW_H);
-    const bg = new Graphics().rect(0, 0, w - 4, ROW_H).fill(C.select);
+    const off = o.disabled?.(row) ?? false;
+    const bg = new Graphics().rect(0, 0, w - 4, ROW_H).fill(off ? ROW_HOVER.disabledFill : ROW_HOVER.fill);
     const texts = [
       label(slotNumberText(i), 3, 1),
       label(slotLevelText(row?.level ?? null), row ? COL_LV + 3 : COL_LV + 12, 1),
@@ -123,7 +124,7 @@ function slotListWindow<T>(
     rc.addChild(bg, ...texts);
     paints.push((on) => {
       bg.visible = on;
-      for (const t of texts) t.style.fill = on ? C.selectText : C.text;
+      for (const t of texts) t.style.fill = off ? ROW_HOVER.disabledText : on ? ROW_HOVER.text : C.text;
     });
     rc.eventMode = 'static';
     rc.cursor = 'pointer';
@@ -136,7 +137,7 @@ function slotListWindow<T>(
     });
     rc.on('pointertap', (e: FederatedPointerEvent) => {
       e.stopPropagation();
-      void pick(i);
+      if (!off) void pick(i);
     });
     rowsLayer.addChild(rc);
   });
@@ -193,12 +194,13 @@ export interface LoadDialog {
 /**
  * 「데이터 불러오기」 창(RT_DIALOG 337, 시작 메뉴 「저장 데이터를 불러온다」 `0x41c8c7` → `0x4710ee(0)`). 줄을 누르면
  * 「No.%2d: %s%s\n불러와도 좋습니까?」(`0x495770`, 제목 「불러오기」 `0x495790`, 조사 `0x40e9c8(설명, 2)` = 을/를, `0x41d286`)를 묻고
- * 「예」면 그 슬롯 번호로 닫힌다. 빈 슬롯은 눌러도 아무것도 하지 않는다 [추정: 원작은 빈 슬롯도 묻는지 확인하지 않았다].
+ * 「예」면 그 슬롯 번호로 닫힌다. 빈 슬롯은 회색이고 눌러도 아무것도 하지 않는다(`0x41e9b0` 고를 수 있는가 = 슬롯이 차 있거나 저장 창, `0x46730d`) [확인].
  */
 export function openLoadDialog(stage: Container, rows: () => (SaveRow | null)[], icon: Texture | null): LoadDialog {
   return slotListWindow<number | null>(stage, {
     title: '데이터 불러오기',
     prompt: '불러올 데이터를 선택해 주십시오.',
+    disabled: (row) => row === null,
     rows,
     cancelValue: null,
     onPick: async (i) => {

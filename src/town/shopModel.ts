@@ -59,9 +59,13 @@ export const LIST_COLUMNS = {
   ownedTools: ['name', 'stock', 'efficacy', 'effect'],
 } as const satisfies Record<string, readonly ColumnKind[]>;
 
-export const GRAY = 0x808080;
-/** 구입 목록 「장비」 칸의 × 색(영상 12s·1630s: 빨간 ×) [확인: 영상]. */
-export const RED = 0xff0000;
+/** 못 고르는 줄의 짙은 빨강 칸(COLORREF 0x80, `0x469736`): 금이 모자란 「가격」, 「장비」 ×, 팔 수 없는 「판매가」 ---. */
+export const DARK_RED = 0x800000;
+
+/** 줄의 칸별 글자색(없으면 목록 기본색 — 못 고르는 줄은 줄 전체 회색, `0x466632`). */
+export function itemRowColors(cols: readonly ColumnKind[], r: ItemRow): (number | undefined)[] {
+  return cols.map((c, i) => (!r.enabled && (r.priceShort && c === 'price' ? true : (c === 'equip' && r.cells[i] === '×') || (c === 'sell' && r.cells[i] === '---')) ? DARK_RED : undefined));
+}
 
 export interface ItemRow {
   itemId: number;
@@ -70,9 +74,9 @@ export interface ItemRow {
   /** 무기·방어구 사본의 경험치(창고 칸 +0x15, 창고 목록). 상점 목록·도구는 없음. */
   exp?: number;
   cells: string[];
-  /** 칸별 회색 표시(금 부족 가격, 장비 불가 등). */
-  gray: boolean[];
-  /** 이 줄로 동작(구입·매각·장비)을 할 수 있는가. */
+  /** 소지금이 가격보다 적은가(구입 목록). */
+  priceShort?: boolean;
+  /** 이 줄을 고를 수 있는가(목록마다 `[+0x20]`: 구입 = 장비 가능 + 금, 매각 = 비매품 아님, 장비 = 장비 가능). false 면 회색·눌러도 무시. */
   enabled: boolean;
   /** 「장비」 칸이 있는 목록에서 고른 장수가 장비할 수 있는가(×면 false). */
   equipOk?: boolean;
@@ -167,7 +171,6 @@ export function ownedEquipRows(state: GameState): OwnedRow[] {
     exp,
     owner,
     cells: cellsFor(state, cols, itemId, level, { exp, owner }),
-    gray: cols.map(() => false),
     enabled: true,
   });
   const out = bagEquipCopies(state).map((c) => row(c.itemId, c.level, c.exp, -1));
@@ -188,13 +191,12 @@ export function ownedToolRows(state: GameState): ItemRow[] {
   return [...state.itemBag.entries()]
     .filter(([id, n]) => n > 0 && state.items[id] && itemKind(state.items[id]!) === 'consumable')
     .sort((a, b) => a[0] - b[0])
-    .map(([id]) => ({ itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, {}), gray: cols.map(() => false), enabled: true }));
+    .map(([id]) => ({ itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, {}), enabled: true }));
 }
 
 /**
  * 구입 목록(지금 장의 상점 표). tab 0 = 무기상, 1 = 도구상. personId 는 「장비」 칸(○/×)을 판정할 장수.
- * 금이 모자라면 가격 칸이 회색(`0x469aab` 소지금 < 가격 → 회색 글자) [확인].
- * 고른 장수가 장비할 수 없는 줄은 줄 전체가 회색(× 만 빨강) [확인: 영상 12s 단창·반궁, 1630s].
+ * 고른 장수가 장비할 수 없거나(`0x469112`) 금이 모자라면(`0x46a864`·`0x46abf6`) 줄 전체가 회색이고 눌러도 살 수 없다. 모자란 가격과 × 는 짙은 빨강.
  */
 export function buyRows(state: GameState, tab: 0 | 1, personId: number): ItemRow[] {
   const stock = shopStock(state.shops, state.scenarioN);
@@ -210,8 +212,7 @@ export function buyRows(state: GameState, tab: 0 | 1, personId: number): ItemRow
       const equipOk = tab === 0 && state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
       const cells = cellsFor(state, cols, id, 1, { equipOk, price });
       const affordable = price !== null && state.gold >= price;
-      const gray = cols.map((c) => (c === 'price' && !affordable) || !equipOk);
-      return { itemId: id, level: 1, cells, gray, enabled: affordable, equipOk };
+      return { itemId: id, level: 1, cells, priceShort: !affordable, enabled: affordable && equipOk, equipOk };
     });
 }
 
@@ -235,7 +236,7 @@ export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
       const item = state.items[itemId]!;
       const kind = itemKind(item);
       const sell = sellPrice(item, kind === 'weapon' || kind === 'armor' ? level : 0);
-      return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { sell, exp }), gray: cols.map((c) => c === 'sell' && sell === null), enabled: sell !== null };
+      return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { sell, exp }), enabled: sell !== null };
     });
   }
   const cols = LIST_COLUMNS.sellTools;
@@ -244,7 +245,7 @@ export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
     .sort((a, b) => a[0] - b[0])
     .map(([id]) => {
       const sell = sellPrice(state.items[id]!, 0);
-      return { itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, { sell }), gray: cols.map((c) => c === 'sell' && sell === null), enabled: sell !== null };
+      return { itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, { sell }), enabled: sell !== null };
     });
 }
 
@@ -255,6 +256,6 @@ export function equipBagRows(state: GameState, personId: number): ItemRow[] {
   return bagEquipCopies(state).map(({ itemId, level, exp }) => {
     const item = state.items[itemId]!;
     const equipOk = state.classes.length > 0 ? canPersonClassEquip(state.classes, classId, item) : true;
-    return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { equipOk, exp }), gray: cols.map((c) => c === 'equip' && !equipOk), enabled: equipOk };
+    return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { equipOk, exp }), enabled: equipOk };
   });
 }

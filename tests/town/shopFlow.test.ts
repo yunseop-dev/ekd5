@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type Master, parseMaster } from '../../src/data/master.js';
 import { TownOrderFlags, buyConfirmText, buyUnitPriceText, quantityEditValue, shopKeepers, topicParticle } from '../../src/town/shop.js';
-import { buyRows } from '../../src/town/shopModel.js';
+import { DARK_RED, LIST_COLUMNS, buyRows, itemRowColors } from '../../src/town/shopModel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
@@ -83,12 +83,11 @@ describe.skipIf(!hasDataDir)('담당 장수·첫 클릭 대사(실제 DATA.E5)',
     s.gold = 1000;
     const rows = buyRows(s, 0, 0);
     expect(rows.map((r) => r.equipOk)).toEqual([true, false, false, true]);
-    expect(rows[1]!.gray.every(Boolean)).toBe(true);
-    expect(rows[2]!.gray.every(Boolean)).toBe(true);
-    expect(rows[0]!.gray.some(Boolean)).toBe(false);
-    expect(rows[1]!.enabled).toBe(true); // 장비 못 해도 살 수는 있다
+    // 장비할 수 없는 줄은 못 고른다(`0x46a864` → `0x469112`): 회색이고 눌러도 살 수 없다. × 만 짙은 빨강.
+    expect(rows.map((r) => r.enabled)).toEqual([true, false, false, true]);
+    expect(itemRowColors(LIST_COLUMNS.buyWeapons, rows[1]!)).toEqual([undefined, undefined, DARK_RED, undefined, undefined, undefined, undefined]);
     const tools = buyRows(s, 1, 0);
-    expect(tools[0]!.gray.some(Boolean)).toBe(false);
+    expect(tools[0]!.enabled).toBe(true);
   });
 });
 

@@ -287,6 +287,24 @@ export function bar(parent: Container, x: number, y: number, w: number, h: numbe
  */
 export const ROW_HOVER = { fill: 0x11609d, text: 0xffffff, disabledFill: 0xdddddd, disabledText: 0x999999 } as const;
 
+/** 줄 바탕의 팔레트 번호(`0x465b8d`: +0x28 짝수 줄 0x13, +0x2c 홀수 줄 0x15 / `0x46656f`: 올린 줄 0xAA, 못 고르는 올린 줄 0x14). */
+export type RowPaint = 0x13 | 0x14 | 0x15 | 0xaa;
+/** 무늬가 없을 때(그림 파일이 없을 때)의 줄 바탕색. */
+const ROW_FILL: Record<RowPaint, number> = { 0x13: 0xeeeeee, 0x14: ROW_HOVER.disabledFill, 0x15: 0xcccccc, 0xaa: ROW_HOVER.fill };
+/** 글자색(`0x465b8d` +0x30 짝수 줄 0x1E, +0x34 홀수 줄 0). 줄무늬가 없는 목록은 모든 줄이 0x1E(`0x40e650`). */
+const ROW_TEXT = { even: 0x222222, odd: 0x000000 } as const;
+/** 칸 오른쪽 끝 세로 선 색(`0x466683`): 어두운 줄(0x15) COLORREF 0xA4A0A0, 그 밖 0xC0C0C0. 칸 왼쪽 끝은 흰 선. */
+const ROW_LINE = { dark: 0xa0a0a4, normal: 0xc0c0c0 } as const;
+
+let rowPattern: (paint: RowPaint) => Texture | null = () => null;
+/** 줄 바탕 무늬(`0x40ae29` 가 대리석 무늬를 색 번호로 물들인 48×48 타일). 렌더러가 원본 파일을 읽은 뒤 넣는다. */
+export function setRowPattern(f: (paint: RowPaint) => Texture | null): void {
+  rowPattern = f;
+}
+export function getRowPattern(paint: RowPaint): Texture | null {
+  return rowPattern(paint);
+}
+
 export interface ListColumn {
   title: string;
   width: number;
@@ -299,6 +317,8 @@ export interface ListRow<T> {
   icon?: Promise<Texture | null> | null;
   /** 칸별 글자색(없으면 검정). 원작은 금이 모자란 상품의 가격 등을 회색으로 칠한다(0x469aaf). */
   colors?: (number | undefined)[];
+  /** false = 못 고르는 줄(목록마다 `[+0x20]` 판정): 회색 글자로 그리고, 왼쪽 단추로 눌러도 아무 일도 하지 않는다(`0x46730d`). */
+  enabled?: boolean;
   data: T;
 }
 
@@ -324,29 +344,13 @@ export function listClientWidth(w: number, h: number, rowCount: number): number 
 /** Windows 기본 더블클릭 간격(GetDoubleClickTime 기본값 500ms). */
 export const DOUBLE_CLICK_MS = 500;
 
-/** 목록의 직전 클릭. activated = 그 클릭이 실행(onActivate)까지 했는지. */
-export interface ListClick {
-  index: number;
-  at: number;
-  activated: boolean;
-}
-
-export const NO_LIST_CLICK: ListClick = { index: -1, at: 0, activated: false };
-
 /**
- * 줄 클릭 하나의 판정(listView·shopListView 공용). 선택 안 된 줄의 첫 클릭 = 선택, 같은 줄의 다음 클릭 = 실행(더블클릭 포함).
- * 선택된 줄을 더블클릭하면 첫 클릭이 이미 실행했으므로 둘째 클릭은 버린다 — 두 번 실행하면 장비 창에서는 방금 벗긴 장비를
- * 도로 끼워 아무 일도 없던 것처럼 보인다.
- */
-export function listClick(prev: ListClick, selected: number, index: number, now: number): ListClick {
-  const same = prev.index === index;
-  const quick = same && now - prev.at < DOUBLE_CLICK_MS;
-  const activated = same && (selected === index || quick) && !(quick && prev.activated);
-  return { index, at: now, activated };
-}
-
-/**
- * 보고서 형식 리스트 뷰. 단일 클릭 = 선택(onSelect), 더블클릭 또는 선택된 줄을 다시 클릭 = 실행(onActivate).
+ * 보고서 형식 리스트 뷰(원작 목록 창 공용 클래스 `0x490038`). 마우스를 올린 줄이 선택(onSelect, 벗어나면 null)되고, 왼쪽 단추를 한 번 누르면
+ * 그 줄을 실행(onActivate), 오른쪽 단추를 누르면 정보(onInfo)다 — `0x466e64`(WM_SETCURSOR)·`0x4671f9`(WM_MOUSEMOVE) = 커서 밑 줄 선택,
+ * `0x46728d` = 왼쪽 뗌 `[+0x20]`(고를 수 있는가) 뒤 `[+0x34]`, 오른쪽 뗌 `[+0x38]` [확인]. onActivate 를 주지 않은 목록(일람)은 왼쪽 단추도
+ * onInfo 를 부른다(`0x40e690`: +0x34 기본값이 +0x38 을 부름).
+ * 줄 바탕(`0x466683`): 줄마다 무늬를 칠하고 칸 왼쪽 끝에 흰 선, 오른쪽 끝에 회색 선을 긋는다. 빈 자리도 바닥까지 같은 방법으로 채운다(`0x466983`).
+ * striped = 짝·홀 줄 바탕이 다른 목록(소유 아이템 일람·장수 일람·장수 정보의 책략). 구입·매각·장비는 모든 줄이 밝은 바탕이다(`0x40e650`).
  * 원작 열 너비 = LVM_GETSTRINGWIDTH(표본 문자열) + 여백(`0x468e7b`) — 호출 쪽이 넘긴다.
  */
 export function listView<T>(
@@ -359,17 +363,16 @@ export function listView<T>(
   handlers: {
     onSelect?: (row: T | null) => void;
     onActivate?: (row: T) => void;
+    onInfo?: (row: T) => void;
     compare?: (column: number, a: T, b: T) => number;
     /** 처음 정렬 상태(넘긴 줄이 이미 그 열로 정렬돼 있을 때). 없으면 0번 열. */
     initialSort?: SortedColumn;
-    /** true = 마우스를 올린 줄을 줄 전체로 강조(`0x466e64`·`0x46656f`). */
-    hover?: boolean;
+    striped?: boolean;
   } = {},
 ): ListView<T> {
   const view = new Container();
   view.position.set(x, y);
   const frame = new Graphics();
-  // 원작 리스트 뷰 바탕도 대화상자와 같은 무늬다(영상 705s 소유 아이템 일람·2409s 창고 일람) — 무늬가 있으면 그것을 깐다.
   if (windowPattern) patternFill(view, 2, 2, w - 4, h - 4);
   sunken(frame, 0, 0, w, h, windowPattern ? undefined : C.window);
   frame.rect(1, 1, w - 2, h - 2).stroke({ color: C.dark, width: 1, alignment: 0 });
@@ -387,7 +390,7 @@ export function listView<T>(
         sortColumn(ci);
       });
     }
-    header.addChild(hg, headerLabel(col.title, cx + 4, 2, { align: col.align === 'right' ? 'right' : 'left', w: col.width - 8 }));
+    header.addChild(hg, headerLabel(col.title, cx + 4, 2, { align: col.align ?? 'left', w: col.width - 8 }));
     cx += col.width;
   }
   if (cx < innerW) header.addChild(raised(new Graphics(), cx, 0, innerW - cx, HEAD_H));
@@ -404,14 +407,21 @@ export function listView<T>(
   const rowsMask = new Graphics().rect(2, 2 + HEAD_H, innerW, bodyH).fill(0xffffff);
   rowsLayer.mask = rowsMask;
   view.addChild(rowsLayer, rowsMask);
+  // 마우스 판정은 줄 그림이 아니라 목록 바닥 전체가 한다 — 줄을 다시 그리거나 굴려도 커서 밑 줄이 그대로 선택된다.
+  const hit = new Container();
+  hit.label = 'list-body';
+  hit.position.set(2, 2 + HEAD_H);
+  hit.eventMode = 'static';
+  view.addChild(hit);
   const scrollG = new Graphics();
   view.addChild(scrollG);
 
   let rows: ListRow<T>[] = [];
   let sel = -1;
   let top = 0;
+  /** 커서 y(목록 바닥 안쪽 px). 밖이면 null. */
+  let cursorY: number | null = null;
   const visible = Math.max(1, Math.floor(bodyH / ROW_H));
-  let lastClick = NO_LIST_CLICK;
   // 머리 클릭 정렬(`0x466df3`, town/listSort.ts). 고른 줄은 줄을 따라간다.
   let sorted: SortedColumn = handlers.initialSort === undefined ? INITIAL_SORT : handlers.initialSort;
   let order: { column: number; reverse: boolean } | null = null;
@@ -422,7 +432,6 @@ export function listView<T>(
     rows = r.rows;
     sorted = r.sorted;
     sel = picked ? rows.indexOf(picked) : -1;
-    lastClick = NO_LIST_CLICK;
     render();
   };
   /** 다시 채운 줄도 지금 정렬대로 놓는다. */
@@ -430,9 +439,28 @@ export function listView<T>(
     const o = order;
     return o ? sortByColumn(next, o.reverse ? o.column : null, o.column, (a, b) => handlers.compare!(o.column, a.data, b.data)).rows : next;
   };
-  // 선택이 바뀔 때는 줄을 새로 만들지 않고 색만 바꾼다. 새 줄은 다음 화면 갱신 전까지 클릭을 받지 못해, 간격이 짧은
-  // 더블클릭(트랙패드 두 번 탭)의 둘째 클릭이 사라진다.
   let painters = new Map<number, (on: boolean) => void>();
+
+  /** 줄 하나의 바탕(무늬 + 칸 세로 선). 무늬는 창 바탕과 이어지고 줄과 함께 굴러간다(`0x466683` 의 원점 계산). */
+  const rowBack = (index: number, paint: RowPaint, rowW: number): Container => {
+    const c = new Container();
+    const tex = rowPattern(paint);
+    if (tex) {
+      const t = new TilingSprite({ texture: tex, width: rowW, height: ROW_H });
+      t.position.set(left, 0);
+      t.tilePosition.set(-(x + 2 + left), -(y + 2 + HEAD_H + index * ROW_H));
+      c.addChild(t);
+    } else c.addChild(new Graphics().rect(left, 0, rowW, ROW_H).fill(ROW_FILL[paint]));
+    const g = new Graphics();
+    let lx = 0;
+    for (const col of columns) {
+      g.rect(lx, 0, 1, ROW_H).fill(0xffffff);
+      lx += col.width;
+      g.rect(lx - 1, 0, 1, ROW_H).fill(paint === 0x15 ? ROW_LINE.dark : ROW_LINE.normal);
+    }
+    c.addChild(g);
+    return c;
+  };
 
   const render = (): void => {
     for (const c of rowsLayer.removeChildren()) c.destroy({ children: true });
@@ -441,17 +469,20 @@ export function listView<T>(
     rowsLayer.x = 2 - left;
     const needScroll = rows.length > visible;
     const rowW = needScroll ? innerW - SCROLL_W : innerW;
-    for (let i = top; i < Math.min(rows.length, top + visible); i++) {
-      const r = rows[i]!;
+    hit.hitArea = new Rectangle(0, 0, rowW, bodyH);
+    for (let i = top; i < Math.max(top + Math.ceil(bodyH / ROW_H), top + visible); i++) {
       const rc = new Container();
       rc.position.set(0, (i - top) * ROW_H);
-      let highlight: Graphics | null = null;
-      let first: Text | null = null;
-      const mark = handlers.hover ? new Graphics().rect(left, 0, rowW, ROW_H).fill(ROW_HOVER.fill) : null;
-      if (mark) {
-        mark.visible = false;
-        rc.addChild(mark);
-      }
+      rowsLayer.addChild(rc);
+      const odd = !!handlers.striped && i % 2 === 1;
+      const back = rowBack(i, odd ? 0x15 : 0x13, rowW);
+      rc.addChild(back);
+      const r = rows[i];
+      if (!r) continue;
+      rc.label = `list-row-${i}`;
+      const enabled = r.enabled !== false;
+      const over = rowBack(i, enabled ? 0xaa : 0x14, rowW);
+      rc.addChild(over);
       const texts: { t: Text; color: number }[] = [];
       let colX = 0;
       columns.forEach((col, ci) => {
@@ -471,49 +502,20 @@ export function listView<T>(
           });
           tx = colX + 2 + 17;
         }
-        const text = r.cells[ci] ?? '';
-        if (ci === 0) {
-          const tw = Math.min(col.width - (tx - colX), textWidth(text) + 4);
-          highlight = new Graphics().rect(tx - 2, 0, tw, ROW_H - 1).fill(C.select);
-          rc.addChild(highlight);
-        }
-        const t = label(text, tx, 2, { color: r.colors?.[ci] ?? C.text, align: col.align === 'right' ? 'right' : col.align === 'center' ? 'center' : 'left', w: col.width - (tx - colX) - 4 });
-        if (ci === 0) first = t;
-        texts.push({ t, color: r.colors?.[ci] ?? C.text });
+        const color = r.colors?.[ci] ?? (enabled ? (odd ? ROW_TEXT.odd : ROW_TEXT.even) : ROW_HOVER.disabledText);
+        const t = label(r.cells[ci] ?? '', tx, 2, { color, align: col.align ?? 'left', w: col.width - (tx - colX) - 4 });
+        texts.push({ t, color });
         rc.addChild(t);
         colX += col.width;
       });
-      rc.eventMode = 'static';
-      rc.cursor = 'pointer';
-      rc.hitArea = new Rectangle(left, 0, rowW, ROW_H);
-      const idx = i;
       const paint = (on: boolean): void => {
-        if (highlight) highlight.visible = on;
-        if (first) first.style.fill = on ? C.selectText : (r.colors?.[0] ?? C.text);
+        back.visible = !on;
+        over.visible = on;
+        // 못 고르는 줄의 짙은 빨강 칸(가격·×·---)은 올려도 그대로다(`0x469736` 의 0x80 은 선택 여부를 보지 않는다).
+        for (const { t, color } of texts) t.style.fill = !on || (!enabled && color !== ROW_HOVER.disabledText) ? color : enabled ? ROW_HOVER.text : ROW_HOVER.disabledText;
       };
-      paint(idx === sel);
-      painters.set(idx, paint);
-      if (mark) {
-        const hover = (on: boolean): void => {
-          mark.visible = on;
-          for (const { t, color } of texts) t.style.fill = on ? ROW_HOVER.text : color;
-        };
-        rc.on('pointerover', () => hover(true));
-        rc.on('pointerout', () => hover(false));
-      }
-      rc.on('pointertap', (e: FederatedPointerEvent) => {
-        e.stopPropagation();
-        lastClick = listClick(lastClick, sel, idx, performance.now());
-        const { activated } = lastClick;
-        if (sel !== idx) {
-          painters.get(sel)?.(false);
-          sel = idx;
-          paint(true);
-          handlers.onSelect?.(rows[idx]!.data);
-        }
-        if (activated) handlers.onActivate?.(rows[idx]!.data);
-      });
-      rowsLayer.addChild(rc);
+      paint(i === sel);
+      painters.set(i, paint);
     }
     scrollG.clear();
     if (needScroll) {
@@ -546,6 +548,44 @@ export function listView<T>(
       scrollG.poly([hx + hw - 10, hy + 4, hx + hw - 10, hy + 12, hx + hw - 5, hy + 8]).fill(C.dark);
     }
   };
+  /** 커서 밑 줄(없으면 -1). */
+  const rowUnder = (): number => {
+    if (cursorY === null || cursorY < 0 || cursorY >= bodyH) return -1;
+    const i = top + Math.floor(cursorY / ROW_H);
+    return i < rows.length ? i : -1;
+  };
+  const setSel = (index: number): void => {
+    if (index === sel) return;
+    painters.get(sel)?.(false);
+    sel = index;
+    painters.get(sel)?.(true);
+    handlers.onSelect?.(rows[sel]?.data ?? null);
+  };
+  const track = (e: FederatedPointerEvent): void => {
+    cursorY = hit.toLocal(e.global).y;
+    setSel(rowUnder());
+  };
+  hit.on('pointerover', track);
+  hit.on('pointermove', track);
+  hit.on('pointerout', () => {
+    cursorY = null;
+    setSel(-1);
+  });
+  hit.on('pointertap', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    if (e.button === 2) return;
+    track(e);
+    const r = rows[sel];
+    if (!r || r.enabled === false) return;
+    if (handlers.onActivate) handlers.onActivate(r.data);
+    else handlers.onInfo?.(r.data);
+  });
+  hit.on('rightclick', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    track(e);
+    const r = rows[sel];
+    if (r) handlers.onInfo?.(r.data);
+  });
   const scrollX = (n: number): void => {
     const next = Math.max(0, Math.min(Math.max(0, totalW - innerW), left + n));
     if (next !== left) {
@@ -559,6 +599,7 @@ export function listView<T>(
     if (next !== top) {
       top = next;
       render();
+      if (cursorY !== null) setSel(rowUnder());
     }
   };
   scrollG.eventMode = 'static';
@@ -585,10 +626,13 @@ export function listView<T>(
   return {
     view,
     setRows(next: ListRow<T>[]) {
+      const had = sel >= 0;
       rows = inOrder(next);
-      if (sel >= rows.length) sel = rows.length - 1;
       top = Math.max(0, Math.min(top, rows.length - visible));
+      sel = cursorY !== null ? rowUnder() : Math.min(sel, rows.length - 1);
       render();
+      // 줄이 바뀌면 커서 밑 줄로 미리보기를 다시 한다(장비 `0x46ddf7`~`0x46de10`).
+      if (had || sel >= 0) handlers.onSelect?.(rows[sel]?.data ?? null);
     },
     selected: () => (sel >= 0 ? (rows[sel]?.data ?? null) : null),
     selectedIndex: () => sel,
@@ -606,6 +650,22 @@ export function textWidth(s: string): number {
   let w = 0;
   for (const ch of s) w += ch.charCodeAt(0) > 0x7f ? 12 : 6;
   return w;
+}
+
+/** 글자 폭(굴림체 근사)으로 줄바꿈 — 원작 정적 칸(SS_LEFT)처럼 단어 중간에서도 끊는다. */
+export function wrapByWidth(text: string, widthPx: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const ch of para) {
+      if (textWidth(line + ch) > widthPx) {
+        out.push(line);
+        line = ch === ' ' ? '' : ch;
+      } else line += ch;
+    }
+    out.push(line);
+  }
+  return out;
 }
 
 // ---- 탭(SysTabControl32) ----

@@ -114,7 +114,7 @@ describe.skipIf(!hasDataDir)('구입/매각/장비 목록 줄·장수 정보(실
       ['가죽갑옷', '갑옷', '○', `+${s.items[38]!.power}`, '0', String(equippedCount(s, 38)), '500'],
     ]);
     expect(equippedCount(s, 0)).toBeGreaterThanOrEqual(1); // 조조가 단검을 끼고 있다 → 「총수」= 창고 0 + 장비 중
-    expect(rows.every((r) => !r.enabled && r.gray[6])).toBe(true); // 금 300 < 500
+    expect(rows.every((r) => !r.enabled && r.priceShort)).toBe(true); // 금 300 < 500
     const tools = buyRows(s, 1, 0);
     expect(tools.map((r) => r.cells)).toEqual([['회복의 콩', 'HP회복', '+30', '0', '100']]);
     expect(tools[0]!.enabled).toBe(true);

@@ -2,13 +2,15 @@
 // 왼쪽 「창고 일람」 목록(이름·속성·Lv·Exp·효과·장비 ○/×). 오른쪽: 장수 콤보·Lv·얼굴·능력치 8종(+미리보기)·무기/방어구/보조 칸·
 // 앞의 장수로/다음 장수로. 아래 종료.
 // 콤보 줄은 「조조　　군웅」처럼 이름 + 병과(영상 2409s, D36) [확인].
-// 목록 줄 한 번 누름 = 미리보기, 두 번 누름(더블클릭) = 그 장수에게 장비(원래 장비는 창고로). 오른쪽 장비 칸을 누르면 해제(창고로).
+// 목록 줄에 마우스를 올리면 미리보기(`0x46a3bb`), 한 번 누르면 그 장수에게 장비(`0x46dcfb`, 원래 장비는 창고로), 오른쪽 단추 = 아이템 정보.
+// 장비할 수 없는 줄은 눌러도 아무 일도 없다. 오른쪽 장비 칸을 누르면 해제(창고로).
 import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
 import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
 import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
-import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, equipBagRows, itemRowCompare } from '../../town/shopModel.js';
+import { COLUMNS, type ItemRow, LIST_COLUMNS, equipBagRows, itemRowColors, itemRowCompare } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
+import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
 import { equipStatsPanel, facePanel } from './personPanel.js';
 import { alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type ListRow } from './winKit.js';
@@ -40,7 +42,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
 
     const cols = LIST_COLUMNS.equipBag.map((k) => COLUMNS[k]);
     const toRows = (): ListRow<ItemRow>[] =>
-      equipBagRows(state, roster[personIdx]!).map((r) => ({ cells: r.cells, icon: host.itemIcon(r.itemId, 16), colors: r.gray.map((g) => (g ? GRAY : undefined)), data: r }));
+      equipBagRows(state, roster[personIdx]!).map((r) => ({ cells: r.cells, icon: host.itemIcon(r.itemId, 16), colors: itemRowColors(LIST_COLUMNS.equipBag, r), enabled: r.enabled, data: r }));
 
     const drawRight = (): void => {
       for (const c of right.removeChildren()) c.destroy({ children: true });
@@ -103,14 +105,11 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
         drawRight();
       },
       onActivate: (r) => {
-        if (!r.enabled) {
-          void alertBox(host.stage, '장비', '이 장수는 장비할 수 없습니다.');
-          return;
-        }
         const res = equipItem(state, roster[personIdx]!, r.itemId, r.level, r.exp);
         if (!res.ok) void alertBox(host.stage, '장비', res.reason ?? '');
         refresh();
       },
+      onInfo: (r) => void openItemInfo(host, itemInfoData(state.items, state.classes, state.imsg, r.itemId, r.level, r.exp ?? 0)),
     });
     list.setRows(toRows());
     drawRight();

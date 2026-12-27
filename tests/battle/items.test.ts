@@ -12,6 +12,7 @@ import {
   autoEquipTier,
   autoEquipWeapon,
   buildEquipment,
+  EQUIP_REMOVE,
   equipBonus,
   equipEffectValue,
   hasEquipEffect,
@@ -162,13 +163,20 @@ describe('자동 장비(0x4083d7, 호출 조건은 추정)', () => {
     expect(autoEquipArmor(noWeaponClass, 10, items)).toBeNull();
   });
 
-  it('resolveEquip: 마스터 ID 가 255 면 자동 장비, 아니면 마스터 값 그대로', () => {
-    const classes = [swordClass];
-    const withMaster = resolveEquip(5, 6, 0, 1, null, null, classes, items);
-    expect(withMaster.weaponId).toBe(5);
-    expect(withMaster.armorId).toBe(6);
-    const auto = resolveEquip(255, 255, 0, 1, null, null, classes, items);
-    expect(auto.weaponId).toBe(0); // 자동 장비(단검)
+  it('resolveEquip: 지정이 없으면 마스터 장비가 있어도 자동 장비로 덮는다. 쓸 계열이 없으면 마스터 유지(`0x444bb2`·`0x4083d7`)', () => {
+    const none: Class = { move: 4, attackRange: 11, growth: [], equip: new Array(18).fill(0) };
+    const classes = [swordClass, none];
+    expect(resolveEquip(5, 6, 0, 1, null, null, classes, items).weaponId).toBe(0);
+    expect(resolveEquip(255, 255, 0, 1, null, null, classes, items).weaponId).toBe(0); // 단검
+    expect(resolveEquip(5, 6, 1, 1, null, null, classes, items)).toMatchObject({ weaponId: 5, armorId: 6 });
+  });
+
+  it('resolveEquip: 해제(1) = 비움, 병과가 못 쓰는 무기 지정은 무시, 최대 레벨 장비는 경험치 0xFF(`0x4081dc`)', () => {
+    const NONE = 0xffff;
+    expect(resolveEquip(5, 255, 0, 1, [EQUIP_REMOVE, NONE, NONE], null, [swordClass], items).weaponId).toBeNull();
+    expect(resolveEquip(0, 255, 0, 1, [3, NONE, NONE], null, [swordClass], items).weaponId).toBe(0); // 단창은 못 쓴다
+    expect(resolveEquip(255, 255, 0, 36, null, null, [swordClass], items)).toMatchObject({ weaponLevel: 3, weaponExp: 0xff });
+    expect(resolveEquip(255, 255, 0, 1, null, null, [swordClass], items)).toMatchObject({ weaponLevel: 1, weaponExp: 0 });
   });
 });
 

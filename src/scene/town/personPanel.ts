@@ -142,5 +142,6 @@ export function equipEffectLines(item: Item, level: number): string[] {
   }
   const name = itemEfficacyName(item);
   const v = itemSubEffectText(item);
-  return [name ? (v && v !== '--' ? `${name} ${v}` : name) : v];
+  // 값 255(전부)는 괄호로 감싼다(`0x463fad` 앞 갈래 「%s (%s)」).
+  return [name ? (v && v !== '--' ? `${name} ${v === 'ALL' ? '(ALL)' : v}` : name) : v];
 }

@@ -24,6 +24,8 @@ export const GENERAL_COLUMNS: { title: string; width: number; align: 'left' | 'r
 
 export interface GeneralRow {
   id: number;
+  /** 전투 중이면 부대 슬롯(장수 정보를 열 때). */
+  slot?: number;
   name: string;
   classId: number;
   level: number;
@@ -59,6 +61,7 @@ export function battleGeneralRows(session: BattleSession, state: GameState, alli
       const s = computeCombatStats(u, session.getClasses(), session.getItems());
       return {
         id: u.personId,
+        slot: u.slot,
         name: state.personName(u.personId),
         classId: u.classId,
         level: u.level,

@@ -849,14 +849,16 @@ function areaBonus(session: BattleSession, caster: BattleUnit, id: number, cente
  * 대상 하나(효과 중심)에 대한 책략 점수 Ai_TacticScore(0x43b74e). 0 = 쓸 이유 없음. 갈래별 상수는 원작 그대로다.
  * - 피해(0~8·10~13·15~20·33~36): 예상 피해 ≥ 대상 HP 76, 피해×10/최대HP ≥ 3 30, ≥ 1 10, 그 밖 1.
  *   20 유혹은 시전자 HP 가 줄었으면 +5, 시전자가 회복이 필요하면 +10. 33·34 독연·독무는 대상 HP ≥ 40% 면 +8.
- *   원작은 피해를 Calc_TacticDamage(…, 0)로 구해 명중·분산 난수를 실제로 굴린다 — 여기서는 기댓값(난수 없음)을 쓴다[단순화].
+ *   35·36 포박·주박은 시전자가 지금 선 칸의 8 방향 이웃에 대상이 없으면 +10(`0x43baaf` → `0x45cfc3(시전자, 대상, 1)`). 이 덧셈들은
+ *   예상 피해 ≥ 대상 HP(76점)일 때는 건너뛴다(`0x43b9eb`). 피해는 Calc_TacticDamage(…, 0)로 구한다 — 평가할 때마다 명중·분산 난수를
+ *   실제로 굴리고, 빗나가면 피해 0 이라 1점이다(`0x43b9bd`).
  * - 22 첩보: 시전자 MP ≤ 최대/5 이고 대상 MP ≥ 30 이면 20. 31·32 혼란: 명중 ≥ 35% 면 15(대상 HP ≥ 80% 면 +15).
  * - 37 봉책: 대상이 책략가 계열(`0x407bc0` 8~11·18~20)이고 명중 ≥ 60% 면 15(HP ≥ 80% 면 +7).
  * - 39·40·43 / 41·42 회복: 대상이 회복이 필요하면 50(40 은 +5, 43 은 +10). 44·45: 대상 MP ≤ 최대/5, 시전자 MP ≥ 30 이면 12.
  * - 46·47: 5 + 상태이상이 부동만이면 25(대상 AI 가 제자리형 2·3 이면 없음), 금책만이면 책략가일 때 30, 혼란만이면 35.
  * 효과 범위가 1칸이 아니면(0x0D ≠ 0) 피해·혼란 = 갈래 0, 41·42 = 갈래 1, 46·47 = 갈래 5 로 areaBonus 를 더한다.
  */
-function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: BattleUnit, id: number, center: Cell, casterCell: Cell): number {
+export function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: BattleUnit, id: number, center: Cell, casterCell: Cell): number {
   const kind = aiTacticKind(id);
   const t = session.getTactics()[id];
   if (!kind || !t || !aiValidTarget(session, caster, target, id)) return 0;
@@ -867,17 +869,19 @@ function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: B
   let score = 0;
   switch (kind) {
     case 'damage': {
-      const dmg = tacticDamage(id, caster, target, cStats, tStats, NO_RNG, false, swapToAlly).value;
+      const dmg = tacticDamage(id, caster, target, cStats, tStats, session.rng, true, swapToAlly).value;
       const ratio = target.maxHp > 0 ? Math.floor((dmg * 10) / target.maxHp) : 0;
       if (dmg >= target.hp) score = 76;
       else if (ratio >= 3) score = 30;
       else if (ratio >= 1) score = 10;
       else score = 1;
-      if (id === 20) {
+      if (dmg >= target.hp) {
+        // 76점이면 아래 덧셈을 건너뛴다.
+      } else if (id === 20) {
         if (caster.hp < caster.maxHp) score += 5;
         if (needsHeal(caster)) score += 10;
       } else if ((id === 33 || id === 34) && hpPercent(target) >= 40) score += 8;
-      // 35·36 포박·주박의 +10 조건(`0x45cfc3`)은 미해독이라 넣지 않았다.
+      else if ((id === 35 || id === 36) && Math.max(Math.abs(caster.x - target.x), Math.abs(caster.y - target.y)) !== 1) score += 10;
       return hasArea ? areaBonus(session, caster, id, center, score, 0, casterCell) : score;
     }
     case 'drainMp':
