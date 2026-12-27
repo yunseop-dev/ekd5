@@ -10,7 +10,7 @@ import { type Equipment, equipEffectValue, hasEquipEffect } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { hitLadder } from './combat.js';
-import { Ailment, type BattleUnit, NO_PERSON, isAllySide } from './types.js';
+import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from './types.js';
 import { type TargetPick, noPickCandidateMessage, pickTargetCell } from './targetPick.js';
 
 const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
@@ -343,25 +343,52 @@ export function debuffStatIndex(id: number, targetIsMage: boolean): number | nul
   return null;
 }
 
-/** 상승 id → 대상 stat 인덱스(이동은 5번 슬롯, buffs 배열 기준). 61·63 은 allStatUpIndices() 로 따로 처리한다. */
-export function buffStatIndex(id: number, casterIsMage: boolean): number | null {
+/** 상승 id → 대상 stat 인덱스(이동은 5번 슬롯, buffs 배열 기준). 61·63 은 allStatUpIndices() 로 따로 처리한다. isMage 는 하강과 같이 받는 유닛의 병과다(`0x42334a` 의 유닛 인자 하나로 `0x44214e`). */
+export function buffStatIndex(id: number, targetIsMage: boolean): number | null {
   if (id === 48) return 5; // 강행 → 이동
   if (id === 49 || id === 50) return 3; // 연병 → 순발
   if (id === 51 || id === 52) return 4; // 고양 → 사기
-  if (id === 53 || id === 54) return casterIsMage ? 2 : 0; // 분기
+  if (id === 53 || id === 54) return targetIsMage ? 2 : 0; // 분기
   if (id === 55 || id === 56) return 1; // 견고 → 방어
   return null;
 }
 
 /**
- * 61 기합·63 패기(0x426358, "별도 처리기"): 기합은 자기 공격 단계만, 패기는 공격·방어·순발·사기
- * 4종 모두 상승(노트 "패기 코드 0xAF는 4종 모두 상승"). 둘 다 buffTierTransition() 을 각 인덱스에 적용한다.
- * 추정: 기합이 정확히 "공격"인지는 0x422aba 의 "61 기합은 공격 단계≥4면 불가" 검증 조건에서만 역산했다.
+ * 61 기합·63 패기(`0x426358`): 자기에게 쓰고 명중 난수 없이 늘 걸린다. 결과 적용(`0x4254ac`)에서 종류 0xA0(기합)은 `0x42334a(0x35)`
+ * = 공격(책략가 병과 `0x44214e` 면 정신), 0xAF(패기)는 순발(0x31) → 사기(0x33) → 공격/정신(0x35) → 방어(0x37) 순서로 올린다.
  */
-export function allStatUpIndices(id: number): readonly number[] | null {
-  if (id === 61) return [0];
-  if (id === 63) return [0, 1, 3, 4];
+export function allStatUpIndices(id: number, isMage: boolean): readonly number[] | null {
+  if (id === 61) return [isMage ? 2 : 0];
+  if (id === 63) return [3, 4, isMage ? 2 : 0, 1];
   return null;
+}
+
+// ---- 명상(62, `0x426404`) ----
+
+/** 명상: HP > 50 이면 HP 50 → MP 25, 아니면 HP−1 → 그 절반. MP 는 최대치까지로 자르고, 오르는 MP 가 0 이면 HP 도 깎지 않는다. */
+export function meditation(u: Pick<BattleUnit, 'hp' | 'mp' | 'maxMp'>): { hpCost: number; mpGain: number } {
+  const hpCost = u.hp > 50 ? 50 : Math.max(u.hp - 1, 0);
+  const mpGain = Math.min(hpCost >> 1, u.maxMp - u.mp);
+  return mpGain > 0 ? { hpCost, mpGain } : { hpCost: 0, mpGain: 0 };
+}
+
+// ---- 팔진도(38, `0x426574`)·현무(66, `0x426ea8`): 대상마다 효과를 하나 뽑는다 ----
+
+/** 효과 종류 바이트(+0x255+i). 결과 적용 `0x4254ac` 가 이 값으로 갈라진다. */
+export type FormationKind = 0x40 | 0x71 | 0x72 | 0x74 | 0x70 | 0x6f | 0xaf | 0x80;
+/** 팔진도: Rand_Below(8) → 표 `0x4268b2`. 피해 / 혼란 / 부동 / 금책 / 독연(33) 피해 + 독 / 전 능력 하강 / 전 능력 상승 / HP 회복. */
+const EIGHT_FORMATIONS: readonly FormationKind[] = [0x40, 0x71, 0x72, 0x74, 0x70, 0x6f, 0xaf, 0x80];
+/** 현무: Rand_Below(7) → 혼란 / 부동 / 금책 / 독 / 전 능력 하강 / 전 능력 상승 / HP 회복. */
+const HYEONMU: readonly FormationKind[] = [0x71, 0x72, 0x74, 0x70, 0x6f, 0xaf, 0x80];
+
+export function formationKind(id: 38 | 66, rng: Rng): FormationKind {
+  const table = id === 38 ? EIGHT_FORMATIONS : HYEONMU;
+  return table[rng.below(table.length)]!;
+}
+
+/** 전 능력 증감(0x6F 하강 / 0xAF 상승)이 바꾸는 단계: 순발·사기·공격(책략가 병과면 정신)·방어. 현무·팔진도·패기 공통. */
+export function allStatIndices(isMage: boolean): readonly number[] {
+  return [3, 4, isMage ? 2 : 0, 1];
 }
 
 // ---- 상태이상(Tactic_ApplyStatus 0x4234bd) ----
@@ -467,6 +494,35 @@ export function tacticFactionAllows(tactic: Tactic, caster: BattleUnit, target: 
 /** 효과 범위 유닛을 진영으로 거르는 책략인가(Tactic_Execute `0x427cbf` 의 id 분기 중 `0x4279e1` 을 부르는 처리기). */
 export function tacticFiltersByFaction(id: number): boolean {
   return !(id === 14 || (id >= 58 && id <= 63) || id === 66 || id === 67);
+}
+
+/**
+ * 대상을 고르지 않고 책략 목록에서 바로 시전되는 책략의 대상 유닛. `0x43fda9` → `0x427cbf` 의 이 처리기들은 대상 고르기
+ * `0x45731d` 를 부르지 않는다. 책략 표의 사정 범위 11(닿는 칸 없음)은 이 9개뿐이다.
+ * - 58~60 날씨(`0x4261c7`)·61 기합·63 패기(`0x426358`)·62 명상(`0x426404`): 시전자 자신.
+ * - 14 모래폭풍(`0x4268d2`): 맵 위의 다른 편 가운데 지형(`0x423012`)이 맞는 유닛. 하나도 없으면 시전자(효과 없음, MP·행동은 씀).
+ * - 66 현무(`0x426ea8`): 맵 위의 모든 유닛(양편). 67 백호(`0x426bab`): 맵 위의 같은 편.
+ */
+export function immediateTacticTargets(session: BattleSession, caster: BattleUnit, id: number): BattleUnit[] {
+  const onMap = session.units.filter((u) => u.status === UnitStatus.OnMap && u.personId !== NO_PERSON);
+  const sameSide = (u: BattleUnit): boolean => isAllySide(u.slot) === isAllySide(caster.slot);
+  if (id === 66) return onMap;
+  if (id === 67) return onMap.filter(sameSide);
+  if (id !== 14) return [caster];
+  const type = session.getTactics()[id]?.effectType ?? TacticEffect.Wind;
+  const hit = onMap.filter((u) => {
+    const terr = session.terrainAt(u.x, u.y);
+    return !sameSide(u) && (terr === null || terrainAllowsTarget(type, terr));
+  });
+  return hit.length > 0 ? hit : [caster];
+}
+
+/** 시전 한 번이 영향을 줄 칸: 바로 시전하는 책략은 immediateTacticTargets, 그 밖은 고른 칸(center) 둘레의 효과 범위. */
+export function tacticTargetCells(session: BattleSession, casterSlot: number, id: number, center: { x: number; y: number }): { x: number; y: number }[] {
+  const g = session.grid;
+  const tactic = session.getTactics()[id];
+  if (!tacticFiltersByFaction(id)) return immediateTacticTargets(session, session.units[casterSlot]!, id).map((u) => ({ x: u.x, y: u.y }));
+  return g && tactic ? effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h) : [{ x: center.x, y: center.y }];
 }
 
 // ---- 대상 칸(사정 범위·효과 범위) ----

@@ -4,16 +4,16 @@
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
 import { familyOf, isMageFamily } from './family.js';
 import { arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
-import { resolveAttack, type AttackResult } from './combat.js';
+import { applyAutoBean, resolveAttack, type AttackResult } from './combat.js';
 import { computeCombatStats } from './combatStats.js';
-import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatUpIndices, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticAreaCells, tacticMpRestore, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
+import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, payMpCost, statusAilmentFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
 import { rebaseGrowth } from './stats.js';
 import type { Rng } from './rng.js';
 import { BattleResult, type BattleSession } from './session.js';
-import { type BattleUnit, UnitStatus, isAllySide } from './types.js';
+import { Ailment, type BattleUnit, UnitStatus, isAllySide } from './types.js';
 
 // ---- 책략 시전 ----
 
@@ -29,6 +29,10 @@ export interface TacticTargetEffect {
   ailmentsCleared: boolean;
   buffChanges: { index: number; newLevel: number }[];
   killed: boolean;
+  /** 팔진도(38)·현무(66)가 이 대상에게 뽑은 효과 종류(+0x255+i). 그 밖의 책략은 없다(책략 하나의 종류를 그대로 쓴다). */
+  kind?: number;
+  /** 피해 뒤 자동 콩(0x3E, `0x4252f9`~`0x4253d6`)이 회복한 HP. */
+  beanHeal: number;
 }
 
 export interface TacticCastResult {
@@ -43,15 +47,15 @@ export interface TacticCastResult {
 }
 
 /** id→분류(0.5 "회복량"·"책략 피해"·능력 증감·상태이상 표를 그대로 옮긴 것, resolveTacticCast 전용). */
-const HEAL_HP_IDS = new Set([38, 39, 40, 41, 42, 43, 66, 67]);
+const HEAL_HP_IDS = new Set([39, 40, 41, 42, 43, 67]);
 const HEAL_MP_IDS = new Set([44, 45]);
 const STATUS_ONLY_IDS = new Set([31, 32, 37]); // 혼란(허보·유언)·금책(봉책): 피해 없음
 const STATUS_WITH_DAMAGE_IDS = new Set([33, 34, 35, 36]); // 독연·독무(독) / 포박·주박(부동): 피해 + 생존 시 상태이상
-const CLEAR_AILMENT_IDS = new Set([46, 47, 67]); // 각성·대각성·백호
+const CLEAR_AILMENT_IDS = new Set([46, 47]); // 각성·대각성(백호 67 은 회복 뒤에 따로)
 const WEATHER_IDS = new Set([58, 59, 60]);
 
 function emptyEffect(slot: number): TacticTargetEffect {
-  return { slot, hit: false, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false };
+  return { slot, hit: false, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false, beanHeal: 0 };
 }
 
 /**
@@ -113,6 +117,12 @@ export function resolveTacticCast(
     // 유닛을 모을 때(`0x4279e1` → `0x437ea6`) 진영이 안 맞는 유닛을 아예 빼므로 결과에도 넣지 않는다.
     // 예전에는 범위 안 유닛 전부에 적용해 장보·장량의 범위 하강 책략이 자기 편 황건적 능력치까지 깎았다.
     if (tacticFiltersByFaction(tacticId) && !tacticFactionAllows(tactic, caster, target)) continue;
+    // 모래폭풍(`0x4268d2`)은 맞을 적이 하나도 없으면 시전자를 목록에 넣고 값 0(실패)으로 끝낸다 — 경험치는 받는다(`0x423593(0)`).
+    if (tacticId === 14 && isAllySide(target.slot) === isAllySide(caster.slot)) {
+      result.targets.push(emptyEffect(target.slot));
+      gainExp(target, 'other');
+      continue;
+    }
     // 대상 칸 지형 검사(0x422aba): 불·물·바람·땅 계열(효과 종류 0~3)은 허용 지형에서만 효과가 난다(0.5).
     const terr = session.terrainAt(cell.x, cell.y);
     if (tactic.effectType <= 3 && terr !== null && !terrainAllowsTarget(tactic.effectType, terr)) {
@@ -122,12 +132,65 @@ export function resolveTacticCast(
     const targetStats = computeCombatStats(target, classes, items);
     const swapToAlly = isAllySide(caster.slot) === isAllySide(target.slot);
     const eff = emptyEffect(target.slot);
-
-    if (HEAL_HP_IDS.has(tacticId)) {
-      const h = tacticHeal(tacticId, casterStats, target, targetStats, rng, false);
+    const targetIsMage = isMageFamily(familyOf(target.classId));
+    const shiftStats = (indices: readonly number[], up: boolean): void => {
+      for (const idx of indices) {
+        const next = buffTierTransition(target.buffs[idx] ?? 3, up);
+        target.buffs[idx] = next;
+        eff.buffChanges.push({ index: idx, newLevel: next });
+      }
+    };
+    const heal = (): void => {
+      // 처리기는 난수 끔 인자를 0 으로 준다(`0x425ee5`·`0x4267a6`·`0x426c9f`) — 사기 굴림 보너스가 실제 시전에 붙는다.
+      const h = tacticHeal(tacticId, casterStats, target, targetStats, rng, true);
       target.hp = Math.min(target.maxHp, target.hp + h);
       eff.hit = true;
       eff.heal = h;
+    };
+    const damage = (id: number): boolean => {
+      const dmg = tacticDamage(id, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+      eff.hit = dmg.hit;
+      if (!dmg.hit) return false;
+      target.hp = Math.max(0, target.hp - dmg.value);
+      eff.hpDamage = dmg.value;
+      eff.killed = target.hp <= 0;
+      return true;
+    };
+
+    if (tacticId === 38 || tacticId === 66) {
+      const kind = formationKind(tacticId, rng);
+      eff.kind = kind;
+      eff.hit = true;
+      if (kind === 0x40) damage(tacticId);
+      else if (kind === 0x70) {
+        const alive = tacticId === 66 || (damage(33) && target.hp > 0);
+        if (alive) {
+          target.ailments |= Ailment.Poison;
+          eff.ailmentApplied = Ailment.Poison;
+        }
+      } else if (kind === 0x71 || kind === 0x72 || kind === 0x74) {
+        const ail = kind === 0x71 ? Ailment.Confusion : kind === 0x72 ? Ailment.Immobile : Ailment.Silence;
+        target.ailments |= ail;
+        eff.ailmentApplied = ail;
+      } else if (kind === 0x6f) shiftStats(allStatIndices(targetIsMage), false);
+      else if (kind === 0xaf) shiftStats([...allStatIndices(targetIsMage), 5], true);
+      else heal();
+      gainExp(target, eff.killed ? 'hpDamageKill' : 'other');
+    } else if (tacticId === 62) {
+      const m = meditation(target);
+      target.hp -= m.hpCost;
+      target.mp += m.mpGain;
+      eff.hit = m.mpGain > 0;
+      eff.hpDamage = m.hpCost;
+      eff.mpHeal = m.mpGain;
+      gainExp(target, 'other');
+    } else if (HEAL_HP_IDS.has(tacticId)) {
+      heal();
+      // 백호(`0x426bab`): 회복 뒤 명중 판정(`0x43d5c0`)이 성공하면 상태이상을 모두 푼다(`0x4234bd(67)`).
+      if (tacticId === 67 && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly))) {
+        target.ailments = 0;
+        eff.ailmentsCleared = true;
+      }
       gainExp(target, 'other');
     } else if (HEAL_MP_IDS.has(tacticId)) {
       const h = tacticMpRestore(tactic, target);
@@ -136,19 +199,18 @@ export function resolveTacticCast(
       eff.mpHeal = h;
       gainExp(target, 'other');
     } else if (HP_DAMAGE_TACTIC_IDS.has(tacticId) || tacticId === MP_DAMAGE_TACTIC_ID) {
-      const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly);
-      eff.hit = dmg.hit;
-      if (dmg.hit) {
-        if (tacticId === MP_DAMAGE_TACTIC_ID) {
+      if (tacticId === MP_DAMAGE_TACTIC_ID) {
+        const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+        eff.hit = dmg.hit;
+        if (dmg.hit) {
           target.mp = Math.max(0, target.mp - dmg.value);
           eff.mpDamage = dmg.value;
           if (firstHit) caster.mp = Math.min(caster.maxMp, caster.mp + dmg.value); // 22 첩보: MP 흡수
-          gainExp(target, 'other');
-        } else {
-          target.hp = Math.max(0, target.hp - dmg.value);
-          eff.hpDamage = dmg.value;
-          eff.killed = target.hp <= 0;
-          if (tacticId === 20 && firstHit) caster.hp = Math.min(caster.maxHp, caster.hp + dmg.value); // 20 유혹: HP 흡수
+        }
+        gainExp(target, 'other');
+      } else {
+        if (damage(tacticId)) {
+          if (tacticId === 20 && firstHit) caster.hp = Math.min(caster.maxHp, caster.hp + eff.hpDamage); // 20 유혹: HP 흡수
           if (STATUS_WITH_DAMAGE_IDS.has(tacticId) && target.hp > 0) {
             const ail = statusAilmentFor(tacticId);
             if (ail !== null) {
@@ -156,10 +218,8 @@ export function resolveTacticCast(
               eff.ailmentApplied = ail;
             }
           }
-          gainExp(target, eff.killed ? 'hpDamageKill' : 'hpDamageNonKill');
         }
-      } else {
-        gainExp(target, 'hpDamageNonKill');
+        gainExp(target, eff.killed ? 'hpDamageKill' : 'hpDamageNonKill');
       }
     } else if (STATUS_ONLY_IDS.has(tacticId)) {
       const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
@@ -180,34 +240,24 @@ export function resolveTacticCast(
         eff.ailmentsCleared = true;
       }
       gainExp(target, 'other');
+    } else if (allStatUpIndices(tacticId, targetIsMage)) {
+      // 61 기합·63 패기(`0x426358`): 명중 난수 없이 늘 걸린다.
+      eff.hit = true;
+      shiftStats(allStatUpIndices(tacticId, targetIsMage)!, true);
+      gainExp(target, 'other');
     } else {
-      // 능력 증감(23~30 하강, 48~56 상승, 61 기합·63 패기는 자기 자신에게). 0.5.
+      // 능력 증감(23~30 하강, 48~56 상승). 0.5.
       const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
-        const selfIdx = allStatUpIndices(tacticId);
-        if (selfIdx) {
-          for (const idx of selfIdx) {
-            const next = buffTierTransition(caster.buffs[idx] ?? 3, true);
-            caster.buffs[idx] = next;
-            eff.buffChanges.push({ index: idx, newLevel: next });
-          }
-        } else {
-          const targetIsMage = isMageFamily(familyOf(target.classId));
-          const down = debuffStatIndex(tacticId, targetIsMage);
-          const casterIsMage = isMageFamily(familyOf(caster.classId));
-          const up = buffStatIndex(tacticId, casterIsMage);
-          const idx = down ?? up;
-          if (idx !== null && idx !== undefined) {
-            const next = buffTierTransition(target.buffs[idx] ?? 3, down !== null ? false : true);
-            target.buffs[idx] = next;
-            eff.buffChanges.push({ index: idx, newLevel: next });
-          }
-        }
+        const down = debuffStatIndex(tacticId, targetIsMage);
+        const idx = down ?? buffStatIndex(tacticId, targetIsMage);
+        if (idx !== null) shiftStats([idx], down === null);
       }
       gainExp(target, 'other');
     }
 
+    eff.beanHeal = applyAutoBean(session, target, targetStats.equipment, eff.hpDamage);
     firstHit = false;
     result.targets.push(eff);
   }
@@ -327,11 +377,8 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
 
 /** 중심 칸 기준 효과 범위를 펼쳐 책략을 시전한다(AI·자동 플레이 공용). 책략이 없으면 null. */
 export function castAt(session: BattleSession, casterSlot: number, tacticId: number, center: { x: number; y: number }): TacticCastResult | null {
-  const tactic = session.getTactics()[tacticId];
-  const g = session.grid;
-  if (!tactic || !g) return null;
-  const cells = tacticAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h);
-  return resolveTacticCast(session, casterSlot, tacticId, cells, session.rng);
+  if (!session.getTactics()[tacticId] || !session.grid) return null;
+  return resolveTacticCast(session, casterSlot, tacticId, tacticTargetCells(session, casterSlot, tacticId, center), session.rng);
 }
 
 // ---- AI 페이즈 실행 ----

@@ -28,7 +28,7 @@ function session(): BattleSession {
 }
 
 const eff = (slot: number, o: Partial<TacticTargetEffect> = {}): TacticTargetEffect => ({
-  slot, hit: true, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false, ...o,
+  slot, hit: true, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false, beanHeal: 0, ...o,
 });
 const cast = (tacticId: number, targets: TacticTargetEffect[]): TacticCastResult => ({
   casterSlot: 0, tacticId, targets, casterExpGained: 0, casterLevelUps: 0, weatherChangedTo: null, mpPaid: 0,

@@ -10,7 +10,7 @@ import { computeCombatStats } from '../../src/battle/combatStats.js';
 import { BattleSession } from '../../src/battle/session.js';
 import { ScriptedRng } from '../../src/battle/rng.js';
 import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
-import { attackDisplayStart } from '../../src/vm/attackFx.js';
+import { attackDisplayStart } from '../../src/vm/resultFx.js';
 
 // ---- 노트 0.12 의 조조/황건적1 자질·장비(실측 DATA.E5 값)를 그대로 쓴 합성 마스터 데이터 ----
 
@@ -232,7 +232,7 @@ describe('resolveAttack — 전체 시퀀스(명중/분산/필살/연속공격/�
     expect(cao.hp).toBe(caoBefore - 9);
     const start = attackDisplayStart(result);
     expect(start.get(35)).toEqual({ hp: hbBefore, mp: hb.mp });
-    expect(start.get(0)).toEqual({ hp: caoBefore, mp: cao.mp });
+    expect(start.get(0)).toMatchObject({ hp: caoBefore, mp: cao.mp, level: result.attackerGrowth!.before.level }); // 경험치를 받기 전 레벨
   });
 
   it('처치 시 경험치 24(La 3 > Lt 1 → max(32 − 4·2, 10))', () => {

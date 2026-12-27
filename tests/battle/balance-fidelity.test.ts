@@ -201,7 +201,9 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     expect(cheng.hp).toBe(10 + Math.floor((25 * cheng.maxHp) / 100));
     expect(cheng.buffs[0]).toBe(5);
     // 회복량이 있으면 결과 창(`0x452964`)을 띄울 유닛으로 돌려준다(`0x43f103`~`0x43f15f`).
-    expect(events).toEqual([{ slot: cheng.slot, hp: Math.floor((25 * cheng.maxHp) / 100), mp: 0, exp: 0, weaponExp: 0, armorExp: 0, fromLevel: cheng.level, levelUps: 0 }]);
+    expect(events).toEqual([
+      { kind: 'regen', slot: cheng.slot, before: { hp: 10, mp: cheng.mp }, hp: Math.floor((25 * cheng.maxHp) / 100), mp: 0, exp: 0, weaponExp: 0, armorExp: 0, growth: null, weaponLevelUp: null, armorLevelUp: null, weaponItemExp: null, armorItemExp: null },
+    ]);
     // HP 가 가득이면 회복량이 0 으로 잘려 표시도 없다.
     cheng.hp = cheng.maxHp;
     expect(runTurnStart(session, 'ally')).toEqual([]);
@@ -241,9 +243,10 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     const [ev] = runTurnStart(session, 'ally');
     expect(ev).toBeDefined();
     expect(ev!.slot).toBe(cheng.slot);
-    expect(ev!.exp).toBeGreaterThan(0);
-    expect(ev!.fromLevel).toBe(lv);
-    expect(ev!.levelUps).toBe(1);
+    if (ev?.kind !== 'regen') throw new Error('매턴 경험치 표시거리가 없다');
+    expect(ev.exp).toBeGreaterThan(0);
+    expect(ev.growth!.before).toMatchObject({ level: lv, exp: 99 });
+    expect(ev.growth!.after.level).toBe(lv + 1);
     expect(cheng.level).toBe(lv + 1);
   });
 

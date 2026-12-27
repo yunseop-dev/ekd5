@@ -2,7 +2,6 @@
 // 테스트용 구현은 tests/vm/fakeRenderer.ts.
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattleSession } from '../battle/session.js';
-import type { TurnStartEvent } from '../battle/turnStart.js';
 import type { WeatherChange } from '../battle/weather.js';
 import type { TargetArea } from '../vm/battleMiscOps.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -111,6 +110,13 @@ export type UnitFxStep =
   /** 도구 사용 연출 뒤 다시 그리기(결과 창 끝 `0x455e12` 등): 사용자 만세 모습·남은 아이콘을 지운다. */
   | { kind: 'itemUseEnd'; userSlot: number; targetSlot: number }
   | { kind: 'reveal'; x: number; y: number };
+
+/** 결과 창의 경험치 인자(인물·무기·방어구). */
+export interface ResultGains {
+  exp: number;
+  weaponExp: number;
+  armorExp: number;
+}
 
 export interface SceneRenderer {
   /** SCENE_SETUP(0x27): mode 0=CG 1=중국전도 2=마을 3=전투 맵(바로 앞 beginBattle 세션의 맵). vals = [tag12, tag26, tag28, tag21] 원본값(0xFFFF 포함). */
@@ -253,10 +259,12 @@ export interface SceneRenderer {
    */
   battleEntered?(): void;
   /**
-   * 턴 시작 지형·장비 처리(`0x43eeed`)의 표시: 유닛마다(슬롯 순서) 칸을 화면 가운데로 → 결과 창(`0x452964`, HP/MP 회복·매턴
-   * 경험치) → 레벨이 올랐으면 레벨업 연출(`0x43f19b` Person_AddExp 표시 1). 모델은 runTurnStart 가 이미 바꿨다. 선택 구현.
+   * 결과 창 `0x452964(대상, 상대, −HP, −MP, 경험치, 무기, 방어구, 1)`. dHp·dMp 는 오른 양(피해는 음수), 유닛의 HP/MP 는 이미 바뀐
+   * 값이고 레벨·경험치는 아직 옛 값이다(vm/resultFx.ts). 모두 0 이면 창이 없다. 선택 구현.
    */
-  battleTurnStartResults?(session: BattleSession, events: readonly TurnStartEvent[]): Promise<void>;
+  battleResultPopup?(slot: number, dHp: number, dMp: number, gains: ResultGains): Promise<void>;
+  /** 장비 레벨업 창(`0x4087df` 뒷부분, 화면 가운데 256×96). level = 오른 뒤 레벨. 선택 구현. */
+  battleEquipWindow?(info: { itemId: number; level: number; personName: string }): Promise<void>;
   /**
    * 전투 결과 화면(BATTLE_REWARD 0x59 → `0x44d5ff`): 「작전 종료」 + 「보상금 %5u」(final 이면 「전작전 종료」 +
    * 「Congratulations!」). loot = 전리품 이름. 없으면 executor 가 showMessage 로 대신한다. 선택 구현.

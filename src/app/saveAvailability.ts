@@ -33,8 +33,9 @@ export interface SaveAvailabilityTracker extends SaveAvailability {
  * 그대로 전달한다. 반환된 `.hooks`를 runGameLoop에 넘겨야 추적이 동작한다.
  */
 export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailabilityTracker {
-  let safe = true;
-  let reason = '시작 전';
+  // 게임이 돌기 전(켠 직후·시작 메뉴)에는 저장할 진행 상태가 없다 — 원작도 이때는 파일 메뉴가 꺼져 있다(게임 모드 0).
+  let safe = false;
+  let reason = '게임 시작 전';
   let currentFileLabel = '-';
   let listener: ((state: SaveAvailability) => void) | null = null;
   let scenarioN = 0;
@@ -61,6 +62,12 @@ export function createSaveAvailabilityTracker(inner: GameLoopHooks): SaveAvailab
       // 파일이 막 시작됐다 — 아직 명령을 하나도 안 돌렸으니 안전.
       set(true, '시나리오 경계');
       inner.onScenario?.(n, fileName);
+    },
+    onStartMenu() {
+      battle = null;
+      savePoint = null;
+      set(false, '게임 시작 전');
+      inner.onStartMenu?.();
     },
     onInstr(instr) {
       // 명령이 실제로 실행되기 시작하면 더 이상 "파일 경계"도 "자유 행동 입력 대기"도 아니다.

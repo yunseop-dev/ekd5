@@ -91,8 +91,9 @@ export class UnitPopupView {
     row('heart', 30, c.hp, c.maxHp, 0x30d838, c.preview ? c.preview.hpAfter : undefined);
     row('feather', 54, c.mp, c.maxMp, 0xe8e030);
     if (c.kind === 'exp' && c.exp) {
-      row('scroll', 78, c.exp.exp, 100, 0xff80d0, undefined, `${String(c.exp.exp).padStart(3, ' ')} / 100`);
-      const put = (iconName: 'sword' | 'armor', x: number, v: number): void => {
+      row('scroll', 78, c.exp.exp, 100, 0xff80d0, undefined, c.exp.exp >= 0xff ? 'MAX' : `${String(c.exp.exp).padStart(3, ' ')} / 100`);
+      const put = (iconName: 'sword' | 'armor', x: number, v: number | null): void => {
+        if (v === null) return;
         const tex = this.src.icon(iconName);
         if (tex) {
           const s = new Sprite(tex);
@@ -100,12 +101,12 @@ export class UnitPopupView {
           this.icons.addChild(s);
         }
         const t = txt(14);
-        t.text = String(v);
+        t.text = v === 0xff ? 'MAX' : String(v);
         t.position.set(x + 34, 106);
         this.texts.addChild(t);
       };
-      put('sword', 14, c.exp.weaponGain);
-      put('armor', 100, c.exp.armorGain);
+      put('sword', 14, c.exp.weapon);
+      put('armor', 100, c.exp.armor);
     } else {
       const left = txt(14, c.preview ? 0x60e060 : c.footLeftColor);
       const right = txt(14, c.preview ? 0x60e060 : 0x60e060);

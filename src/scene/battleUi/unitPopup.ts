@@ -5,6 +5,7 @@
 //  277s 황건적(공격 대상): HP 막대 끝이 빨강(예상 피해) / 「손해 27  명중 90%」
 //  761s 공격 뒤 조조: 「Lv 3 군웅」 / HP / MP / 두루마리 + 분홍 Exp 막대 「6 / 100」 / 칼 「2」 갑옷 「0」(무기·방어구 경험치)
 // 배치: 유닛이 맵 뷰 오른쪽 절반이면 왼쪽, 왼쪽 절반이면 오른쪽·아래 끝 맞춤(S_01 156s·172s 로 고침 — 예전 「기본 왼쪽」은 S_00 547s 하나뿐). 공격 미리보기는 공격자 반대쪽·위 끝 맞춤 [근사: 영상 4장면].
+import { MAX_LEVEL } from '../../battle/exp.js';
 import { terrainEffect } from '../../battle/combatStats.js';
 import type { BattleSession } from '../../battle/session.js';
 import { Faction, type BattleUnit } from '../../battle/types.js';
@@ -35,8 +36,8 @@ export interface PopupContent {
   footRight: string;
   /** 공격 미리보기. */
   preview: AttackPreview | null;
-  /** 경험치 팝업: 경험치(0~99)·무기/방어구 경험치 증가. */
-  exp: { exp: number; weaponGain: number; armorGain: number } | null;
+  /** 경험치 팝업: 인물·무기·방어구의 지금 경험치(0~100, 0xff = 최대 레벨 「MAX」). 장비가 없으면 null(숫자를 찍지 않는다). */
+  exp: { exp: number; weapon: number | null; armor: number | null } | null;
   /** 적이 아군을 칠 때 팝업 바탕이 붉다(영상 949s). */
   hostileTint: boolean;
 }
@@ -109,4 +110,27 @@ export function popupPosition(
   let y = opts.topAlign ? cell.y : cell.y + cellPx - h;
   y = Math.max(view.y, Math.min(view.y + view.h - h, y));
   return { x, y };
+}
+
+/**
+ * 결과 창 `0x452016` 의 경험치 세 값. 얻은 양은 지금 값과 더해 100 을 넘지 않게 자르고(`0x452137`~`0x45221a`), 최대 레벨(0xff)이면 0 이다.
+ * 인물 경험치는 expStep(4..0)마다 얻은 양/4, 무기·방어구는 equipStep(3..0)마다 얻은 양/3 씩 덜 찬 값. equipStep = null 이면 아직 옛 값.
+ */
+export function resultExpValues(
+  u: Pick<BattleUnit, 'level' | 'exp' | 'equip'>,
+  gains: { exp: number; weaponExp: number; armorExp: number },
+  expStep: number,
+  equipStep: number | null,
+): NonNullable<PopupContent['exp']> {
+  const at = (cur: number, gain: number, parts: number, step: number): number => {
+    if (cur === 0xff) return cur;
+    const g = Math.min(gain, 100 - cur);
+    return cur + g - Math.trunc(g / parts) * step;
+  };
+  const item = (id: number | null, cur: number, gain: number): number | null => (id === null ? null : equipStep === null ? cur : at(cur, gain, 3, equipStep));
+  return {
+    exp: at(u.level >= MAX_LEVEL ? 0xff : u.exp, gains.exp, 4, expStep),
+    weapon: item(u.equip.weaponId, u.equip.weaponExp, gains.weaponExp),
+    armor: item(u.equip.armorId, u.equip.armorExp, gains.armorExp),
+  };
 }

@@ -14,6 +14,7 @@
 //   → SE 0x0c → 새 병과 SPC 4 를 16틱 동안 `0x432970((16 − i) >> 1)`(매 틱 원본에서 다시, 하얀 데서 원래 색으로)
 //   → 띠 「%s%s %s%s 클래스가 올라갔다!」(`0x4958f0`) → 새로 쓸 수 있게 된 책략마다 「책략「%s」%s 배웠다!」(`0x495910`)
 //   → 이동 그림 다시 읽기(`0x441f8d`) → 평소 모습(`0x441e2a`).
+import type { EquipLevelUp } from '../battle/combat.js';
 import type { BattleSession } from '../battle/session.js';
 import { tacticsLearnedAt } from '../battle/exp.js';
 import type { SceneRenderer } from '../scene/renderer.js';
@@ -28,7 +29,7 @@ const SE_CLASS_UP_NEW = 0x0c;
 /** 변신 두 단계의 틱 수(`0x41fde0`·`0x41feb5`: 0x10). */
 export const CLASS_UP_STEPS = 16;
 
-type Fx = Pick<SceneRenderer, 'battleScrollTo' | 'battleUnitAnim' | 'playSe' | 'showMessage' | 'wait' | 'battleUnitFx'>;
+type Fx = Pick<SceneRenderer, 'battleScrollTo' | 'battleUnitAnim' | 'playSe' | 'showMessage' | 'wait' | 'battleUnitFx' | 'battleEquipWindow'>;
 
 /** UNIT_ANIM(장수, 11, 0, 0) — `0x45976f`: 그 장수의 맵 위 첫 유닛만, 칸을 화면 가운데로 → 돌기. */
 async function spin(r: Fx, s: BattleSession, personId: number): Promise<void> {
@@ -85,4 +86,30 @@ export async function presentClassUp(
   // `0x441f8d` + `0x441e2a`: 새 병과 이동 그림으로 평소 모습. 변신 그림·돌기 덮어쓰기를 지운다.
   if (r.battleUnitFx) await r.battleUnitFx({ kind: 'classUpEnd', slot });
   await r.battleUnitAnim(slot, 0);
+}
+
+/** 장비 레벨업 효과음(`0x4088c4`·`0x40895b` push 0xd). */
+export const SE_EQUIP_LEVEL_UP = 0x0d;
+
+/**
+ * 장비 레벨업 표시(`0x4087df(장수, 슬롯)`, Person_AddItemExp `0x4086c6` 이 레벨마다 부른다). 전투 맵이면 UNIT_ANIM 12 → 무기는 7 → 1,
+ * 방어구는 2 → 0 → 2틱 → 2 → 0 → 1 → SE 0x0d → 띠 「무기 레벨 업!」/「방어구 레벨 업!」. 그다음 화면 가운데 256×96 창(아이템 그림·이름·
+ * Lv·장수 이름 「장비중」·능력치 「+옛 -> +새」)을 10틱 + 최대 40틱(클릭하면 바로) 띄운다(battleEquipWindow).
+ */
+export async function presentEquipLevelUps(r: Fx, s: BattleSession, personId: number, name: string, slot: 'weapon' | 'armor', up: EquipLevelUp): Promise<void> {
+  for (let lv = up.from + 1; lv <= up.to; lv++) {
+    const u = s.unitOnMapOfPerson(personId);
+    if (u) {
+      await r.battleScrollTo(u.x, u.y);
+      const anims = slot === 'weapon' ? [12, 7, 1] : [12, 2, 0, -1, 2, 0, 1];
+      for (const a of anims) {
+        if (a < 0) await r.wait(2 * TICK);
+        else await r.battleUnitAnim(u.slot, a);
+      }
+      r.playSe(SE_EQUIP_LEVEL_UP, 1);
+      await r.showMessage(slot === 'weapon' ? '무기 레벨 업!' : '방어구 레벨 업!', { strip: true });
+    }
+    await r.battleEquipWindow?.({ itemId: up.itemId, level: lv, personName: name });
+    if (u) await r.battleUnitAnim(u.slot, 0);
+  }
 }

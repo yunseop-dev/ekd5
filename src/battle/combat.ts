@@ -10,7 +10,7 @@ import { hasOwnCritLine } from './critLine.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { physAttackExp, physArmorExp, physWeaponExp, addExp } from './exp.js';
 import { familyOf, isRangedFamily } from './family.js';
-import { type Equipment, addItemExp, equipEffectValue, hasEquipEffect } from './items.js';
+import { type Equipment, addItemExp, equipEffectValue, hasEquipEffect, healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
 import { Ailment, type BattleUnit, NO_PERSON } from './types.js';
 
@@ -184,6 +184,47 @@ export interface StrikeResult {
   targetMpAfter: number;
   /** 이 타격의 대상 방어구 경험치(`0x403de5`, 대상이 플레이어 부대일 때만 0 초과) — 결과 창 `0x452964` 의 7번째 인자(+0x430[i]). */
   armorExp: number;
+  /** 그 경험치로 오른 방어구 레벨(`0x4086c6(1, …)` → 레벨마다 `0x4087df`). 안 올랐으면 null. */
+  armorLevelUp: EquipLevelUp | null;
+  /** 방어구 경험치 쓰기 앞뒤 값(결과 창 숫자용). 얻은 것이 없으면 null. */
+  armorItemExp: ItemExpChange | null;
+  /**
+   * 타격 뒤 자동 콩(0x3E, `0x405f09`)이 회복한 HP. targetHpAfter 에는 들어 있지 않다 — 원작은 타격 결과 창·HP 쓰기·방어구 경험치 뒤에
+   * 도구 사용(`0x4201f7(0x57, 대상, 0, …)`)을 따로 돌려 연출(`0x41ecb2`)과 회복 결과 창을 한 번 더 띄운다. 0 = 쓰지 않음.
+   */
+  beanHeal: number;
+}
+
+/** 장비 경험치 쓰기 앞뒤 값(0xff = 최대 레벨). */
+export interface ItemExpChange {
+  before: number;
+  after: number;
+}
+
+/** 장비 레벨업 하나(아이템 id, 오르기 전·뒤 레벨). */
+export interface EquipLevelUp {
+  itemId: number;
+  from: number;
+  to: number;
+}
+
+/** 자동 콩(0x3E)이 쓰는 아이템 = 87(0x57) 「회복의 콩」. */
+export const AUTO_BEAN_ITEM = 0x57;
+
+/**
+ * 자동 콩(공격 `0x405be9` 끝부분, 책략 `0x4252f9`~`0x4253d6`): HP 피해가 있었고(MP 피해만이면 아님) 살아 있는 대상이 0x3E(콩주머니)를
+ * 갖고 있으면 회복의 콩을 자기에게 쓴다. 플레이어 부대(`0x4420b5`)는 재고(`0x4baee8+0x26b`)가 있을 때만 쓰고 하나 줄어든다
+ * (`0x40ddc3`). 우군·적은 재고와 상관없이 쓰고 줄지 않는다. 회복량 = min(아이템 위력 30, 최대 − 지금)(`0x43e53e`). 독(`0x44ffb8`)에는 없다.
+ * 돌려주는 값 = 회복한 HP(쓰지 않았으면 0). 난수는 쓰지 않는다.
+ */
+export function applyAutoBean(session: BattleSession, target: BattleUnit, targetEquip: Equipment, hpDamage: number): number {
+  if (hpDamage <= 0 || target.hp <= 0 || !hasEquipEffect(0x3e, targetEquip)) return 0;
+  const bean = session.getItems()[AUTO_BEAN_ITEM];
+  if (!bean) return 0;
+  if (isPlayerArmy(target) && !session.useBagItem(AUTO_BEAN_ITEM)) return 0;
+  const heal = healAmount(resolveConsumable(bean).healHp ?? bean.power, target.hp, target.maxHp);
+  target.hp += heal;
+  return heal;
 }
 
 /** ApplyResults(0x405be9) 한 대상분: HP/MP 피해가 0 이 아닐 때만 상태이상 부여 + 피해 적용. */
@@ -191,7 +232,6 @@ function applyStrikeToTarget(
   attacker: BattleUnit,
   attackerEquip: Equipment,
   target: BattleUnit,
-  targetEquip: Equipment,
   strike: Pick<StrikeResult, 'damage' | 'mpDamage'>,
   rng: Rng,
 ): { ailmentsApplied: number; killed: boolean } {
@@ -209,12 +249,19 @@ function applyStrikeToTarget(
   target.mp = Math.max(0, target.mp - strike.mpDamage);
   if (ailments) target.ailments |= ailments;
   const killed = target.hp <= 0;
-  // 추정: 0x3E(자동 콩 사용)는 "회복의 콩"(아이템 87, 위력 30)을 자동으로 쓴다고 본다 — 어느 소모품을
-  // 자동 사용하는지는 노트에 적혀 있지 않다(§7 과 별개의 추정, 노트가 다루지 않은 세부).
-  if (!killed && target.hp > 0 && hasEquipEffect(0x3e, targetEquip)) {
-    target.hp = Math.min(target.maxHp, target.hp + 30);
-  }
   return { ailmentsApplied: ailments, killed };
+}
+
+/** 레벨업에 따라 결과 창에 보이는 값이 달라지는 항목. */
+export interface GrowthSnapshot {
+  level: number;
+  exp: number;
+  maxHp: number;
+  maxMp: number;
+}
+
+export function growthSnapshot(u: BattleUnit): GrowthSnapshot {
+  return { level: u.level, exp: u.exp, maxHp: u.maxHp, maxMp: u.maxMp };
 }
 
 export interface AttackResult {
@@ -230,6 +277,15 @@ export interface AttackResult {
   /** 대상(플레이어 부대일 때만) 방어구 경험치. */
   armorExp: number;
   attackerLevelUps: number;
+  /**
+   * 공격자의 경험치 반영 앞뒤 값(`0x405fcc`): 결과 창 `0x452964` 은 옛 레벨·옛 경험치에서 막대를 채우고, 그다음 Person_AddExp
+   * (`0x408d42`, 표시 1)가 레벨업 연출을 띄운다 — 모두 반격(`0x4066fa`) 앞이다. 경험치를 받지 않는 공격자는 null.
+   */
+  attackerGrowth: { before: GrowthSnapshot; after: GrowthSnapshot } | null;
+  /** 무기 경험치로 오른 무기 레벨(`0x4086c6(0, …)`). 안 올랐으면 null. */
+  weaponLevelUp: EquipLevelUp | null;
+  /** 무기 경험치 쓰기 앞뒤 값(결과 창 숫자용). */
+  weaponItemExp: ItemExpChange | null;
   targetKilled: boolean;
   /** 반격(TryCounter 가 재귀로 만든 또 하나의 AttackResult). null = 반격 없음. */
   counter: AttackResult | null;
@@ -326,14 +382,23 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
     }
     const targetHpBefore = target.hp;
     const targetMpBefore = target.mp;
-    const applied = applyStrikeToTarget(attacker, attackerStats.equipment, target, targetStats.equipment, { damage, mpDamage }, rng);
+    const applied = applyStrikeToTarget(attacker, attackerStats.equipment, target, { damage, mpDamage }, rng);
 
-    // 무기 경험치(0x403cdd): 무기 보정 능력치가 공격(종류 ≤ 9)일 때만 — 타격마다 명중3(La>Lt면2)/빗나감1.
+    const targetHpAfter = target.hp;
+    // 두 경험치 모두 「맞음」 = HP 또는 MP 피해가 0 이 아님(`0x403d79`·`0x403e66`) — 필살 방어처럼 명중했어도 피해가 0 이면 1 이다.
+    const effective = damage > 0 || mpDamage > 0;
+    // 무기 경험치(0x403cdd): 공격자가 플레이어 부대(+0x600)이고 무기 보정 능력치가 공격(종류 ≤ 9)일 때만 — 타격마다 명중3(La>Lt면2)/빗나감1.
     const weapon = attackerStats.equipment.weapon;
-    if (weapon && weapon.item.type <= 9) weaponExpTotal += physWeaponExp(attacker.level, target.level, phys.hit);
-    // 방어구 경험치(0x403de5): 맞은 쪽이 플레이어 부대일 때만 — 타격마다 맞으면4(La<Lt면3)/빗나가면1.
-    const armorExp = isPlayerArmy(target) ? physArmorExp(attacker.level, target.level, phys.hit) : 0;
+    if (isPlayerArmy(attacker) && weapon && weapon.item.type <= 9) {
+      weaponExpTotal += Math.floor((physWeaponExp(attacker.level, target.level, effective) * attackerStats.expMult) / 10);
+    }
+    // 방어구 경험치(0x403de5): 맞은 쪽이 플레이어 부대일 때만 — 타격마다 맞으면4(La<Lt면3)/빗나가면1, × 경험치 배율/10.
+    // 원작은 타격마다 바로 쓴다(`0x405be9` → `0x4086c6(1, …)`) — 오른 방어구 레벨은 연속 공격 둘째 타격부터 적용된다.
+    const armorExp = isPlayerArmy(target) ? Math.floor((physArmorExp(attacker.level, target.level, effective) * targetStats.expMult) / 10) : 0;
     armorExpTotal += armorExp;
+    const armorExpBefore = target.equip.armorExp;
+    const armorLevelUp = addItemExpToUnit(target, 'armor', m.items, armorExp);
+    const beanHeal = applyAutoBean(session, target, targetStats.equipment, damage);
     strikes.push({
       hit: phys.hit,
       critical,
@@ -344,9 +409,12 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
       killed: applied.killed,
       targetHpBefore,
       targetMpBefore,
-      targetHpAfter: target.hp,
+      targetHpAfter,
       targetMpAfter: target.mp,
       armorExp,
+      armorLevelUp,
+      armorItemExp: armorExp > 0 ? { before: armorExpBefore, after: target.equip.armorExp } : null,
+      beanHeal,
     });
 
     if (applied.killed) break;
@@ -359,34 +427,20 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
   // Attack_GiveExp(0x405fcc): 공격자가 플레이어 부대일 때만(대상이 여럿이면 최댓값 — 여기선 대상 1명).
   let attackerExp = 0;
   let attackerLevelUps = 0;
+  let attackerGrowth: AttackResult['attackerGrowth'] = null;
   const targetKilled = target.hp <= 0;
   if (isPlayerArmy(attacker) && attacker.personId !== NO_PERSON) {
     const isEnemyLeader = session.setup.enemyLeader !== null && target.personId === session.setup.enemyLeader;
     attackerExp = physAttackExp(attacker.level, target.level, targetKilled, isEnemyLeader);
     const equip = statsOf(attacker, m).equipment;
     attackerExp = Math.floor((attackerExp * Math.max(equipEffectValue(0x1f, equip) ?? 10, 10)) / 10);
+    const before = growthSnapshot(attacker);
     attackerLevelUps = addExp(attacker, attackerExp);
     if (attackerLevelUps > 0) session.refreshMaxHpMp(attacker);
+    attackerGrowth = { before, after: growthSnapshot(attacker) };
   }
-  if (weaponExpTotal > 0 && attacker.equip.weaponId !== null) {
-    const item = m.items[attacker.equip.weaponId];
-    if (item) {
-      const equip = statsOf(attacker, m).equipment;
-      const mult = Math.max(equipEffectValue(0x1f, equip) ?? 10, 10);
-      weaponExpTotal = Math.floor((weaponExpTotal * mult) / 10);
-      const r = addItemExpToUnit(attacker, 'weapon', item, weaponExpTotal);
-      weaponExpTotal = r;
-    }
-  }
-  if (armorExpTotal > 0 && target.equip.armorId !== null) {
-    const item = m.items[target.equip.armorId];
-    if (item) {
-      const equip = statsOf(target, m).equipment;
-      const mult = Math.max(equipEffectValue(0x1f, equip) ?? 10, 10);
-      armorExpTotal = Math.floor((armorExpTotal * mult) / 10);
-      addItemExpToUnit(target, 'armor', item, armorExpTotal);
-    }
-  }
+  const weaponExpBefore = attacker.equip.weaponExp;
+  const weaponLevelUp = addItemExpToUnit(attacker, 'weapon', m.items, weaponExpTotal);
 
   const counter = targetKilled ? null : tryCounter(session, attackerSlot, targetSlot, counterDepth, rng, m);
 
@@ -399,23 +453,30 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
     weaponExp: weaponExpTotal,
     armorExp: armorExpTotal,
     attackerLevelUps,
+    attackerGrowth,
+    weaponLevelUp,
+    weaponItemExp: weaponExpTotal > 0 ? { before: weaponExpBefore, after: attacker.equip.weaponExp } : null,
     targetKilled,
     counter,
   };
 }
 
-function addItemExpToUnit(unit: BattleUnit, slot: 'weapon' | 'armor', item: Item, add: number): number {
-  const level = slot === 'weapon' ? unit.equip.weaponLevel : unit.equip.armorLevel;
-  const exp = slot === 'weapon' ? unit.equip.weaponExp : unit.equip.armorExp;
-  const r = addItemExp(item, level, exp, add);
+/** 장비 경험치 쓰기(`0x4086c6(슬롯, 양)`). 레벨이 올랐으면 그 내용, 아니면 null(장비가 없거나 양이 0 이어도 null). */
+export function addItemExpToUnit(unit: BattleUnit, slot: 'weapon' | 'armor', items: readonly Item[], add: number): EquipLevelUp | null {
+  const eq = unit.equip;
+  const itemId = slot === 'weapon' ? eq.weaponId : eq.armorId;
+  const item = itemId === null ? undefined : items[itemId];
+  if (add <= 0 || itemId === null || !item) return null;
+  const from = slot === 'weapon' ? eq.weaponLevel : eq.armorLevel;
+  const r = addItemExp(item, from, slot === 'weapon' ? eq.weaponExp : eq.armorExp, add);
   if (slot === 'weapon') {
-    unit.equip.weaponLevel = r.level;
-    unit.equip.weaponExp = r.exp;
+    eq.weaponLevel = r.level;
+    eq.weaponExp = r.exp;
   } else {
-    unit.equip.armorLevel = r.level;
-    unit.equip.armorExp = r.exp;
+    eq.armorLevel = r.level;
+    eq.armorExp = r.exp;
   }
-  return add;
+  return r.level > from ? { itemId, from, to: r.level } : null;
 }
 
 /** 공개 API: resolveAttack(session, attacker, target, rng) — 상태를 직접 바꾸고 결과를 돌려준다. */

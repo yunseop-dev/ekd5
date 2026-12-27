@@ -37,6 +37,8 @@ function advanceScenario(state: GameState): void {
 export interface GameLoopHooks extends DebugHooks {
   onScenario?(n: number, fileName: string): void;
   onHalt?(reason: string): void;
+  /** 시작 메뉴(처음 켤 때·게임 오버 뒤)를 띄우기 직전 — 고를 때까지 진행 중인 게임이 없다. */
+  onStartMenu?(): void;
   onError?(err: unknown): void;
   /** 이긴 전투 뒤 「여기서 저장하겠습니까?」의 시작/끝(null) — 저장해도 되는 경계(state 는 다음 시나리오를 가리킨다). */
   onSavePoint?(info: { battleTitle: string } | null): void;
@@ -73,6 +75,7 @@ export function resetGameState(state: GameState): void {
  */
 export async function startMenuFlow(renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks): Promise<boolean> {
   for (;;) {
+    hooks.onStartMenu?.();
     const choice = await renderer.showStartMenu();
     if (choice.kind === 'quit') return false;
     if (choice.kind === 'new') {

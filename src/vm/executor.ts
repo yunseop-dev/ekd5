@@ -5,6 +5,7 @@ import type { Arg, Instruction, Trigger } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { execBattleFxOp } from './battleFx.js';
 import { runTurnStart } from '../battle/turnStart.js';
+import { presentTurnStart } from './resultFx.js';
 import { type Direction, UnitStatus } from '../battle/types.js';
 import { addLevelGrowth, partyGrowth, rebaseGrowth } from '../battle/stats.js';
 import { execBattleOp, finalizeBattle, mapIndexFromFileName, persistBattleEquip } from './battleOps.js';
@@ -765,7 +766,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
         // 아군 페이즈 시작: 슬롯 0~34 턴 시작 처리(상태 회복·증감 감쇠·독·지형 회복, map 노트 0.6 / formula 0.7).
         // 원작은 유닛마다 결과 창(`0x452964`)·레벨업 연출을 바로 띄운다(`0x43eeed`, 표시 1) — 모델을 바꾼 뒤 슬롯 순서로 보여 준다.
         const allyEvents = runTurnStart(session, 'ally');
-        if (allyEvents.length > 0) await renderer.battleTurnStartResults?.(session, allyEvents);
+        await presentTurnStart(renderer, session, (id) => state.personName(id), allyEvents);
         if (ended()) break;
       }
       skipTurnStart = false;
@@ -782,7 +783,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       await check();
       if (ended()) break;
       const enemyEvents = runTurnStart(session, 'enemy'); // 적군 페이즈 시작: 슬롯 35~114 턴 시작 처리
-      if (enemyEvents.length > 0) await renderer.battleTurnStartResults?.(session, enemyEvents);
+      await presentTurnStart(renderer, session, (id) => state.personName(id), enemyEvents);
       if (ended()) break;
       await renderer.runBattleAiPhase('enemy', session, controls);
       if (ended()) break;

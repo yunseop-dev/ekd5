@@ -4,11 +4,26 @@
 // + 정지(onHalt) 상태를 안전 지점으로 본다. 실제 게임 루프 없이 훅을 직접 호출해 전이를 확인한다.
 import { describe, expect, it } from 'vitest';
 import { createSaveAvailabilityTracker } from '../../src/app/saveAvailability.js';
-import type { GameLoopHooks } from '../../src/app/gameLoop.js';
+import { startMenuFlow, type GameLoopHooks } from '../../src/app/gameLoop.js';
+import { GameState } from '../../src/vm/state.js';
+import { FakeRenderer } from '../vm/fakeRenderer.js';
 
 describe('createSaveAvailabilityTracker', () => {
-  it('시작 시 safe=true(아직 아무 파일도 안 돈 상태)', () => {
+  it('게임이 돌기 전(켠 직후·시작 메뉴)에는 저장할 수 없다', async () => {
     const t = createSaveAvailabilityTracker({});
+    expect(t.safe).toBe(false);
+    expect(t.reason).toBe('게임 시작 전');
+    // 게임 오버 뒤 다시 뜬 시작 메뉴도 마찬가지 — 앞 게임이 남긴 「저장 가능」이 이어지면 안 된다.
+    t.hooks.onScenario?.(3, 'S_01.EEX');
+    t.hooks.onBattle?.({} as never, null);
+    expect(t.safe).toBe(true);
+    const renderer = new FakeRenderer({ onStartMenu: () => {
+      expect(t.safe).toBe(false);
+      expect(t.battle).toBeNull();
+      return { kind: 'new' };
+    } });
+    expect(await startMenuFlow(renderer, new GameState(), t.hooks)).toBe(true);
+    t.hooks.onScenario?.(0, 'R_00.EEX');
     expect(t.safe).toBe(true);
   });
 

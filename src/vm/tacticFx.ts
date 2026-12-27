@@ -48,11 +48,13 @@ export const MISS_MEFF = 45;
 /** 대상 하나의 결과 바이트(`+0x255+i`): 성공하고 효과가 있으면 종류 값, 실패하거나 효과가 없으면 0(`0x42590a`~`0x42592f`). */
 export function tacticResultByte(kind: number, t: TacticTargetEffect): number {
   const any = t.hpDamage > 0 || t.mpDamage > 0 || t.heal > 0 || t.mpHeal > 0 || t.ailmentApplied !== null || t.buffChanges.length > 0 || t.ailmentsCleared;
-  return t.hit && any ? kind : 0;
+  return t.hit && any ? (t.kind ?? kind) : 0;
 }
 
 /** 대상 하나의 표시 값(`+0x84+4i`): 피해는 양수, 회복은 음수(숫자는 절댓값만 쓴다). */
 export function tacticValue(t: TacticTargetEffect): number {
+  // 명상(62)은 HP 를 깎고 MP 를 얻는다 — 숫자는 얻은 MP(+0x84, 종류 0x90)이고 깎인 HP(+0x88)는 결과 창에만 나온다.
+  if (t.hpDamage && t.mpHeal) return -t.mpHeal;
   if (t.hpDamage) return t.hpDamage;
   if (t.mpDamage) return t.mpDamage;
   if (t.heal) return -t.heal;
@@ -136,7 +138,8 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     await step({ kind: 'clearNumbers' });
   }
 
-  // D. 결과 적용
+  // D. 결과 적용. 날씨(58~60)는 목표 날씨가 지금과 같으면 실패 MEFF 만 보인다(`0x4262c8`).
+  if ((kind & 0xff) === 0xc0 && result.weatherChangedTo === null && caster) await r.battleEffect(MISS_MEFF, caster.x, caster.y);
   for (const { t, u } of targets) {
     const rb = tacticResultByte(kind, t);
     const v = tacticValue(t);
@@ -146,9 +149,10 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
       await r.wait(8 * TICK);
       continue;
     }
-    const applyId = APPLY_MEFF[kind];
+    // 팔진도·현무는 대상마다 뽑힌 종류(+0x255+i)로 갈라진다.
+    const applyId = APPLY_MEFF[t.kind ?? kind];
     // 상태이상(0x70~0x74)은 살아남아 실제로 걸렸을 때만(`0x4254ac`: 값 < 현재 HP).
-    const shows = applyId !== undefined && rb !== 0 && ((kind & 0xf0) !== 0x70 || t.ailmentApplied !== null);
+    const shows = applyId !== undefined && rb !== 0 && (((t.kind ?? kind) & 0xf0) !== 0x70 || t.ailmentApplied !== null);
     if (shows) {
       await step({ kind: 'reveal', x: u.x, y: u.y });
       await r.battleEffect(applyId, u.x, u.y);

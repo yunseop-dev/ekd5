@@ -1,6 +1,6 @@
 // 유닛 팝업 내용·배치(vid-hud D21/D23/D24/D29). 영상 547s(조조 아군)·497s(장보 적군)·277s(공격 미리보기)·761s(경험치).
 import { describe, expect, it } from 'vitest';
-import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
+import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition, resultExpValues } from '../../src/scene/battleUi/unitPopup.js';
 import { generalInfoData, statusText, wrapByWidth } from '../../src/scene/battleUi/generalInfo.js';
 import { tacticEffectName } from '../../src/scene/battleUi/menus.js';
 import { GameState } from '../../src/vm/state.js';
@@ -36,9 +36,21 @@ describe('popupContent', () => {
   });
   it('경험치 팝업: 「Lv 1 군웅」 순서(영상 761s 「Lv 3 군웅」)', () => {
     const s = session00();
-    const c = popupContent(s, s.units[0]!, '조조', { exp: { exp: 6, weaponGain: 2, armorGain: 0 } });
+    const c = popupContent(s, s.units[0]!, '조조', { exp: { exp: 6, weapon: 2, armor: 0 } });
     expect(c.kind).toBe('exp');
     expect(c.headline).toBe('Lv 1 군웅');
+  });
+});
+
+describe('결과 창 경험치 숫자(`0x452016`)', () => {
+  const u = { level: 24, exp: 97, equip: { weaponId: 1, weaponLevel: 1, weaponExp: 99, armorId: 42, armorLevel: 3, armorExp: 255, accessoryId: null } } as never;
+  it('얻은 양은 100 까지만 차오르고, 무기·방어구는 얻은 양이 아니라 지금 경험치를 센다. 최대면 0xff(MAX), 없으면 비움', () => {
+    const g = { exp: 12, weaponExp: 3, armorExp: 4 };
+    expect(resultExpValues(u, g, 4, null)).toEqual({ exp: 100, weapon: 99, armor: 0xff });
+    expect(resultExpValues(u, g, 0, 0)).toEqual({ exp: 100, weapon: 100, armor: 0xff });
+    const v = { level: 24, exp: 10, equip: { weaponId: null, weaponExp: 0, armorId: 42, armorExp: 20 } } as never;
+    expect([4, 3, 2, 1, 0].map((i) => resultExpValues(v, g, i, null).exp)).toEqual([10, 13, 16, 19, 22]);
+    expect([3, 2, 1, 0].map((i) => resultExpValues(v, g, 0, i))).toEqual([21, 22, 23, 24].map((armor) => ({ exp: 22, weapon: null, armor })));
   });
 });
 

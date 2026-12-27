@@ -7,7 +7,7 @@
 //      12~15단계 휘두름 4장, 17단계 대상 반응 + 숫자 + 소리(맞음 SE35·필살 SE36 = 0x23 + 필살, 피해 0 이면 SE30/31 = 0x1e + 필살).
 // 이 파일은 VM 쪽(대사·효과음·화면 맞춤) 순서만 정하고, 휘두름·반응 그림은 renderer 가 그린다.
 import { critLineImsgIndex } from '../battle/critLine.js';
-import type { AttackResult, StrikeResult } from '../battle/combat.js';
+import type { StrikeResult } from '../battle/combat.js';
 import type { BattleSession } from '../battle/session.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { battleTalk } from './battleTalk.js';
@@ -60,18 +60,4 @@ export async function presentStrikeWindup(state: GameState, r: SceneRenderer, s:
     r.playSe(SE_CRIT_WINDUP, 1);
     await r.battleUnitFx?.({ kind: 'critWindup', slot: attackerSlot });
   }
-}
-
-/**
- * 공격 한 번(반격 포함)에서 화면에 보일 HP/MP 의 출발값: 유닛마다 처음 맞는 타격 직전 값. 원작은 타격마다 휘두름 → 결과 창
- * (`0x452964`) → HP/MP 쓰기(`0x405be9` → `0x44182e`·`0x44186f`)를 하고 반격(`0x4066fa` → `0x406851`)은 그 뒤에 따로 돌아서,
- * 반격 피해는 공격 타격이 다 끝난 다음에야 보인다. resolveAttack 은 반격까지 모델에 미리 반영하므로 연출은 이 값으로 되돌렸다가
- * 타격마다 targetHpAfter·targetMpAfter 로 맞춘다.
- */
-export function attackDisplayStart(result: AttackResult): Map<number, { hp: number; mp: number }> {
-  const out = new Map<number, { hp: number; mp: number }>();
-  for (let r: AttackResult | null = result; r; r = r.counter) {
-    for (const st of r.strikes) if (!out.has(r.targetSlot)) out.set(r.targetSlot, { hp: st.targetHpBefore, mp: st.targetMpBefore });
-  }
-  return out;
 }
