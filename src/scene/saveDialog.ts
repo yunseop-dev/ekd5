@@ -2,7 +2,8 @@
 // 목록은 열 머리 없는 리스트 뷰(No·Lv·설명), 아이콘은 그룹 아이콘 137(금색 새). 영상 366 s·1243~1248 s 와 대조했다.
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { EMPTY_SLOT_TEXT, SAVED_TEXT, loadConfirmText, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
-import { C, DLU_X, DLU_Y, ROW_HOVER, button, dx, dy, getRowPattern, label, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
+import type { FocusControl } from './town/dialogFocus.js';
+import { C, DLU_X, DLU_Y, ROW_HOVER, button, dx, dy, getRowPattern, label, listKeyTarget, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
 
 export interface SaveRow {
   level: number | null;
@@ -69,11 +70,13 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
     resolve(i);
   };
   const accepts = openGuard();
-  o.buttons.forEach((text, i) => {
+  const buttons = o.buttons.map((text, i) => {
     const x = Math.round((win.w - total) / 2) + i * (BUTTON_W + gap);
-    button(win.body, x, buttonY, BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
+    const b = button(win.body, x, buttonY, BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
     if (i === 0) win.body.addChild(new Graphics().rect(x - 1, buttonY - 1, BUTTON_W + 2, BUTTON_H + 2).stroke({ color: C.dark, width: 1, alignment: 0 }));
+    return b;
   });
+  win.setFocus(() => buttons.map((b, i) => b.focus(String(i), 1)));
   return { root: win.root, choose, answer };
 }
 
@@ -161,7 +164,28 @@ function slotListWindow<T>(
   };
 
   paintRows();
-  button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => cancel());
+  const cancelBtn = button(win.body, dx(203), dy(121), dx(50), dy(14), '취소', () => cancel());
+  // 목록(1487)에 초점이 있으면 화살표가 고른 줄만 옮긴다. Enter 는 줄을 실행하지 않는다(기본 단추가 없다).
+  const listFocus: FocusControl = {
+    id: 'list',
+    view: list,
+    w,
+    h,
+    group: 1,
+    key: (key) => {
+      const next = listKeyTarget(key, hover, rows.length, rows.length);
+      if (next === null) return key === 'ArrowLeft' || key === 'ArrowRight';
+      hover = next;
+      paintRows();
+      return true;
+    },
+    mark: () => null,
+    blur: () => {
+      hover = -1;
+      paintRows();
+    },
+  };
+  win.setFocus(() => [cancelBtn.focus('cancel', 1), listFocus]);
   return { answer, pick: (i) => void pick(i) };
 }
 

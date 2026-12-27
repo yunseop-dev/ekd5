@@ -125,7 +125,8 @@ import { moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } 
 import { INITIAL_SORT, type SortedColumn, compareItems, compareTactics, sortByColumn } from '../town/listSort.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battleUi/itemList.js';
 import { loadSmlmap } from '../data/battleMap.js';
-import { confirmBox, openGuard, patternFill, setDialogPointer, setDialogSound, setRowPattern, setWindowPattern } from './town/winKit.js';
+import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
+import { confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setRowPattern, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -2981,12 +2982,42 @@ export class PixiRenderer implements SceneRenderer {
   private battleTable: TableWindow | null = null;
   private battleTableDrag: ((y: number) => void) | null = null;
 
+  /** 행동 메뉴·목록 창과 확인 상자의 키보드 초점. */
+  private battleMenuFocus: DialogFocus | null = null;
+  private battleConfirmFocus: DialogFocus | null = null;
+
+  private battleTableControls(t: TableWindow): FocusControl[] {
+    const cancel: FocusControl = { id: 'cancel', view: t.cancel, w: t.cancel.menuW ?? 0, h: t.cancel.menuH ?? 0, group: t.oneGroup ? 1 : undefined, press: () => t.cancel.onClick?.() };
+    const first = t.rows[t.top()];
+    if (!first) return [cancel];
+    const list: FocusControl = {
+      id: 'list',
+      view: first,
+      w: first.menuW ?? 0,
+      h: first.menuH ?? 0,
+      group: cancel.group,
+      key: (key) => {
+        const next = listKeyTarget(key, this.menuHover ? t.rows.indexOf(this.menuHover) : -1, t.rowCount, t.visibleRows);
+        if (next === null) return key === 'ArrowLeft' || key === 'ArrowRight';
+        if (next < t.top()) t.setTop(next);
+        else if (next >= t.top() + t.visibleRows) t.setTop(next - t.visibleRows + 1);
+        this.rebuildBattleHits();
+        this.setMenuHover(t.rows[next] ?? null);
+        return true;
+      },
+      mark: () => null,
+      blur: () => this.setMenuHover(null),
+    };
+    return [cancel, list];
+  }
+
   private fillBattleMenu(children: MenuChild[], w: number, h: number, table: TableWindow | null = null): void {
     this.battleTable = table;
     this.battleTableDrag = null;
     for (const c of this.battleMenu.removeChildren()) c.destroy({ children: true });
     for (const c of children) this.battleMenu.addChild(c);
     this.battleMenuSize = { w, h };
+    this.battleMenuFocus = new DialogFocus(table ? () => this.battleTableControls(table) : () => actionMenuControls(children));
     this.battleMenu.visible = true;
   }
 
@@ -3097,6 +3128,13 @@ export class PixiRenderer implements SceneRenderer {
       t.position.set(b.x + b.w / 2, b.y + b.h / 2);
       this.battleConfirm.addChild(bg, t);
     }
+    const press = this.confirmButtons.map((b, i): FocusControl => {
+      const view = new Container();
+      view.position.set(b.x, b.y);
+      this.battleConfirm.addChild(view);
+      return { id: String(i), view, w: b.w, h: b.h, group: 1, press: () => this.onBattleConfirm(b.yes) };
+    });
+    this.battleConfirmFocus = new DialogFocus(() => press);
     this.battleConfirm.position.set(Math.round(CANVAS_W / 2 - W / 2 - 40), BATTLE_VIEW_Y + 90);
     this.battleConfirm.visible = true;
     this.rebuildBattleHits();
@@ -3215,6 +3253,10 @@ export class PixiRenderer implements SceneRenderer {
           const y = p.y - this.battleMenu.y - c.y;
           return c.visible && c.onHover && x >= 0 && x < (c.menuW ?? 0) && y >= 0 && y < (c.menuH ?? 0);
         }) ?? null);
+    this.setMenuHover(at);
+  }
+
+  private setMenuHover(at: MenuChild | null): void {
     if (at === this.menuHover) return;
     if (this.menuHover && !this.menuHover.destroyed) this.menuHover.onHover?.(false);
     this.menuHover = at;
@@ -3369,30 +3411,14 @@ export class PixiRenderer implements SceneRenderer {
     if (!this.battleViewVisible) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-    if (down && this.battleTable && this.modalDepth === 0 && this.battleTableKey(e.key)) {
-      e.preventDefault();
-      return;
-    }
     if (!down || this.modalDepth > 0) return;
     // 맵 위에서 부대·칸을 고르는 동안에는 원작에 키가 없다(입력은 마우스 단추만 본다, `0x42eb2b`). 메뉴·확인 상자만 대화상자 키를 받는다.
     if (e.key === 'Escape' && (this.battleMenu.visible || this.battleConfirm.visible)) this.battleCancel();
-    else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+    else {
       // 확인 상자(340)의 처음 초점 = 「예」, 행동 메뉴(279)·목록 창(282/242)의 처음 초점 = 「취소」.
-      if (this.battleConfirm.visible) this.onBattleConfirm(true);
-      else if (this.battleMenu.visible) this.battleCancel();
-      else return;
-      e.preventDefault();
+      const focus = this.battleConfirm.visible ? this.battleConfirmFocus : this.battleMenu.visible ? this.battleMenuFocus : null;
+      if (focus?.key(e.key, e.shiftKey, e.repeat)) e.preventDefault();
     }
-  }
-
-  /** 목록 창이 떠 있는 동안의 스크롤 키. 원작은 Tab 으로 목록에 초점을 옮긴 뒤의 리스트 뷰 키라 고른 줄이 움직이지만 여기서는 화면만 굴린다 [근사]. */
-  private battleTableKey(key: string): boolean {
-    const t = this.battleTable!;
-    const page = t.visibleRows;
-    const step = ({ ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page, Home: -t.rowCount, End: t.rowCount } as Record<string, number>)[key];
-    if (step === undefined) return false;
-    this.scrollBattleTable(step);
-    return true;
   }
 
   /** 클릭한 칸의 유닛을 고른다. 조작할 수 없으면 원작 안내 문구(표 `0x4987fc~`)를 보여 준다. */
@@ -5253,6 +5279,12 @@ export class PixiRenderer implements SceneRenderer {
 }
 
 const DEFAULT_PAL: RGB[] = new Array(256).fill([0, 0, 0]) as RGB[];
+
+/** 행동 메뉴(279)의 초점 차례: 리소스에서 「취소」가 맨 앞이다. */
+function actionMenuControls(children: MenuChild[]): FocusControl[] {
+  const at = children.length - 1;
+  return [children[at]!, ...children.slice(0, at)].map((c, i) => ({ id: String(i), view: c, w: c.menuW ?? 0, h: c.menuH ?? 0, group: 1, enabled: () => !!c.onClick, press: () => c.onClick?.() }));
+}
 
 /** 대화상자 단위(DLU) → px(굴림체 9pt: 1 DLU = 1.5 px, winKit.ts). */
 function dlu(v: number): number {

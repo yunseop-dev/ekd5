@@ -13,6 +13,7 @@ import { itemEfficacyName } from '../../town/shop.js';
 import type { BattleSession } from '../../battle/session.js';
 import { GENERAL_COLUMNS, type GeneralRow, battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../town/generalList.js';
 import type { GameState } from '../../vm/state.js';
+import type { FocusControl } from '../town/dialogFocus.js';
 import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, sunken, tabs, type ListView } from '../town/winKit.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import { DEFAULT_SETTINGS, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
@@ -32,7 +33,7 @@ const DARK_RED = 0x800000;
 
 // ---- 작은 위젯 ----
 
-function checkBox(parent: Container, x: number, y: number, text: string, value: boolean, onChange: (v: boolean) => void): void {
+function checkBox(parent: Container, x: number, y: number, text: string, value: boolean, onChange: (v: boolean) => void): (id: string, group: number) => FocusControl {
   const c = new Container();
   c.position.set(x, y);
   const g = new Graphics();
@@ -47,16 +48,20 @@ function checkBox(parent: Container, x: number, y: number, text: string, value: 
   c.eventMode = 'static';
   c.cursor = 'pointer';
   c.hitArea = new Rectangle(0, 0, 18 + text.length * 12, 16);
-  c.on('pointertap', (e: FederatedPointerEvent) => {
-    e.stopPropagation();
+  const toggle = (): void => {
     v = !v;
     draw();
     onChange(v);
+  };
+  c.on('pointertap', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    toggle();
   });
   parent.addChild(c);
+  return (id, group) => ({ id, view: c, w: 18 + text.length * 12, h: 16, group, toggle });
 }
 
-function radioGroup(parent: Container, items: { x: number; y: number; text: string }[], value: number, onChange: (i: number) => void): void {
+function radioGroup(parent: Container, items: { x: number; y: number; text: string }[], value: number, onChange: (i: number) => void): (id: string, group: number) => FocusControl[] {
   let cur = value;
   const gs: Graphics[] = [];
   const draw = (): void =>
@@ -64,7 +69,12 @@ function radioGroup(parent: Container, items: { x: number; y: number; text: stri
       g.clear().circle(6, 8, 6).fill(C.window).stroke({ color: C.shadow, width: 1 });
       if (i === cur) g.circle(6, 8, 2.5).fill(C.dark);
     });
-  items.forEach((it, i) => {
+  const go = (i: number): void => {
+    cur = i;
+    draw();
+    onChange(i);
+  };
+  const views = items.map((it, i) => {
     const c = new Container();
     c.position.set(it.x, it.y);
     const g = new Graphics();
@@ -75,13 +85,14 @@ function radioGroup(parent: Container, items: { x: number; y: number; text: stri
     c.hitArea = new Rectangle(0, 0, 60, 16);
     c.on('pointertap', (e: FederatedPointerEvent) => {
       e.stopPropagation();
-      cur = i;
-      draw();
-      onChange(i);
+      go(i);
     });
     parent.addChild(c);
+    return c;
   });
   draw();
+  // 자동 라디오(BS_AUTORADIOBUTTON)는 고른 것만 탭 정지다.
+  return (id, group) => views.map((view, i) => ({ id: `${id}${i}`, view, w: 60, h: 16, group, radio: true, tab: i === cur, toggle: () => go(i) }));
 }
 
 // ---- 환경설정 ----
@@ -102,24 +113,26 @@ export function openSettingsWindow(host: WindowHost): Promise<GameSettings | nul
     const b = win.body;
     b.addChild(label('항목을 누르고 설정해 주십시오.', dx(9), dy(3)));
     b.addChild(label('설정을 종료한 후「OK」를 선택해 주십시오.', dx(9), dy(16)));
-    checkBox(b, dx(9), dy(34), '게임 중의 BGM을 듣는다', s.bgm, (v) => (s.bgm = v));
-    checkBox(b, dx(9), dy(49), '게임 중의 효과음을 듣는다', s.se, (v) => (s.se = v));
-    checkBox(b, dx(9), dy(64), '전투시에 윈도우를 자동적으로 최대화', s.autoMaximize, (v) => (s.autoMaximize = v));
-    checkBox(b, dx(9), dy(79), '전투시에 축소 전장도를 자동적으로 표시', s.autoMinimap, (v) => (s.autoMinimap = v));
-    checkBox(b, dx(9), dy(94), '클릭할 때가지 대화창을 닫지 않는다', s.keepDialog, (v) => (s.keepDialog = v));
+    const bgm = checkBox(b, dx(9), dy(34), '게임 중의 BGM을 듣는다', s.bgm, (v) => (s.bgm = v));
+    const se = checkBox(b, dx(9), dy(49), '게임 중의 효과음을 듣는다', s.se, (v) => (s.se = v));
+    const maximize = checkBox(b, dx(9), dy(64), '전투시에 윈도우를 자동적으로 최대화', s.autoMaximize, (v) => (s.autoMaximize = v));
+    const minimap = checkBox(b, dx(9), dy(79), '전투시에 축소 전장도를 자동적으로 표시', s.autoMinimap, (v) => (s.autoMinimap = v));
+    const keep = checkBox(b, dx(9), dy(94), '클릭할 때가지 대화창을 닫지 않는다', s.keepDialog, (v) => (s.keepDialog = v));
     groupBox(b, dx(9), dy(113), dx(170), dy(22), '메시지 대기시간');
-    radioGroup(b, [{ x: dx(29), y: dy(122), text: '길다' }, { x: dx(82), y: dy(122), text: '보통' }, { x: dx(135), y: dy(122), text: '짧다' }], s.messageWait, (i) => (s.messageWait = i as 0 | 1 | 2));
+    const wait = radioGroup(b, [{ x: dx(29), y: dy(122), text: '길다' }, { x: dx(82), y: dy(122), text: '보통' }, { x: dx(135), y: dy(122), text: '짧다' }], s.messageWait, (i) => (s.messageWait = i as 0 | 1 | 2));
     groupBox(b, dx(9), dy(142), dx(170), dy(22), '장수 이동 속도');
-    radioGroup(b, [{ x: dx(29), y: dy(151), text: '빠름' }, { x: dx(82), y: dy(151), text: '보통' }, { x: dx(135), y: dy(151), text: '느림' }], s.moveSpeed, (i) => (s.moveSpeed = i as 0 | 1 | 2));
+    const speed = radioGroup(b, [{ x: dx(29), y: dy(151), text: '빠름' }, { x: dx(82), y: dy(151), text: '보통' }, { x: dx(135), y: dy(151), text: '느림' }], s.moveSpeed, (i) => (s.moveSpeed = i as 0 | 1 | 2));
     b.addChild(label('대화 상자의 상태', dx(9), dy(176)));
-    combo(b, b, dx(98), dy(174), dx(69), ['타이프 1', '타이프 2'], s.dialogType, (i) => (s.dialogType = i as 0 | 1));
+    const state = combo(b, b, dx(98), dy(174), dx(69), ['타이프 1', '타이프 2'], s.dialogType, (i) => (s.dialogType = i as 0 | 1));
     const done = (ok: boolean): void => {
       win.destroy();
       if (ok) saveSettings(s);
       resolve(ok ? s : null);
     };
-    button(b, dx(35), dy(196), dx(50), dy(14), 'OK', () => done(true));
-    button(b, dx(104), dy(196), dx(50), dy(14), '취소', () => done(false));
+    const ok = button(b, dx(35), dy(196), dx(50), dy(14), 'OK', () => done(true));
+    const cancel = button(b, dx(104), dy(196), dx(50), dy(14), '취소', () => done(false));
+    // 차례·묶음은 리소스 KANKYOU 그대로(이동 속도가 대기시간보다 앞).
+    win.setFocus(() => [ok.focus('ok', 1), cancel.focus('cancel', 1), bgm('bgm', 2), se('se', 2), maximize('max', 2), ...speed('speed', 3), ...wait('wait', 4), minimap('map', 5), keep('keep', 5), state.focus('state', 6)], { def: 'ok' });
   });
 }
 
@@ -134,8 +147,9 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
     const win = makeWindow(host.stage, '소유 아이템 일람', 288, 209, 640, 480, { enter: close, escape: close });
     const b = win.body;
     const page = new Container();
-    tabs(b, dx(1), dy(1), dx(286), dy(190), ['무기 일람', '도구 일람'], (i) => draw(i));
+    const tabBar = tabs(b, dx(1), dy(1), dx(286), dy(190), ['무기 일람', '도구 일람'], (i) => draw(i));
     b.addChild(page);
+    let list: ListView<ItemRow> | null = null;
     const draw = (i: number): void => {
       for (const c of page.removeChildren()) c.destroy({ children: true });
       const kinds = i === 0 ? LIST_COLUMNS.ownedWeapons : LIST_COLUMNS.ownedTools;
@@ -143,7 +157,7 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
       const w = dx(i === 0 ? 283 : 213);
       const h = dy(173);
       const cols = stretchColumns(kinds.map((k) => COLUMNS[k]), listClientWidth(w, h, rows.length));
-      const list = listView<ItemRow>(page, dx(2), dy(15), w, h, cols, {
+      list = listView<ItemRow>(page, dx(2), dy(15), w, h, cols, {
         compare: itemRowCompare(host.state, kinds),
         striped: true,
         // 줄을 누르면(왼쪽·오른쪽 모두) 아이템 정보(`0x4696ed`).
@@ -153,7 +167,8 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
       list.setRows(rows.map((r) => ({ cells: r.cells, colors: r.cells.map((c, k) => ((kinds[k] === 'owner' && c === '창고') || (kinds[k] === 'special' && c === '있음') ? DARK_RED : undefined)), icon: host.itemIcon(r.itemId, 16), data: r })));
     };
     draw(0);
-    button(b, dx(235), dy(194), dx(50), dy(14), '닫음', close);
+    const closeBtn = button(b, dx(235), dy(194), dx(50), dy(14), '닫음', close);
+    win.setFocus(() => [closeBtn.focus('close', 1), list!.focus('list', 1), tabBar.focus('tab', 1)]);
   });
 }
 
@@ -285,13 +300,15 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
     };
     let current: ListView<GeneralRow> | null = null;
     draw(true);
+    let side: ((id: string, group: number) => FocusControl[]) | null = null;
     if (host.battle) {
-      radioGroup(win.body, [{ x: dx(13), y: dy(161), text: '아군' }, { x: dx(53), y: dy(161), text: '적군' }], 0, (i) => {
+      side = radioGroup(win.body, [{ x: dx(13), y: dy(161), text: '아군' }, { x: dx(53), y: dy(161), text: '적군' }], 0, (i) => {
         sorted = current?.sortedColumn() ?? null;
         draw(i === 0);
       });
     }
-    button(win.body, dx(343), dy(159), dx(50), dy(13), '닫음', close);
+    const closeBtn = button(win.body, dx(343), dy(159), dx(50), dy(13), '닫음', close);
+    win.setFocus(() => [closeBtn.focus('close', 1), current!.focus('list', 1), ...(side?.('side', 2) ?? [])]);
   });
 }
 

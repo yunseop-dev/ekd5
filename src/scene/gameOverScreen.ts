@@ -57,8 +57,9 @@ export function openStartMenuWindow(stage: Container): StartMenuWindow {
     resolve(i);
   };
   const accepts = openGuard();
-  START_MENU_ITEMS.forEach((text, i) => {
-    button(win.body, dx(8), dy(7 + 20 * i), dx(117), dy(20), text, () => choose(i as StartMenuItem), accepts);
-  });
+  const buttons = START_MENU_ITEMS.map((text, i) =>
+    button(win.body, dx(8), dy(7 + 20 * i), dx(117), dy(20), text, () => choose(i as StartMenuItem), accepts),
+  );
+  win.setFocus(() => buttons.map((b, i) => b.focus(String(i), 1)));
   return { answer, choose };
 }

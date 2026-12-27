@@ -1,8 +1,13 @@
 // 전투 입력 상태 바뀜: 효과 범위 테두리 지우기(`0x4576d4`)·빈 칸 오른쪽 단추(`0x450561`)·메뉴 창 키. PixiRenderer 는 띄우지 않고
 // 메서드만 가짜 this 로 부른다.
-import { Container, Graphics } from 'pixi.js';
-import { describe, expect, it, vi } from 'vitest';
+import { Container, Graphics, Text } from 'pixi.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildActionMenu, buildTableWindow } from '../../src/scene/battleUi/menus.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
+
+// 글자 폭 재기는 캔버스가 필요하다.
+beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
+afterEach(() => void vi.restoreAllMocks());
 
 type Any = Record<string, any>;
 const proto = PixiRenderer.prototype as unknown as Any;
@@ -70,16 +75,35 @@ describe('전투 키', () => {
     r.onBattleConfirm = vi.fn();
     return r;
   };
-  it('행동 메뉴·목록 창: Enter 는 처음 초점인 「취소」, 확인 상자: Enter = 예', () => {
+  const art = { stone: null, marble: null, cmdIcon: () => null };
+  it('행동 메뉴: 처음 초점은 「취소」, Tab·화살표로 켜진 단추를 돌고 Enter 가 누른다', () => {
     const r = setup('menu');
-    r.battleMenu.visible = true;
-    proto.handleBattleKey.call(r, key('Enter'), true);
+    const wait = vi.fn();
+    const attack = vi.fn();
+    proto.fillBattleMenu.call(r, buildActionMenu(art, { attack, tactic: null, item: null, wait, cancel: r.battleCancel }), 83, 116);
+    const press = (...ks: KeyboardEvent[]): void => ks.forEach((k) => proto.handleBattleKey.call(r, k, true));
+    press(key('Enter'), key('Enter', true));
     expect(r.battleCancel).toHaveBeenCalledTimes(1);
-    proto.handleBattleKey.call(r, key('Enter', true), true);
-    expect(r.battleCancel).toHaveBeenCalledTimes(1);
-    r.battleConfirm.visible = true;
-    proto.handleBattleKey.call(r, key('Enter'), true);
-    expect(r.onBattleConfirm).toHaveBeenCalledWith(true);
+    press(key('Tab'), key('Enter'));
+    expect(attack).toHaveBeenCalledTimes(1);
+    press(key('ArrowDown'), key(' ')); // 꺼진 책략·도구는 건너뛴다
+    expect(wait).toHaveBeenCalledTimes(1);
+  });
+
+  it('책략 창: Tab 으로 목록에 가면 화살표가 고른 줄을 옮기고, Enter 는 실행하지 않는다', () => {
+    const r = setup('tactic-list');
+    r.rebuildBattleHits = () => undefined;
+    const onClick = vi.fn();
+    const rows = Array.from({ length: 30 }, (_, i) => ({ cells: [String(i)], onClick }));
+    const t = buildTableWindow(art, 100, [{ title: '책략', width: 80 }], rows, r.battleCancel, { name: 'a', mp: 1, maxMp: 2 });
+    proto.fillBattleMenu.call(r, t.children, t.w, t.h, t);
+    for (const k of ['ArrowDown', 'Tab', 'ArrowDown', 'ArrowDown', 'Enter']) proto.handleBattleKey.call(r, key(k), true);
+    expect(t.rows.indexOf(r.menuHover)).toBe(1);
+    proto.handleBattleKey.call(r, key('End'), true);
+    expect([t.rows.indexOf(r.menuHover), t.top()]).toEqual([29, 30 - t.visibleRows]);
+    expect(onClick).not.toHaveBeenCalled();
+    proto.handleBattleKey.call(r, key('Tab'), true);
+    expect(r.menuHover).toBeNull();
   });
 });
 

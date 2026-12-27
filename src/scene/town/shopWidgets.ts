@@ -4,7 +4,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Federated
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, C, WIN_FONT, button, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, raised, sunken, textWidth } from './winKit.js';
+import { type Button, type Combo, type Tabs, C, WIN_FONT, button, comboFocus, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, raised, sunken, tabFocus, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -12,7 +12,7 @@ import { type Button, C, WIN_FONT, button, dx, dy, getWindowPattern, label, make
  * 탭 머리 = 16×16 아이콘 + 글자. 구입·매각 탭은 CmdIcon.dll 이미지 목록(`0x40bbea`: 100 부터 4장)을 쓰고
  * 무기상 iImage 0(칼), 도구상 iImage 2(콩)이다(`0x474366`~`0x474402`, TCM_SETIMAGELIST·TCM_INSERTITEM) [확인].
  */
-export function iconTabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], icons: (Texture | null)[], onChange: (i: number) => void): { setActive(i: number): void } {
+export function iconTabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], icons: (Texture | null)[], onChange: (i: number) => void): Pick<Tabs, 'setActive' | 'focus'> {
   const view = new Container();
   view.position.set(x, y);
   const g = new Graphics();
@@ -20,6 +20,12 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
   view.addChild(g, heads);
   let act = 0;
   const TAB_H = 21;
+  const go = (i: number): void => {
+    if (act === i) return;
+    act = i;
+    draw();
+    onChange(i);
+  };
   const draw = (): void => {
     g.clear();
     raised(g, 0, TAB_H, w, h - TAB_H);
@@ -52,11 +58,7 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
       hc.hitArea = new Rectangle(0, 0, ww, hh);
       hc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
-        if (act !== i) {
-          act = i;
-          draw();
-          onChange(i);
-        }
+        go(i);
       });
       heads.addChild(hc);
       tx += tw;
@@ -65,6 +67,7 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
   draw();
   parent.addChild(view);
   return {
+    focus: (id, group) => tabFocus(id, group, heads, w, TAB_H, () => act, go),
     setActive(i: number) {
       act = i;
       draw();
@@ -83,7 +86,7 @@ export interface NameClassItem {
  * 장수 콤보: 원작 1098 은 소유자 그리기 콤보(style 0x50210023)라 한 칸에 이름(왼쪽 반)·세로 줄·병과(오른쪽 반)를 그린다
  * [확인: RT_DIALOG 327, 영상 12s 「조조 | 군웅 ▼」]. 꺼지면 글자 회색·펼침 막음(도구상 탭, 영상 20s).
  */
-export function nameClassCombo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: NameClassItem[], index: number, onChange: (i: number) => void): { setEnabled(v: boolean): void } {
+export function nameClassCombo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: NameClassItem[], index: number, onChange: (i: number) => void): Pick<Combo, 'focus'> & { setEnabled(v: boolean): void } {
   const view = new Container();
   view.position.set(x, y);
   const H = 20;
@@ -112,6 +115,11 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
   const close = (): void => {
     popup?.destroy({ children: true });
     popup = null;
+  };
+  const choose = (i: number): void => {
+    cur = i;
+    draw();
+    onChange(cur);
   };
   view.eventMode = 'static';
   view.hitArea = new Rectangle(0, 0, w, H);
@@ -147,11 +155,7 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
         rc.on('pointertap', (ev: FederatedPointerEvent) => {
           ev.stopPropagation();
           close();
-          if (idx !== cur) {
-            cur = idx;
-            draw();
-            onChange(cur);
-          }
+          if (idx !== cur) choose(idx);
         });
         p.addChild(rc);
       }
@@ -168,6 +172,7 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
   });
   parent.addChild(view);
   return {
+    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, enabled: () => enabled }),
     setEnabled(v: boolean) {
       enabled = v;
       view.cursor = v ? 'pointer' : 'default';
@@ -266,7 +271,7 @@ export async function merchantSay(host: TownScreenHost, personId: number, y: num
  */
 export function merchantQuantityBox(stage: Container, x: number, y: number, prompt: string, min: number, max: number, okText: string, onChange: (n: number) => void): Promise<number | null> {
   return new Promise((resolve) => {
-    const win = makeWindow(stage, '수치 입력', 131, 53, 640, 480, { x, y, veilAlpha: 0 });
+    const win = makeWindow(stage, '수치 입력', 131, 53, 640, 480, { x, y, veilAlpha: 0, escape: () => done(null) });
     let v = min;
     let text = String(min);
     win.body.addChild(label(prompt, dx(7), dy(11)));
@@ -317,28 +322,27 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
       e.stopPropagation();
       set(v + (e.deltaY < 0 ? 1 : -1));
     });
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'ArrowUp') set(v + 1);
-      else if (e.key === 'ArrowDown') set(v - 1);
-      else if (/^[0-9]$/.test(e.key)) {
-        if (text.length < 9) typeText(text + e.key);
-      } else if (e.key === 'Backspace') typeText(text.slice(0, -1));
-      else if (e.key === 'Enter') {
-        if (v > 0) done(v);
-      } else if (e.key === 'Escape') done(null);
-      else return;
-      e.preventDefault();
+    // 편집칸이 처음 초점을 받는다(`0x4700d0` SetFocus). 숫자·Backspace·위아래는 편집칸에 초점이 있을 때만 듣는다.
+    const editKey = (key: string): boolean => {
+      if (key === 'ArrowUp') set(v + 1);
+      else if (key === 'ArrowDown') set(v - 1);
+      else if (/^[0-9]$/.test(key)) {
+        if (text.length < 9) typeText(text + key);
+      } else if (key === 'Backspace') typeText(text.slice(0, -1));
+      else return key === 'ArrowLeft' || key === 'ArrowRight';
+      return true;
     };
-    const hasWindow = typeof window !== 'undefined';
-    if (hasWindow) window.addEventListener('keydown', onKey);
     const done = (r: number | null): void => {
-      if (hasWindow) window.removeEventListener('keydown', onKey);
       win.destroy();
       resolve(r);
     };
     const accepts = openGuard();
     okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => done(v), accepts);
-    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null), accepts);
+    const cancel = button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null), accepts);
+    const edit = new Container();
+    edit.position.set(dx(81), dy(7));
+    win.body.addChild(edit);
+    win.setFocus(() => [okBtn!.focus('ok', 1), cancel.focus('cancel', 1), { id: 'edit', view: edit, w: dx(29), h: dy(16), key: editKey }], { initial: 'edit', def: 'ok' });
   });
 }
 
@@ -354,7 +358,8 @@ export function merchantConfirmBox(stage: Container, x: number, y: number, okTex
       resolve(v);
     };
     const accepts = openGuard();
-    button(win.body, dx(7), dy(7), dx(50), dy(14), okText, () => done(true), accepts);
-    button(win.body, dx(64), dy(7), dx(50), dy(14), '취소', () => done(false), accepts);
+    const yes = button(win.body, dx(7), dy(7), dx(50), dy(14), okText, () => done(true), accepts);
+    const no = button(win.body, dx(64), dy(7), dx(50), dy(14), '취소', () => done(false), accepts);
+    win.setFocus(() => [yes.focus('yes', 1), no.focus('no', 1)]);
   });
 }

@@ -136,6 +136,11 @@ export interface TableWindow {
   top(): number;
   visibleRows: number;
   rowCount: number;
+  /** 목록 줄들(정렬된 차례)과 「취소」 — 키보드 초점용. */
+  rows: MenuChild[];
+  cancel: MenuChild;
+  /** 화살표로 「취소」와 목록을 오가는가: 도구 창(242)은 한 묶음, 책략 창(282)은 사이의 글자 칸(WS_GROUP)이 나눈다. */
+  oneGroup: boolean;
 }
 
 /**
@@ -297,5 +302,5 @@ export function buildTableWindow(
   cancel.position.set(w - 75 - 4, h - 21 - 4);
   cancel.onClick = onCancel;
   out.push(cancel);
-  return { children: out, w, h, setTop, top: () => first, visibleRows: visible, rowCount: rows.length };
+  return { children: out, w, h, setTop, top: () => first, visibleRows: visible, rowCount: rows.length, rows: rowViews, cancel, oneGroup: header === null };
 }

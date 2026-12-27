@@ -228,6 +228,8 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
       if (sortieCanDecide(roster, selected.length)) done([...selected]);
     });
     decideBtn.setEnabled(sortieCanDecide(roster, selected.length));
-    button(win.body, dx(345), dy(287), dx(57), dy(14), '취소', () => done(null));
+    const cancelBtn = button(win.body, dx(345), dy(287), dx(57), dy(14), '취소', () => done(null));
+    // 「결정」은 탭 정지가 아니라(0x58000000) 화살표로만 옮겨 간다.
+    win.setFocus(() => [{ ...decideBtn!.focus('decide', 1), tab: false }, cancelBtn.focus('cancel', 1)]);
   });
 }
