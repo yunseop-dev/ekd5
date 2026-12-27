@@ -80,3 +80,9 @@ export function usableTacticIdsByWeather(session: BattleSession, casterSlot: num
   }
   return out;
 }
+
+/** 지금 레벨까지 배운 책략이 하나라도 있는가 — 행동 메뉴 책략 단추를 켜는 조건(`0x44014b`~`0x4401fb`: 병과 습득 레벨 ≠ 0 이고 ≤ Lv). */
+export function hasLearnedTactic(session: BattleSession, slot: number): boolean {
+  const u = session.units[slot];
+  return !!u && session.getTactics().some((t) => (t.learnLevel[u.classId] ?? 0) !== 0 && t.learnLevel[u.classId]! <= u.level);
+}

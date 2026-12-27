@@ -160,9 +160,10 @@ describe('능력 증감 단계 전이(0.5)', () => {
 
 describe('61 기합·63 패기(별도 처리기, 0.5)', () => {
   it('기합은 공격 단계만, 패기는 공격·방어·순발·사기 4종', () => {
-    expect(allStatUpIndices(61)).toEqual([0]);
-    expect(allStatUpIndices(63)).toEqual([0, 1, 3, 4]);
-    expect(allStatUpIndices(0)).toBeNull();
+    expect(allStatUpIndices(61, false)).toEqual([0]);
+    expect(allStatUpIndices(61, true)).toEqual([2]); // 책략가 병과는 정신(`0x42334a` → `0x44214e`)
+    expect(allStatUpIndices(63, false)).toEqual([3, 4, 0, 1]);
+    expect(allStatUpIndices(0, false)).toBeNull();
   });
 });
 
