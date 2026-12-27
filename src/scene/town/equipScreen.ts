@@ -7,13 +7,16 @@
 import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
 import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
 import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
+import { shopKeepers } from '../../town/shop.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
 import { COLUMNS, type ItemRow, LIST_COLUMNS, equipBagRows, itemRowColors, itemRowCompare } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
+import type { DialogFocus } from './dialogFocus.js';
 import type { TownScreenHost } from './host.js';
 import { equipStatsPanel, facePanel } from './personPanel.js';
-import { alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type ListRow } from './winKit.js';
+import { EQUIP_FULL_TEXT, merchantSay } from './shopWidgets.js';
+import { TITLE_H, alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type Button, type Combo, type ListRow } from './winKit.js';
 
 function previewWith(host: TownScreenHost, personId: number, row: ItemRow): PersonEquip | null {
   const state = host.state;
@@ -35,7 +38,6 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
       win.destroy();
       resolve();
     };
-    // 처음 초점이 장수 고르기 콤보(1098)이고 기본 단추가 없어 Enter 는 아무 일도 하지 않는다.
     const win = makeWindow(host.stage, '장비', 391, 225, 640, 480, { escape: close });
     const roster = rosterIds(state);
     let personIdx = 0;
@@ -49,10 +51,14 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     const toRows = (): ListRow<ItemRow>[] =>
       equipBagRows(state, roster[personIdx]!).map((r) => ({ cells: r.cells, icon: host.itemIcon(r.itemId, 16), colors: itemRowColors(LIST_COLUMNS.equipBag, r), enabled: r.enabled, data: r }));
 
+    let person: Combo | null = null;
+    let back: Button | null = null;
+    let next: Button | null = null;
+    let focus: DialogFocus | null = null;
     const drawRight = (): void => {
       for (const c of right.removeChildren()) c.destroy({ children: true });
       const pid = roster[personIdx]!;
-      combo(right, win.body, dx(247), dy(6), dx(95), roster.map((id) => `${state.personName(id).padEnd(4, '\u3000')}${personSheet(state, id).className}`), personIdx, (i) => {
+      person = combo(right, win.body, dx(247), dy(6), dx(95), roster.map((id) => `${state.personName(id).padEnd(4, '\u3000')}${personSheet(state, id).className}`), personIdx, (i) => {
         personIdx = i;
         preview = null;
         list.setRows(toRows());
@@ -78,23 +84,28 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
         hit.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
           const r = unequipItem(state, pid, slot);
-          if (!r.ok && r.reason !== '장비하지 않음') void alertBox(host.stage, '장비', r.reason ?? '');
+          // 빈 칸이 없으면 창고 담당 장수가 알린다(`0x46a414`). 말풍선 자리는 구입 창과 같게 둔다 [추정].
+          if (r.reason === EQUIP_FULL_TEXT) {
+            const y = Math.round(host.stage.toLocal(win.body.getGlobalPosition()).y - 3 - TITLE_H + 37);
+            void merchantSay(host, shopKeepers(state.shops, state.scenarioN)?.storekeeper ?? 0, y, EQUIP_FULL_TEXT);
+          }
           refresh();
         });
         right.addChild(hit);
       }
-      button(right, dx(248), dy(207), dx(50), dy(14), '앞의 장수로', () => {
+      back = button(right, dx(248), dy(207), dx(50), dy(14), '앞의 장수로', () => {
         personIdx = (personIdx + roster.length - 1) % roster.length;
         preview = null;
         list.setRows(toRows());
         drawRight();
       });
-      button(right, dx(298), dy(207), dx(50), dy(14), '다음 장수로', () => {
+      next = button(right, dx(298), dy(207), dx(50), dy(14), '다음 장수로', () => {
         personIdx = (personIdx + 1) % roster.length;
         preview = null;
         list.setRows(toRows());
         drawRight();
       });
+      focus?.refresh();
     };
 
     const refresh = (): void => {
@@ -118,6 +129,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     });
     list.setRows(toRows());
     drawRight();
-    button(win.body, dx(191), dy(206), dx(41), dy(15), '종료', close);
+    const quit = button(win.body, dx(191), dy(206), dx(41), dy(15), '종료', close);
+    focus = win.setFocus(() => [person!.focus('person'), back!.focus('back', 1), next!.focus('next', 1), quit.focus('quit', 2), list.focus('list', 2)]);
   });
 }

@@ -187,6 +187,6 @@ export function talkIconPlacement(actorX: number, actorY: number, dir: number): 
 
 /**
  * 클릭 대기 커서(`0x42ecf3`): 커서 표 10/11(`0x4a2790`/`0x4a2794` = 그룹 커서 125/126 = RT_CURSOR 3/4, 흰 마우스 그림)을
- * 3틱마다 번갈아 건다(`0x42ede4` xor 1, `0x42edf6` 3틱). 대기가 끝나면 표 12(IDC_ARROW).
+ * 6틱(300ms)마다 번갈아 건다(`0x42ede4` xor 1, `0x42edf6` `0x42ea8b(3)` = 2×3틱). 대기가 끝나면 표 12(IDC_ARROW).
  */
-export const WAIT_CURSOR = { groups: [125, 126] as const, swapMs: 3 * TICK_MS };
+export const WAIT_CURSOR = { groups: [125, 126] as const, swapMs: 6 * TICK_MS };

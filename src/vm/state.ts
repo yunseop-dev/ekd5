@@ -433,9 +433,9 @@ export class GameState {
    * 무시하고 "동료 집합에 추가"만 해서, 합류 장수가 전부 Lv1 로 남고 이탈(R_11 전위 등)도 처리되지 않았다.
    * 원작 LevelUp 은 레벨 0 에서 n 번, 그때의 병과(아직 마스터 병과 — 단계 올림 `0x40e440` 은 LevelUp 뒤)로
    * 성장시키므로 능력치가 같은 레벨 NPC 식((L−1) × g)보다 1레벨분 많다 [확인]. 그 성장량을 PersonProgress.growth
-   * 에 남긴다(stats.ts joinGrowth). 원작 영상 R_01 출진 창 조조 Lv3 HP 117·공격력 66 등이 이 값이다.
+   * 에 남긴다(stats.ts joinGrowth). store = 이탈 장비를 창고에 넣는 방법(없으면 한도 없이 바로 넣는다). 원작 영상 R_01 출진 창 조조 Lv3 HP 117·공격력 66 등이 이 값이다.
    */
-  joinParty(personId: number, mode: number, relLevel: number): void {
+  joinParty(personId: number, mode: number, relLevel: number, store?: (id: number, level: number, exp: number) => void): void {
     if (personId === 0xffff || personId >= 512) return;
     const m = mode === 0xffff ? 0xff : mode;
     const rel = relLevel === 0xffff ? 0 : relLevel;
@@ -445,6 +445,7 @@ export class GameState {
       // 3바이트를 꺼내 Storage_Add `0x40dd7e` → `0x40dc0a` 로 넣는다). town/inventory.ts grantItem 과 같은 규약.
       const back = (id: number, level = 1, exp = 0) => {
         if (id < 0) return;
+        if (store) return store(id, level, exp);
         this.itemBag.set(id, (this.itemBag.get(id) ?? 0) + 1);
         if (level > 1 || exp > 0) this.itemLevels.set(id, [...(this.itemLevels.get(id) ?? []), { level, exp }]);
       };

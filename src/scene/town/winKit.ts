@@ -3,6 +3,7 @@
 // 1 DLU = 가로 1.5px·세로 1.5px 이다(가로 = 평균 글자폭 6 ÷ 4, 세로 = 글자 높이 12 ÷ 8) [확인: EKD5.EXE RT_DIALOG
 // 236/327/328/329 의 글꼴 항목 "굴림체 9pt", 출진 대화상자의 실제 패널 크기 400×296(0x48f8b8)과 DLU 환산이 맞다].
 // 색은 Windows 95 기본 3D 색(버튼 면 C0C0C0, 밝은 테두리 FFFFFF, 그림자 808080, 제목 막대 000080).
+import { DialogFocus, type FocusControl } from './dialogFocus.js';
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
 import { quantityEditValue } from '../../town/shop.js';
@@ -33,8 +34,9 @@ export function textStyle(color: number = C.text, size = 12, bold = false): Text
   return new TextStyle({ fill: color, fontFamily: WIN_FONT, fontSize: size, fontWeight: bold ? 'bold' : 'normal' });
 }
 
-export function label(text: string, x: number, y: number, opts: { color?: number; align?: 'left' | 'right' | 'center'; w?: number; size?: number; bold?: boolean } = {}): Text {
+export function label(text: string, x: number, y: number, opts: { color?: number; align?: 'left' | 'right' | 'center'; w?: number; size?: number; bold?: boolean; outline?: number } = {}): Text {
   const t = new Text({ text, style: textStyle(opts.color ?? C.text, opts.size ?? 12, opts.bold ?? false) });
+  if (opts.outline !== undefined) t.style.stroke = { color: opts.outline, width: 2 };
   t.resolution = 2;
   const align = opts.align ?? 'left';
   if (align === 'left') t.position.set(x, y);
@@ -101,37 +103,45 @@ export function groupBox(parent: Container, x: number, y: number, w: number, h: 
 // 원작 창은 모두 DialogBoxParam 모달이라 키 처리를 Windows 가 한다(EXE 에 액셀러레이터 표·IsDialogMessage·WM_KEYDOWN 처리가 없다):
 // Esc = WM_COMMAND IDCANCEL(2), Enter = 초점 단추(처음에는 첫 탭 정지 단추, 없으면 기본 단추), Space = 초점 단추.
 // 「장수 정보」(166)만 CreateDialogParam 모달리스(`0x47bd96`)이고 메시지 루프가 IsDialogMessage 를 부르지 않아 키가 듣지 않는다.
-// 초점을 Tab·화살표로 옮기는 동작은 만들지 않았다 — Enter·Space 는 늘 처음 초점 단추를 누른다.
+// 초점 이동(Tab·화살표)은 dialogFocus.ts — 창을 만든 뒤 Win.setFocus 로 컨트롤 차례를 넣는다. 넣지 않은 창은 단추가 하나뿐인 것과 같다.
 
 export interface DialogKeyHandlers {
-  /** Enter·Space: 처음 초점이 놓이는 단추. */
+  /** Enter·Space: setFocus 를 부르지 않은 창에서 누르는 단추. */
   enter?: () => void;
   /** Esc: IDCANCEL. */
   escape?: () => void;
 }
-const dialogStack: { root: Container; keys: DialogKeyHandlers }[] = [];
+interface OpenDialog {
+  root: Container;
+  keys: DialogKeyHandlers;
+  focus: DialogFocus | null;
+}
+const dialogStack: OpenDialog[] = [];
 let dialogListening = false;
 
 /** 키 하나를 맨 위 대화상자에 준다. 처리했으면 true. 누르고 있어 되풀이되는 키는 다음 창까지 누르지 않게 버린다. */
-export function dispatchDialogKey(key: string, repeat = false): boolean {
+export function dispatchDialogKey(key: string, repeat = false, shift = false): boolean {
   while (dialogStack.length && dialogStack[dialogStack.length - 1]!.root.destroyed) dialogStack.pop();
   const top = dialogStack[dialogStack.length - 1];
+  if (top?.focus && (key === 'Escape' ? top.focus.current()?.key?.(key) : top.focus.key(key, shift, repeat))) return true;
   const act = key === 'Escape' ? top?.keys.escape : key === 'Enter' || key === ' ' ? top?.keys.enter : undefined;
   if (!act) return false;
   if (!repeat) act();
   return true;
 }
 
-function pushDialog(root: Container, keys: DialogKeyHandlers): void {
+function pushDialog(root: Container, keys: DialogKeyHandlers): OpenDialog {
   for (let i = dialogStack.length - 1; i >= 0; i--) if (dialogStack[i]!.root.destroyed) dialogStack.splice(i, 1);
-  dialogStack.push({ root, keys });
-  if (dialogListening || typeof window === 'undefined') return;
+  const dialog: OpenDialog = { root, keys, focus: null };
+  dialogStack.push(dialog);
+  if (dialogListening || typeof window === 'undefined') return dialog;
   dialogListening = true;
   window.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-    if (dispatchDialogKey(e.key, e.repeat)) e.preventDefault();
+    if (dispatchDialogKey(e.key, e.repeat, e.shiftKey)) e.preventDefault();
   });
+  return dialog;
 }
 
 /** 창이 내는 소리(SE 번호)와 마지막 커서 자리(화면 640×480). 렌더러가 넣는다. */
@@ -241,6 +251,8 @@ export interface Win {
   /** 본문(제목 막대 아래) 크기(px). */
   w: number;
   h: number;
+  /** 키보드 초점을 받을 컨트롤들(리소스 차례)을 넣는다. */
+  setFocus(controls: () => FocusControl[], opts?: { initial?: string; def?: string }): DialogFocus;
   destroy(): void;
 }
 
@@ -339,18 +351,23 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
   frame.addChild(body);
   root.addChild(frame);
   stage.addChild(root);
-  pushDialog(root, { enter: opts.enter, escape: opts.escape });
+  const dialog = pushDialog(root, { enter: opts.enter, escape: opts.escape });
+  // 단추 등이 누름을 stopPropagation 으로 막으므로 잡기 단계에서 듣는다.
+  root.on('pointerdowncapture', (e: FederatedPointerEvent) => dialog.focus?.focusAt(e.target as Container));
   return {
     root,
     body,
     w,
     h,
+    setFocus: (controls, focusOpts) => (dialog.focus = new DialogFocus(controls, focusOpts)),
     destroy: () => root.destroy({ children: true }),
   };
 }
 
 export interface Button {
   view: Container;
+  /** 키보드 초점 컨트롤. */
+  focus(id: string, group?: number): FocusControl;
   setEnabled(v: boolean): void;
   setText(t: string): void;
 }
@@ -365,8 +382,8 @@ export function openGuard(delayMs: number = DOUBLE_CLICK_MS): () => boolean {
 }
 
 /**
- * 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. accepts(openGuard)를 주면 그것이 참일 때 이 단추에서 시작한 누름만 실행한다
- * (막힌 때에 누르기 시작했거나 다른 곳에서 눌러 끌고 온 뗌은 버린다).
+ * 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. 이 단추에서 시작한 누름만 실행한다(다른 곳에서 누른 채 끌고 온 뗌은 버린다).
+ * accepts(openGuard)를 주면 그것이 참일 때 시작한 누름만 받는다.
  */
 export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void, accepts?: () => boolean): Button {
   const view = new Container();
@@ -397,13 +414,15 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
   view.on('pointerup', (e: FederatedPointerEvent) => {
     e.stopPropagation();
     draw(false);
-    const pressed = !accepts || armed;
+    // 이 단추에서 누르기 시작한 뗌만 받는다(Win32 단추와 같다). 대사를 넘긴 누름의 뗌이 막 열린 창의 단추에 떨어질 수 있다.
+    const pressed = armed;
     armed = false;
     if (enabled && pressed) onClick();
   });
   parent.addChild(view);
   return {
     view,
+    focus: (id, group) => ({ id, view, w, h, group, enabled: () => enabled, press: onClick }),
     setEnabled(v: boolean) {
       enabled = v;
       t.style.fill = v ? C.text : C.disabled;
@@ -470,6 +489,8 @@ export interface ListRow<T> {
 
 export interface ListView<T> {
   view: Container;
+  /** 키보드 초점 컨트롤: 위·아래·PageUp·PageDown·Home·End 로 고른 줄을 옮긴다(리스트 뷰 기본 동작, 미리보기는 `0x466cb2` 가 따라온다). */
+  focus(id: string, group?: number): FocusControl;
   setRows(rows: ListRow<T>[]): void;
   selected(): T | null;
   selectedIndex(): number;
@@ -762,8 +783,19 @@ export function listView<T>(
   });
   parent.addChild(view);
   render();
+  const listKey = (key: string): boolean => {
+    const next = listKeyTarget(key, sel, rows.length, visible);
+    if (next === null) return key === 'ArrowLeft' || key === 'ArrowRight';
+    if (next < 0) return true;
+    if (next < top) top = next;
+    else if (next >= top + visible) top = next - visible + 1;
+    render();
+    setSel(next);
+    return true;
+  };
   return {
     view,
+    focus: (id, group) => ({ id, view, w, h, group, key: listKey, mark: () => null, blur: () => cursorY === null && setSel(-1) }),
     setRows(next: ListRow<T>[]) {
       const had = sel >= 0;
       rows = inOrder(next);
@@ -782,6 +814,27 @@ export function listView<T>(
       handlers.onSelect?.(sel >= 0 ? (rows[sel]?.data ?? null) : null);
     },
   };
+}
+
+/** 목록에 초점이 있을 때 키로 옮겨 갈 줄. 목록이 쓰지 않는 키면 null, 줄이 없으면 −1. */
+export function listKeyTarget(key: string, sel: number, count: number, visible: number): number | null {
+  const last = count - 1;
+  switch (key) {
+    case 'ArrowUp':
+      return Math.min(last, Math.max(0, sel - 1));
+    case 'ArrowDown':
+      return Math.min(last, sel + 1);
+    case 'PageUp':
+      return Math.min(last, Math.max(0, sel - (visible - 1)));
+    case 'PageDown':
+      return Math.min(last, Math.max(0, sel) + visible - 1);
+    case 'Home':
+      return Math.min(last, 0);
+    case 'End':
+      return last;
+    default:
+      return null;
+  }
 }
 
 /** 굴림체 9pt 의 대략 폭: 한글·전각 12px, 그 밖 6px(고정폭). 열 너비 계산(LVM_GETSTRINGWIDTH 대용)에 쓴다. */
@@ -811,8 +864,34 @@ export function wrapByWidth(text: string, widthPx: number): string[] {
 
 export interface Tabs {
   view: Container;
+  /** 키보드 초점 컨트롤: 왼쪽·오른쪽으로 탭을 바꾼다. */
+  focus(id: string, group?: number): FocusControl;
   active(): number;
   setActive(i: number): void;
+}
+
+/** 탭 컨트롤의 초점: 왼쪽·오른쪽·Home·End 로 고른다. 위·아래는 아무 일도 하지 않는다. */
+export function tabFocus(id: string, group: number | undefined, heads: Container, w: number, h: number, active: () => number, go: (i: number) => void): FocusControl {
+  const view = heads.parent!;
+  const count = heads.children.length;
+  return {
+    id,
+    view,
+    w,
+    h,
+    group,
+    enabled: () => view.eventMode !== 'none',
+    mark: () => {
+      const head = heads.children[active()] as Container | undefined;
+      const area = head?.hitArea as Rectangle | undefined;
+      return head && area ? { view: head, w: area.width, h: area.height } : null;
+    },
+    key: (key) => {
+      const next = ({ ArrowLeft: active() - 1, ArrowRight: active() + 1, Home: 0, End: count - 1 } as Record<string, number>)[key];
+      if (next !== undefined) go(Math.max(0, Math.min(count - 1, next)));
+      return next !== undefined || key === 'ArrowUp' || key === 'ArrowDown';
+    },
+  };
 }
 
 export function tabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], onChange: (i: number) => void): Tabs {
@@ -824,6 +903,12 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
   view.addChild(heads);
   let act = 0;
   const TAB_H = 18;
+  const go = (i: number): void => {
+    if (act === i) return;
+    act = i;
+    draw();
+    onChange(i);
+  };
   const draw = (): void => {
     g.clear();
     raised(g, 0, TAB_H, w, h - TAB_H);
@@ -846,11 +931,7 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
       hc.hitArea = new Rectangle(0, 0, ww, hh);
       hc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
-        if (act !== i) {
-          act = i;
-          draw();
-          onChange(i);
-        }
+        go(i);
       });
       heads.addChild(hc);
       tx += tw;
@@ -860,6 +941,7 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
   parent.addChild(view);
   return {
     view,
+    focus: (id, group) => tabFocus(id, group, heads, w, TAB_H, () => act, go),
     active: () => act,
     setActive(i: number) {
       act = i;
@@ -872,7 +954,39 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
 
 export interface Combo {
   view: Container;
+  /** 키보드 초점 컨트롤(comboFocus). */
+  focus(id: string, group?: number): FocusControl;
   setIndex(i: number): void;
+}
+
+/** 펼침 목록 콤보의 초점: 화살표·Home·End 로 바로 바뀌고, 펼쳐져 있으면 Enter·Esc 로 접는다. */
+export function comboFocus(
+  id: string,
+  group: number | undefined,
+  o: { view: Container; w: number; h: number; count: number; index(): number; choose(i: number): void; isOpen(): boolean; close(): void; enabled?(): boolean },
+): FocusControl {
+  return {
+    id,
+    view: o.view,
+    w: o.w,
+    h: o.h,
+    group,
+    enabled: o.enabled,
+    blur: o.close,
+    key: (key) => {
+      if (o.isOpen() && (key === 'Enter' || key === 'Escape')) {
+        o.close();
+        return true;
+      }
+      const cur = o.index();
+      const next = ({ ArrowUp: cur - 1, ArrowLeft: cur - 1, ArrowDown: cur + 1, ArrowRight: cur + 1, Home: 0, End: o.count - 1 } as Record<string, number>)[key];
+      if (next === undefined) return false;
+      o.close();
+      const to = Math.max(0, Math.min(o.count - 1, next));
+      if (to !== cur) o.choose(to);
+      return true;
+    },
+  };
 }
 
 export function combo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: string[], index: number, onChange: (i: number) => void): Combo {
@@ -893,6 +1007,11 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
   const close = (): void => {
     popup?.destroy({ children: true });
     popup = null;
+  };
+  const choose = (i: number): void => {
+    cur = i;
+    t.text = items[cur] ?? '';
+    onChange(cur);
   };
   view.on('pointertap', (e: FederatedPointerEvent) => {
     e.stopPropagation();
@@ -922,11 +1041,7 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
         rc.on('pointertap', (ev: FederatedPointerEvent) => {
           ev.stopPropagation();
           close();
-          if (idx !== cur) {
-            cur = idx;
-            t.text = items[cur] ?? '';
-            onChange(cur);
-          }
+          if (idx !== cur) choose(idx);
         });
         p.addChild(rc);
       }
@@ -944,6 +1059,7 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
   parent.addChild(view);
   return {
     view,
+    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close }),
     setIndex(i: number) {
       cur = i;
       t.text = items[cur] ?? '';
@@ -970,8 +1086,9 @@ export function confirmBox(stage: Container, title: string, message: string): Pr
       resolve(v);
     };
     const accepts = openGuard();
-    button(win.body, Math.round(win.w / 2) - 80, by, 72, 22, '예', () => done(true), accepts);
-    button(win.body, Math.round(win.w / 2) + 8, by, 72, 22, '아니오', () => done(false), accepts);
+    const yes = button(win.body, Math.round(win.w / 2) - 80, by, 72, 22, '예', () => done(true), accepts);
+    const no = button(win.body, Math.round(win.w / 2) + 8, by, 72, 22, '아니오', () => done(false), accepts);
+    win.setFocus(() => [yes.focus('yes', 1), no.focus('no', 1)]);
   });
 }
 

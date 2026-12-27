@@ -10,6 +10,7 @@ import type { SceneRenderer } from '../scene/renderer.js';
 import type { DebugHooks } from '../vm/executor.js';
 import { BattleDefeatSignal, GameEndSignal, runFile } from '../vm/executor.js';
 import { battleTitleFor } from '../scene/battleTitle.js';
+import { LoadGameSignal } from '../vm/loadGame.js';
 import { hasImsg, setImsg } from '../vm/imsgStore.js';
 import { GameState } from '../vm/state.js';
 import { deserializeGameState, serializeGameState, type SaveSlot } from './saveData.js';
@@ -84,14 +85,31 @@ export async function startMenuFlow(renderer: SceneRenderer, state: GameState, h
       state.scenarioN = 0;
       return true;
     }
-    const slot = hooks.loadSlot?.(choice.slot) ?? null;
-    if (!slot) continue;
-    resetGameState(state);
-    deserializeGameState(slot.gameState, state);
-    state.battleResume = slot.battle ?? null;
-    state.townResume = slot.town ?? null;
-    return true;
+    if (applySlot(state, hooks, choice.slot)) return true;
   }
+}
+
+/** state 를 그 슬롯의 세이브로 바꾼다. 못 읽으면 false(state 는 그대로). */
+function applySlot(state: GameState, hooks: GameLoopHooks, index: number): boolean {
+  const slot = hooks.loadSlot?.(index) ?? null;
+  if (!slot) return false;
+  resetGameState(state);
+  deserializeGameState(slot.gameState, state);
+  state.battleResume = slot.battle ?? null;
+  state.townResume = slot.town ?? null;
+  return true;
+}
+
+/**
+ * 게임 중 「불러오기」(LoadGameSignal): 고른 세이브로 이어 간다. 그 사이 슬롯을 읽을 수 없게 됐으면 되돌아갈 게임이 없으므로 시작 메뉴로 간다.
+ * @returns false = 시작 메뉴에서 「게임 종료」를 골랐다.
+ */
+async function loadInGame(renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks, index: number): Promise<boolean> {
+  if (applySlot(state, hooks, index)) return true;
+  if (await startMenuFlow(renderer, state, hooks)) return true;
+  hooks.onHalt?.('게임 종료(시작 메뉴)');
+  hooks.onQuit?.();
+  return false;
 }
 
 /**
@@ -165,6 +183,10 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
       try {
         await runFile(bytes, { state, renderer, debug: hooks }, name);
       } catch (err) {
+        if (err instanceof LoadGameSignal) {
+          if (await loadInGame(renderer, state, hooks, err.slot)) continue;
+          return;
+        }
         if (err instanceof GameEndSignal) {
           await renderer.showEnding(err.n);
           hooks.onHalt?.(`게임 종료(엔딩 ${err.n})`);
@@ -204,6 +226,10 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
       } catch (err) {
         state.battleOutcome = null;
         state.battle = null;
+        if (err instanceof LoadGameSignal) {
+          if (await loadInGame(renderer, state, hooks, err.slot)) continue;
+          return;
+        }
         if (err instanceof GameEndSignal) {
           await renderer.showEnding(err.n);
           hooks.onHalt?.(`게임 종료(엔딩 ${err.n})`);

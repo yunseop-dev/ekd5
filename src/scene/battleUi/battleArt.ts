@@ -40,6 +40,16 @@ export class BattleArt {
     this.files = files;
   }
 
+  /** MARK.E5 원본 바이트(지형 가림·나룻배 unitCover.ts). */
+  markBytes(): Uint8Array | null {
+    return this.mark ?? null;
+  }
+
+  /** 나룻배 48×48(MARK.E5 off, 0 = 투명). */
+  boat(off: number): Texture | null {
+    return this.markCell(off);
+  }
+
   private async tryRead(name: string): Promise<Uint8Array | null> {
     try {
       return await this.files.read(name);

@@ -80,6 +80,8 @@ export interface ItemRow {
   enabled: boolean;
   /** 「장비」 칸이 있는 목록에서 고른 장수가 장비할 수 있는가(×면 false). */
   equipOk?: boolean;
+  /** 창고가 가득 차 아직 넣지 못한 새 장비(매각 창 맨 윗줄). */
+  unstored?: boolean;
 }
 
 /** 목록 머리 클릭 정렬의 비교 함수(listView·shopListView 의 compare). */
@@ -233,9 +235,7 @@ export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
   if (tab === 0) {
     const cols = LIST_COLUMNS.sellWeapons;
     return bagEquipCopies(state).map(({ itemId, level, exp }) => {
-      const item = state.items[itemId]!;
-      const kind = itemKind(item);
-      const sell = sellPrice(item, kind === 'weapon' || kind === 'armor' ? level : 0);
+      const sell = sellPrice(state.items[itemId]!, hasLevel(state, itemId) ? level : 0);
       return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { sell, exp }), enabled: sell !== null };
     });
   }
@@ -247,6 +247,18 @@ export function sellRows(state: GameState, tab: 0 | 1): ItemRow[] {
       const sell = sellPrice(state.items[id]!, 0);
       return { itemId: id, level: 1, cells: cellsFor(state, cols, id, 1, { sell }), enabled: sell !== null };
     });
+}
+
+function hasLevel(state: GameState, itemId: number): boolean {
+  const kind = itemKind(state.items[itemId]!);
+  return kind === 'weapon' || kind === 'armor';
+}
+
+/** 창고가 가득 찼을 때의 매각 창(`0x471263`): 아직 넣지 못한 새 장비 한 줄. 목록 맨 위에 놓인다. */
+export function unstoredSellRow(state: GameState, copy: { itemId: number; level: number; exp: number }): ItemRow {
+  const { itemId, level, exp } = copy;
+  const sell = sellPrice(state.items[itemId]!, hasLevel(state, itemId) ? level : 0);
+  return { itemId, level, exp, cells: cellsFor(state, LIST_COLUMNS.sellWeapons, itemId, level, { sell, exp }), enabled: sell !== null, unstored: true };
 }
 
 /** 장비 화면의 창고 일람(무기·방어구·보조구 사본). 「장비」 칸 = 이 장수가 장비할 수 있는가(○/×). */

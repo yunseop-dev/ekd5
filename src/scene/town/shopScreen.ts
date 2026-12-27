@@ -4,19 +4,20 @@
 // 구입: 목록 줄에 마우스를 올리면(줄 전체 파란 띠) 오른쪽에 그 상품을 장비했을 때의 능력치 차이를 보이고(`0x46a3bb`), 한 번 누르면
 // 상인(담당 장수) 말풍선 + 수치 입력(도구, 수량에 따라 문구가 바뀜)·확인 상자(장비) → 「구입」 한 번으로 거래(`0x46a4e0`~`0x46a6f9`).
 // 매각: 한 번 누르면 상인 말풍선 + 확인 상자(장비 `0x46d030`)·수치 입력(도구 `0x46d4e7`) → 거래. Lv 3 일반 장비를 팔면 열매를 덤으로 받는다(`0x40d989`).
-import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
-import { MAX_TOOL_COUNT, bagCount, buyItem, effectiveEquip, sellItem } from '../../town/inventory.js';
+import { Container, Graphics } from 'pixi.js';
+import { MAX_TOOL_COUNT, bagCount, buyItem, effectiveEquip, sellItem, sellUnstored, storageFullFor } from '../../town/inventory.js';
 import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice } from '../../town/items.js';
 import { personClassId } from '../../town/inventory.js';
 import { buyConfirmText, buyUnitPriceText, sellConfirmText, sellGiftText, sellQuantityText, shopKeepers, topicParticle } from '../../town/shop.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
-import { COLUMNS, type ColumnKind, type ItemRow, LIST_COLUMNS, buyRows, itemRowColors, itemRowCompare, sellRows } from '../../town/shopModel.js';
+import { COLUMNS, type ColumnKind, type ItemRow, LIST_COLUMNS, buyRows, itemRowColors, itemRowCompare, sellRows, unstoredSellRow } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
-import { shopPersonPanel } from './shopPersonPanel.js';
-import { iconTabs, merchantBalloon, merchantConfirmBox, merchantQuantityBox } from './shopWidgets.js';
-import { C, TITLE_H, alertBox, button, dx, dy, groupBox, label, listView, makeWindow, sunken, tabs, type ListRow, type ListView } from './winKit.js';
+import type { DialogFocus } from './dialogFocus.js';
+import { type ShopPersonPanel, shopPersonPanel } from './shopPersonPanel.js';
+import { EQUIP_FULL_TEXT, iconTabs, merchantBalloon, merchantConfirmBox, merchantQuantityBox, merchantSay } from './shopWidgets.js';
+import { C, TITLE_H, alertBox, button, dx, dy, groupBox, label, listView, makeWindow, sunken, tabs, type ListRow, type ListView, type Tabs } from './winKit.js';
 
 /** 상점 탭 이름(문자열 표 0x48fcc8 / 0x48fce0: "무기상", "도구상") [확인]. */
 export const SHOP_TAB_TITLES = ['무기상', '도구상'];
@@ -29,21 +30,6 @@ function toListRows(host: TownScreenHost, cols: readonly ColumnKind[], rows: Ite
     enabled: r.enabled,
     data: r,
   }));
-}
-
-/** 말풍선만 띄우고 아무 곳이나 누를 때까지 기다린다(`0x46fa12` 종류 0). */
-function nextClick(stage: Container): Promise<void> {
-  return new Promise((resolve) => {
-    const veil = new Container();
-    veil.eventMode = 'static';
-    veil.hitArea = new Rectangle(0, 0, 640, 480);
-    veil.on('pointertap', (e: FederatedPointerEvent) => {
-      e.stopPropagation();
-      veil.destroy();
-      resolve();
-    });
-    stage.addChild(veil);
-  });
 }
 
 /** 오른쪽 단추 = 아이템 정보(`0x4696ed`). */
@@ -103,16 +89,20 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
     win.body.addChild(sunken(new Graphics(), dx(245), dy(1), 2, dy(225)));
 
     let list: ListView<ItemRow> | null = null;
+    let tabBar: Pick<Tabs, 'setActive' | 'focus'> | null = null;
+    let person: ShopPersonPanel | null = null;
+    let focus: DialogFocus | null = null;
     const buyListRows = (): ListRow<ItemRow>[] => toListRows(host, tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools, buyRows(state, tab, roster[personIdx]!));
     const buildList = (): void => {
       for (const c of left.removeChildren()) c.destroy({ children: true });
       const icons = [host.commandIcon?.(0) ?? null, host.commandIcon?.(2) ?? null];
-      iconTabs(left, dx(5), dy(11), dx(233), dy(192), SHOP_TAB_TITLES, icons, (i) => {
+      tabBar = iconTabs(left, dx(5), dy(11), dx(233), dy(192), SHOP_TAB_TITLES, icons, (i) => {
         tab = i as 0 | 1;
         previewItem = null;
         buildList();
         drawRight();
-      }).setActive(tab);
+      });
+      tabBar.setActive(tab);
       const cols = (tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools).map((k) => COLUMNS[k]);
       // 무기상 목록 1457 은 229 DLU. 도구상 목록 1003 은 리소스상 189 DLU 지만 원작 화면(20s·1633s)에서는 무기상과 같은 폭으로
       // 이름·효능·효과·재고·가격 5칸이 가로 스크롤 없이 다 보인다(D-S5/B09) — 같은 폭(229)으로 그린다 [확인: 영상, 크기 조정 코드 미확인].
@@ -139,7 +129,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       const sheet = personSheet(state, pid);
       // 미리보기(장비 뒤 차이)는 무기상 탭에서만 — 도구상 탭은 장수 칸 전체가 꺼진다(D-S6).
       const pe = tab === 0 && previewItem !== null ? previewEquip(host, pid, previewItem) : null;
-      shopPersonPanel(host, right, win.body, {
+      person = shopPersonPanel(host, right, win.body, {
         roster: rosterItems,
         index: personIdx,
         sheet,
@@ -152,6 +142,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
           drawRight();
         },
       });
+      focus?.refresh();
     };
 
     const refresh = (): void => {
@@ -202,6 +193,11 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
           const r = buyItem(state, row.itemId, n);
           if (!r.ok) await alertBox(host.stage, '구입', r.reason ?? '구입할 수 없습니다.');
         } else {
+          // 창고가 가득이면 값을 묻기 전에 창고 담당 장수가 알린다(`0x46a516`~`0x46a55e`).
+          if (storageFullFor(state, row.itemId)) {
+            await merchantSay(host, shopKeepers(state.shops, state.scenarioN)?.storekeeper ?? 0, by, EQUIP_FULL_TEXT);
+            return;
+          }
           // 무기·방어구·보조구: 상인 말풍선 「%s%s 금 %d 입니다.\n구입해도 좋습니까?」(0x48fdb8) + 확인 상자(346) 「구입」 [확인: 코드 `0x46a5c6`~`0x46a60e`].
           const balloon = merchantBalloon(host.stage, host, merchant, bx, by, buyConfirmText(item.name, price, null));
           let ok: boolean;
@@ -223,16 +219,41 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
     buildList();
     drawGold();
     drawRight();
-    button(win.body, dx(197), dy(209), dx(41), dy(15), '종료', () => close());
+    const quit = button(win.body, dx(197), dy(209), dx(41), dy(15), '종료', () => close());
+    focus = win.setFocus(() => [quit.focus('quit'), list!.focus('list', 1), tabBar!.focus('tab', 1), person!.combo.focus('person', 1), person!.back.focus('back', 2), person!.next.focus('next', 2)]);
   });
 }
 
 export function openSellScreen(host: TownScreenHost): Promise<void> {
+  return sellWindow(host, null).then(() => undefined);
+}
+
+/**
+ * 창고 200칸이 가득 찬 채 새 장비를 얻었을 때의 매각 창(`0x471136`, 초기화 `0x471263`): 새 장비가 목록 맨 위에 끼고, 탭과 「종료」·닫기가 꺼져 있어
+ * 하나를 팔아야 닫힌다. 돌려주는 값 = 새 장비를 팔았는가(그러면 창고에 넣지 않는다, `0x471214`).
+ */
+export function openForcedSellScreen(host: TownScreenHost, unstored: UnstoredCopy): Promise<boolean> {
+  return sellWindow(host, unstored);
+}
+
+/** 창 앞의 안내(`0x40dc0a`). */
+export const STORAGE_FULL_TEXT = '창고가 꽉 차 있습니다.\n장비품을 하나 매각해 주십시오.';
+
+export interface UnstoredCopy {
+  itemId: number;
+  level: number;
+  exp: number;
+}
+
+function sellWindow(host: TownScreenHost, unstored: UnstoredCopy | null): Promise<boolean> {
   return new Promise((resolve) => {
     const state = host.state;
-    const close = (): void => {
+    const finish = (soldNew: boolean): void => {
       win.destroy();
-      resolve();
+      resolve(soldNew);
+    };
+    const close = (): void => {
+      if (!unstored) finish(false);
     };
     const win = makeWindow(host.stage, '매각', 313, 227, 640, 480, { enter: close, escape: close });
     let tab: 0 | 1 = 0;
@@ -242,14 +263,19 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
     const goldLayer = new Container();
     win.body.addChild(goldLayer);
     let list: ReturnType<typeof listView<ItemRow>> | null = null;
-    const sellListRows = (): ListRow<ItemRow>[] => toListRows(host, tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools, sellRows(state, tab));
+    let tabBar: Tabs | null = null;
+    let focus: DialogFocus | null = null;
+    const sellListRows = (): ListRow<ItemRow>[] => toListRows(host, tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools, unstored ? [unstoredSellRow(state, unstored), ...sellRows(state, 0)] : sellRows(state, tab));
 
     const buildList = (): void => {
       for (const c of left.removeChildren()) c.destroy({ children: true });
-      tabs(left, dx(5), dy(11), dx(302), dy(192), SHOP_TAB_TITLES, (i) => {
+      tabBar = tabs(left, dx(5), dy(11), dx(302), dy(192), SHOP_TAB_TITLES, (i) => {
         tab = i as 0 | 1;
         buildList();
-      }).setActive(tab);
+        focus?.refresh();
+      });
+      tabBar.setActive(tab);
+      if (unstored) tabBar.view.eventMode = 'none';
       const cols = (tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools).map((k) => COLUMNS[k]);
       // 무기 목록 1457 은 298 DLU, 도구 목록 1003 은 188 DLU 폭 [확인].
       list = listView<ItemRow>(left, dx(7), dy(26), dx(tab === 0 ? 298 : 188), dy(175), cols, {
@@ -271,6 +297,7 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
     let busy = false;
     const doSell = async (row: ItemRow): Promise<void> => {
       if (busy) return;
+      let sold = false;
       const item = state.items[row.itemId];
       if (!item) return;
       const kind = itemKind(item);
@@ -304,26 +331,28 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
             balloon.destroy();
           }
         }
-        const r = sellItem(state, row.itemId, qty, row.level, row.exp);
+        const r = row.unstored ? sellUnstored(state, row.itemId, row.level) : sellItem(state, row.itemId, qty, row.level, row.exp);
+        sold = r.ok;
         if (!r.ok) await alertBox(host.stage, '매각', r.reason ?? '매각할 수 없습니다.');
         else if (r.gift !== undefined) {
           drawGold();
           const gift = state.items[r.gift];
-          const balloon = merchantBalloon(host.stage, host, merchant, 16, by, sellGiftText(item.name, row.level, gift?.name ?? ''));
-          try {
-            await nextClick(host.stage);
-          } finally {
-            balloon.destroy();
-          }
+          await merchantSay(host, merchant, by, sellGiftText(item.name, row.level, gift?.name ?? ''));
         }
       } finally {
         busy = false;
       }
-      refresh();
+      if (unstored && sold) finish(!!row.unstored);
+      else {
+        refresh();
+        if (sold) focus?.focus('list'); // 목록을 다시 채우고 초점을 준다(`0x46d43e`)
+      }
     };
 
     buildList();
     drawGold();
-    button(win.body, dx(257), dy(209), dx(50), dy(15), '종료', close);
+    const quit = button(win.body, dx(257), dy(209), dx(50), dy(15), '종료', close);
+    quit.setEnabled(!unstored);
+    focus = win.setFocus(() => [quit.focus('quit'), list!.focus('list', 1), tabBar!.focus('tab', 1)]);
   });
 }

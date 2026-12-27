@@ -9,11 +9,11 @@
 import { UnitStatus } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
-import { grantItem } from '../town/inventory.js';
 import { itemGetStoredCopy } from '../town/shop.js';
 import { execBattleFxOp } from './battleFx.js';
 import { itemGetCaption } from './josa.js';
 import type { GameState } from './state.js';
+import { storeItem } from './storeItem.js';
 import { resolveUnitRef } from './unitRefs.js';
 
 const NONE = 0xffff;
@@ -45,7 +45,7 @@ export async function presentBattleItemGet(state: GameState, r: SceneRenderer, a
   await r.showMessage(name ? itemGetCaption(name) : '아이템을 손에 넣었습니다!', { strip: true });
   // 레벨(태그73, 0 이면 동료 기준 레벨로 자동 `0x4168cb`) → 상한이면 경험치 0xFF(`0x45bc5c`~`0x45bd21`). town/shop.ts itemGetStoredCopy.
   const copy = item ? itemGetStoredCopy(item, state.partyBaseLevel(), val(args[1]) === NONE ? 0 : val(args[1])) : { level: 1, exp: 0 };
-  grantItem(state, itemId, 1, copy.level, copy.exp);
+  await storeItem(state, r, itemId, copy.level, copy.exp);
   // 되돌림은 `0x441e2a` 다시 그리기뿐(화면 맞춤 없음) — UNIT_ANIM 0 그림만.
   if (restore && u && u.status === UnitStatus.OnMap) await r.battleUnitAnim(u.slot, 0);
 }

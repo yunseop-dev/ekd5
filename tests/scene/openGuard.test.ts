@@ -66,9 +66,13 @@ describe('button + openGuard', () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
-  it('accepts 가 없는 보통 단추는 전과 같이 뗌만으로 실행한다', () => {
+  it('accepts 가 없는 보통 단추도 이 단추에서 시작한 누름만 받는다(대사를 넘긴 누름의 뗌이 떨어져도 실행하지 않는다)', () => {
     const onClick = vi.fn();
-    fire(button(new Container(), 0, 0, 72, 22, '종료', onClick).view, 'pointerup');
+    const { view } = button(new Container(), 0, 0, 72, 22, '종료', onClick);
+    fire(view, 'pointerup');
+    expect(onClick).not.toHaveBeenCalled();
+    fire(view, 'pointerdown');
+    fire(view, 'pointerup');
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 });

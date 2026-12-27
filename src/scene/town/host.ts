@@ -16,8 +16,8 @@ export interface TownScreenHost {
   unitTexture(personId: number): Promise<Texture | null>;
   /** 전역 팔레트(PMPALET.E5 0번) 색(0xRRGGBB). */
   paletteColor(index: number): number | null;
-  /** 출진 창 바탕(blue = 파란 돌 무늬, tile = 출진장수 칸 하늘색 타일). 없으면 단색으로 그린다. */
-  pattern?(kind: 'blue' | 'tile'): Texture | null;
+  /** 출진 창 그림(U_SELECT.E5): 0 빈 칸·1 채워야 할 칸·2 강제 칸, 3 격자 바탕, 4 출진장수 바탕. 없으면 단색으로 그린다. */
+  sortieArt?(index: number): Texture | null;
   /** CMDICON.DLL 16×16 그림(0 공격 칼·1 책략·2 도구 콩·3 대기). 구입·매각 탭 머리 아이콘(이미지 목록 0x49d594, 탭 iImage 0·2). */
   commandIcon?(index: number): Texture | null;
   /** 대사창 그림(MARK.E5 조각)과 지금 팔레트 — 상인 말풍선(448×96 대사창)을 같은 그림으로 그릴 때. 없으면 단색으로. */

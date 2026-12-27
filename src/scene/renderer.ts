@@ -295,6 +295,11 @@ export interface SceneRenderer {
   battleVictory?(gold: number, loot: string[], final: boolean): Promise<void>;
   /** 이긴 전투 파일이 끝난 뒤 「여기서 저장하겠습니까?」(`0x450da1`). 예면 저장 창을 연다. 선택 구현. */
   battleSavePrompt?(): Promise<void>;
+  /**
+   * 창고 200칸이 가득 찼는데 장비를 얻었을 때(`0x40dc0a` → `0x431c4c(0, …)` + 창 329 `0x471136`): 안내 상자 뒤 하나를 팔게 한다.
+   * 돌려주는 값 = 새 장비를 팔았는가. 선택 구현(없으면 한도를 넘겨 넣는다).
+   */
+  sellForFullStorage?(copy: { itemId: number; level: number; exp: number }): Promise<boolean>;
   /** 전투 중 저장을 불러왔을 때 화면 쪽 상태(스크롤·띠·BGM 등)를 되돌린다(beginBattle·sceneSetup(3) 뒤). 선택 구현. */
   restoreBattleView?(view: BattleViewState): void;
   /** 마을 저장을 불러왔을 때 배경·인물·라벨·BGM 을 되돌린다. 선택 구현. */

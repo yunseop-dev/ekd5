@@ -1,7 +1,7 @@
 // 전투 맵 UI(S_01 영상 대조 D-B3·D-B6·D-B8·D-B9) 순수 로직.
 import { describe, expect, it } from 'vitest';
 import { RANGE_COLOR, checkerRgba, rangeColorIndex } from '../../src/scene/battleUi/rangeTint.js';
-import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, greyIconRgba, sidePopupPosition, terrainPopupContent } from '../../src/scene/battleUi/terrainPopup.js';
+import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, greyIconRgba, terrainPopupContent, terrainPopupPosition } from '../../src/scene/battleUi/terrainPopup.js';
 import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from '../../src/scene/battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../src/scene/battleUi/itemList.js';
 import { POPUP_H, POPUP_W, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
@@ -46,12 +46,17 @@ describe('terrainPopup (지형 창 0x45774d)', () => {
     expect(terrainPopupContent(4).icons.filter((i) => i.allowed).map((i) => i.element)).toEqual(['earth', 'wind']);
     expect(terrainPopupContent(9).icons.filter((i) => i.allowed).map((i) => i.element)).toEqual(['water', 'wind']);
   });
-  it('자리: 칸이 왼쪽 절반이면 오른쪽, 아래 끝 맞춤(154s 칸 x≈239 → 오른쪽)', () => {
-    const p = sidePopupPosition({ x: 239, y: 340 }, TERRAIN_POPUP_W, TERRAIN_POPUP_H, view);
-    expect(p).toEqual({ x: 239 + 48 + 2, y: 340 + 48 - TERRAIN_POPUP_H });
-    const q = sidePopupPosition({ x: 500, y: 60 }, TERRAIN_POPUP_W, TERRAIN_POPUP_H, view);
-    expect(q.x).toBe(500 - TERRAIN_POPUP_W - 2);
-    expect(q.y).toBe(56);
+  it('자리(0x45788e~0x457901): 6째 칸부터 왼쪽 3칸, 6째 줄부터 한 칸 위', () => {
+    const at = (cx: number, cy: number) => terrainPopupPosition({ x: cx * 48, y: 56 + cy * 48 }, view);
+    expect(at(5, 5)).toEqual({ x: 6 * 48, y: 56 + 5 * 48 });
+    expect(at(6, 6)).toEqual({ x: 3 * 48, y: 56 + 5 * 48 });
+    expect([TERRAIN_POPUP_W, TERRAIN_POPUP_H]).toEqual([144, 96]);
+  });
+  it('둘째 줄: 18~22 회복있음, 0x457c1a 표의 지형 이동 불가', () => {
+    const note = (t: number): string => terrainPopupContent(t).note;
+    expect([18, 19, 20, 21, 22].map(note)).toEqual(Array(5).fill('회복있음'));
+    expect([5, 6, 11, 12, 14, 15, 17, 25, 29].map(note)).toEqual(Array(9).fill('이동 불가'));
+    expect([0, 4, 7, 10, 13, 16, 23, 24].map(note)).toEqual(Array(8).fill(''));
   });
   it('회색 아이콘: 투명 점은 그대로, 색은 회색', () => {
     const out = greyIconRgba(new Uint8Array([255, 0, 0, 255, 10, 20, 30, 0]));

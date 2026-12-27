@@ -139,6 +139,12 @@ export function equipSlotsUsed(state: GameState): number {
   return n;
 }
 
+/** 이 아이템 하나를 넣을 빈 칸이 없는가(`0x40dc0a` — 소모품은 칸을 쓰지 않는다). */
+export function storageFullFor(state: GameState, itemId: number): boolean {
+  const item = state.items[itemId];
+  return !!item && itemKind(item) !== 'consumable' && equipSlotsUsed(state) >= MAX_EQUIP_SLOTS;
+}
+
 /**
  * 구입(대화상자 327, 프로시저 `0x463cf8` mode 0): 지금 장의 상점 재고(town/shop.ts)에 있어야 하고, 금이 가격×100×개수
  * 이상이어야 한다. 소모품은 99개, 장비는 창고 200칸 상한. 상점 표가 로드되지 않았으면(테스트 등) 재고 검사는 건너뛴다.
@@ -170,8 +176,22 @@ export function sellItem(state: GameState, itemId: number, qty = 1, level = 1, e
   const price = sellPrice(item, lv);
   if (price === null) return fail('비매품');
   if (!takeItem(state, itemId, qty, level, exp)) return fail('보유하지 않은 아이템');
-  state.gold = Math.min(999999, state.gold + price * qty);
-  const gift = sellGift(item, lv);
+  return payForSale(state, itemId, price * qty, lv);
+}
+
+/** 아직 창고에 넣지 않은 장비(창고가 가득 찼을 때 새로 얻은 것, 창 329 의 칸 번호 200)를 바로 판다. 값·덤은 창고 매각과 같다. */
+export function sellUnstored(state: GameState, itemId: number, level: number): ShopResult {
+  const item = state.items[itemId];
+  if (!item) return fail('없는 아이템');
+  const kind = itemKind(item);
+  const lv = kind === 'weapon' || kind === 'armor' ? level : 0;
+  const price = sellPrice(item, lv);
+  return price === null ? fail('비매품') : payForSale(state, itemId, price, lv);
+}
+
+function payForSale(state: GameState, itemId: number, gold: number, lv: number): ShopResult {
+  state.gold = Math.min(999999, state.gold + gold);
+  const gift = sellGift(state.items[itemId]!, lv);
   if (gift === null || !state.items[gift]) return ok;
   grantItem(state, gift, 1);
   return { ok: true, gift };

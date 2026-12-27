@@ -7,7 +7,7 @@ import { type PersonSheet, SHEET_STATS } from '../../town/personSheet.js';
 import type { TownScreenHost } from './host.js';
 import { equipEffectLines } from './personPanel.js';
 import { type NameClassItem, nameClassCombo } from './shopWidgets.js';
-import { C, button, dx, dy, label, sunken } from './winKit.js';
+import { type Button, type Combo, C, button, dx, dy, label, sunken } from './winKit.js';
 
 /** 능력치 줄(라벨 1459~1466 y, 값 칸 1173…/차이 칸 1016… y). 라벨은 칸보다 2 DLU 아래(공격력부터) [확인: 327]. */
 const STAT_ROWS: { labelY: number; boxY: number }[] = [
@@ -46,14 +46,22 @@ export function diffText(d: number): string {
   return d > 0 ? `+${d}` : String(d);
 }
 
-export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay: Container, o: ShopPersonPanelOpts): Container {
+/** 키보드 초점을 받는 컨트롤들. */
+export interface ShopPersonPanel {
+  combo: Pick<Combo, 'focus'>;
+  back: Button;
+  next: Button;
+}
+
+export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay: Container, o: ShopPersonPanelOpts): ShopPersonPanel {
   const c = new Container();
   parent.addChild(c);
   const on = o.enabled;
   const fg = on ? C.text : C.disabled;
   const { sheet } = o;
 
-  nameClassCombo(c, overlay, dx(251), dy(5), dx(95), o.roster, o.index, o.onPerson).setEnabled(on);
+  const combo = nameClassCombo(c, overlay, dx(251), dy(5), dx(95), o.roster, o.index, o.onPerson);
+  combo.setEnabled(on);
   c.addChild(label('Lv', dx(351), dy(7), { color: fg }), label(String(sheet.level), dx(363), dy(7), { align: 'right', w: dx(9), color: fg }));
 
   // 얼굴 칸(1076): 켜져 있으면 검정 바탕 + 얼굴, 꺼지면 무늬 바탕 그대로 빈 칸.
@@ -137,5 +145,5 @@ export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay
   const next = button(c, dx(290), dy(209), dx(40), dy(14), '다음', () => o.onPerson(o.index + 1));
   back.setEnabled(on && o.index > 0);
   next.setEnabled(on && o.index < n - 1);
-  return c;
+  return { combo, back, next };
 }

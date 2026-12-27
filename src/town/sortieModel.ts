@@ -204,7 +204,7 @@ export function initialSortieOrder(state: GameState, roster: SortieRoster, st: S
   return order;
 }
 
-/** 칸 글자색(`0x45f040`~`0x45f0ab`): 선택+강제 0x28, 선택 0x1f, 미선택 0x3a(팔레트 번호) [확인: 번호, 실제 색은 추정]. */
+/** 칸 「Lv.」 글자 테두리색(글자는 흰색 0x12, `0x45f040`~`0x45f0ab`): 선택+강제 0x28, 선택 0x1f, 미선택 0x3a(팔레트 번호) [확인: 번호, 실제 색은 추정]. */
 export function sortieTextColor(roster: SortieRoster, selected: readonly number[], personId: number): 'forced' | 'selected' | 'normal' {
   if (!selected.includes(personId)) return 'normal';
   return roster.candidates.indexOf(personId) < roster.forcedCount ? 'forced' : 'selected';
