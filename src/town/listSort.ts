@@ -1,7 +1,7 @@
 // 목록(SysListView32) 머리 클릭 정렬. 목록 클래스 공용 `0x466df3`(LVN_COLUMNCLICK → LVM_SORTITEMS, 비교 `0x46f031`)이라
 // 책략 창(282)·도구 창(242)·구입·매각·장비 창고 일람이 모두 같은 규칙을 쓴다 [확인]. 열마다의 비교 함수만 목록 클래스별로 다르다
 // (책략 `0x46737d`, 아이템 `0x469171`).
-import { itemPowerAtLevel } from '../battle/items.js';
+import { isUniqueType, itemPowerAtLevel } from '../battle/items.js';
 import type { Item } from '../data/master.js';
 import { itemKind, sellPrice } from './items.js';
 
@@ -37,11 +37,13 @@ export interface SortableItem {
   stock?: number;
   /** 「총수」 = 창고 + 장비 중. */
   total?: number;
+  /** 「소유자」 = 장비한 장수 번호. 창고에 있으면 −1. */
+  owner?: number;
 }
 
 /**
  * 아이템 목록 비교(`0x469171`, 점프표 `0x46960e`) [확인]: 이름 = 번호, 속성·효능 = 종류 바이트(+0x11), 가격·판매가 = 작은 값부터.
- * Lv·Exp·효과·재고·총수·장비 = **큰 값부터**(처음 누를 때). 보조구·소모품의 Lv·Exp 는 −1, 비매품 판매가는 0xffff 로 친다.
+ * 소유자 = 장수 번호 작은 것부터(창고 −1 이 맨 앞). Lv·Exp·효과·재고·총수·장비·특수효과 = **큰 값부터**(처음 누를 때). 보조구·소모품의 Lv·Exp 는 −1, 비매품 판매가는 0xffff 로 친다.
  */
 export function compareItems(kind: string, items: readonly Item[], a: SortableItem, b: SortableItem): number {
   const ia = items[a.itemId]!;
@@ -70,7 +72,22 @@ export function compareItems(kind: string, items: readonly Item[], a: SortableIt
       return (b.total ?? 0) - (a.total ?? 0);
     case 'equip':
       return Number(b.equipOk ?? false) - Number(a.equipOk ?? false);
+    case 'special':
+      return Number(isUniqueType(ib.type)) - Number(isUniqueType(ia.type));
+    case 'owner':
+      return (a.owner ?? -1) - (b.owner ?? -1);
     default:
       return 0;
   }
+}
+
+/**
+ * 열 너비를 목록 폭에 맞춰 늘린다(`0x4660a3`): 타고난 너비 합이 목록보다 좁을 때만, 둘째 열부터 폭에 비례해(MulDiv, 반올림) 나누고 나머지는 첫 열이 갖는다.
+ */
+export function stretchColumns<T extends { width: number }>(columns: readonly T[], client: number): T[] {
+  const sum = columns.reduce((n, c) => n + c.width, 0);
+  if (sum >= client) return [...columns];
+  const widths = columns.map((c) => Math.round((c.width * client) / sum));
+  widths[0] = client - widths.slice(1).reduce((n, w) => n + w, 0);
+  return columns.map((c, i) => ({ ...c, width: widths[i]! }));
 }

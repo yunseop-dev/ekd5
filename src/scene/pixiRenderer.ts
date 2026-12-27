@@ -2,14 +2,14 @@
 import { Application, BufferImageSource, Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import type { GameFiles } from '../data/fs.js';
 import { attackCells, attackEffectArea } from '../battle/attackRange.js';
-import { runAiPhase, resolveItemUse, resolveTacticCast, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
-import { type AttackResult, resolveAttack } from '../battle/combat.js';
+import { runAiPhase, itemUseReject, resolveItemUse, resolveTacticCast, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
+import { type AttackResult, attackCommand } from '../battle/combat.js';
 import { computeCombatStats, terrainEffect } from '../battle/combatStats.js';
 import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
-import { equipEffectValue, isBattleUsableItem, itemPowerAtLevel, statOf } from '../battle/items.js';
+import { resolveConsumable, equipEffectValue, isBattleUsableItem, itemPowerAtLevel, statOf } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, tacticCastReject, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
+import { MSG_RECALL_SELF, RECALL_TACTIC_ID, TacticEffect, mpCost, tacticCastReject, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
 import { PickMode, noPickCandidateMessage, pickCellsWithSelf, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
@@ -64,7 +64,7 @@ import { BattleFxView } from './battleFxView.js';
 import { GateView } from './gateView.js';
 import { type FxFrame, UnitPresenceView } from './unitPresenceView.js';
 import { DuelView } from './duelView.js';
-import { marchSe } from './duelPlan.js';
+import { isArcherClass, walkSe, walkTicks } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
 import { DialogSkin } from './dialogWindows.js';
 import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, choiceWindowPos, dialogInnerLayout, SpeakerSide, stripBannerLayout, talkIconPlacement, townDialogWindowY } from './dialogLayout.js';
@@ -86,7 +86,7 @@ import { attackDisplayStart, presentAttackExp, presentGrowth, presentStrikeResul
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
-import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
+import { poisonTintOn, scrollToCellCentered, strikeFrames } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TownViewState, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic, presentTacticCaster, tacticDisplayStart } from '../vm/tacticFx.js';
@@ -104,7 +104,7 @@ import { MinimapView } from './hud/minimapView.js';
 import { openGeneralListWindow, openItemListWindow, openSettingsWindow, openTreasureWindow, openVersionWindow, type WindowHost } from './hud/windows.js';
 import { generalInfoData, openGeneralInfo } from './battleUi/generalInfo.js';
 import { ACTION_MENU_H, ACTION_MENU_W, buildActionMenu, buildTableWindow, type MenuArt, type MenuChild, tacticEffectName } from './battleUi/menus.js';
-import { attackPreview } from './battleUi/preview.js';
+import { attackPreview, itemPreview, tacticPreview } from './battleUi/preview.js';
 import { popupContent, popupPosition, resultExpValues, type PopupContent } from './battleUi/unitPopup.js';
 import { UnitPopupView } from './battleUi/unitPopupView.js';
 import { BattleArt } from './battleUi/battleArt.js';
@@ -222,8 +222,8 @@ interface PlayerPhaseUi {
 /** 메시지 상자 아이콘(대화상자 339·340 의 「#137」). */
 const MESSAGE_ICON_ID = 137;
 
-/** 전투 걷기 한 걸음(칸의 1/4, 12px) 시간. 추정: 원작 이동 속도 미확인 — 칸당 약 120ms. */
-const BATTLE_WALK_STEP_MS = 30;
+/** 전투 걷기 한 틱(`0x4036a0(1)`). */
+const BATTLE_WALK_TICK_MS = 50;
 
 const fontFamily = ['Malgun Gothic', 'Gulim', 'sans-serif'];
 
@@ -1515,7 +1515,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private windowHost(): WindowHost {
-    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size) };
+    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), battle: this.battleSession };
   }
 
   /** 메뉴·툴바로 연 창(모달). 닫힐 때까지 다른 명령·맵 입력을 막는다. */
@@ -2624,6 +2624,13 @@ export class PixiRenderer implements SceneRenderer {
       this.showUnitPopup(u, { preview: attackPreview(s, a.slot, u.slot), attacker: a });
       return;
     }
+    // 책략·도구 대상 고르기도 같은 창이다(`0x456189` → `0x44261e`): 표시 칸 안에서 편이 맞는 유닛(아군 고르기면 자기 자신 포함)만.
+    const picks = ui.mode === 'tactic-target' ? tacticPicksAllies(s.getTactics()[ui.tacticId!]!) : ui.mode === 'item-target' ? true : null;
+    if (picks !== null && ui.slot !== null && ui.actionCells?.some((c) => c.x === u.x && c.y === u.y) && (isAllySide(u.slot) === isAllySide(ui.slot)) === picks) {
+      const a = s.units[ui.slot]!;
+      this.showUnitPopup(u, { preview: ui.mode === 'item-target' ? itemPreview(s, u.slot, ui.itemId!) : tacticPreview(s, a.slot, u.slot, ui.tacticId!), attacker: a });
+      return;
+    }
     this.showUnitPopup(u);
   }
 
@@ -3078,7 +3085,10 @@ export class PixiRenderer implements SceneRenderer {
         }
       }
       // 고른 대상 칸 지형이 안 맞으면(`0x422aba`) 원작은 띠 문구만 보이고 MP·행동을 쓰지 않은 채 책략 창으로 돌아간다(`0x43fd67`).
-      const reject = tactic && s.unitAt(cell.x, cell.y) ? tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y)) : null;
+      const picked = s.unitAt(cell.x, cell.y);
+      const reject = !tactic || !picked ? null
+        : ui.tacticId === RECALL_TACTIC_ID && picked.slot === ui.slot ? MSG_RECALL_SELF // 회귀는 자기 자신에게 못 쓴다(`0x422ecc`)
+          : tacticTargetTerrainReject(tactic.effectType, s.terrainAt(cell.x, cell.y));
       if (reject) {
         this.battleRangeGfx.clear();
         ui.tacticId = null;
@@ -3096,6 +3106,15 @@ export class PixiRenderer implements SceneRenderer {
       if (pick.kind === 'reject') {
         this.playSe(2, 1);
         void this.showTargetPickMessage(pick.message, 'item-target');
+        return;
+      }
+      // Item_CanUse(`0x41ea39`): 걸리면 띠 문구만 보이고 도구 창으로 돌아간다(`0x43feb8` → `0x43fdf9`).
+      const useReject = itemUseReject(s.getItems()[ui.itemId!]!, target!);
+      if (useReject) {
+        this.battleRangeGfx.clear();
+        ui.itemId = null;
+        ui.actionCells = null;
+        void this.showTargetPickMessage(useReject, 'item-list');
         return;
       }
       void this.performPlayerItem(ui.slot!, ui.itemId!, target!.slot);
@@ -3211,10 +3230,9 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
-   * 칸 경로를 따라 걷는 화면 연출(칸마다 4걸음 × 12px). 모델은 바꾸지 않는다.
-   * 이동음(결함 4, `0x441634`→`0x4414fb`): objdump 로 호출부를 보면 칸 하나를 걷는 공용 루틴(스텝 루프, 한도 0x30=48px =
-   * CELL_PX)이 그 루프가 끝난 뒤 지형 구분 없는 병과 계열표(`0x4414fb`, duelPlan.ts marchSe)로 딱 한 번 호출한다 —
-   * 칸마다 한 번(걸음 4번마다 한 번이 아니라), 지형은 보지 않는다(duel 일기토 자세 2·3 은 따로 `0x441634` 로 지형도 본다).
+   * 칸 경로를 따라 걷는 화면 연출(한 칸 이동 `0x444170`). 모델은 바꾸지 않는다. 한 칸의 틱 수는 병과와 「장수 이동 속도」 설정으로
+   * 정해지고(walkTicks), 그림은 칸의 앞 절반·뒤 절반에 하나씩((px − 1) / 24, `0x444687`), 효과음은 칸을 다 걸은 뒤 옮겨 간 칸의
+   * 지형까지 보고 한 번 울린다(`0x44473b`).
    */
   private async animateBattleWalk(slot: number, path: readonly { x: number; y: number }[]): Promise<void> {
     const v = this.battleUnitVisuals.get(slot);
@@ -3224,17 +3242,18 @@ export class PixiRenderer implements SceneRenderer {
       return;
     }
     const classId = this.battleViewSession?.units[slot]?.classId;
-    const seId = classId !== undefined ? marchSe(classId) : null;
-    let step = 0;
+    const ticks = walkTicks(classId ?? 3, getSettings().moveSpeed);
     for (let i = 1; i < path.length; i++) {
       const from = path[i - 1]!;
       const to = path[i]!;
       const dir = stepDirection(from.x, from.y, to.x, to.y) ?? 2;
-      if (seId !== null) this.playSe(seId, 1); // 추정: 원작은 칸을 다 걷고 나서 울리지만, 체감상 걷기 시작과 함께 울려도 차이가 없다.
-      for (let k = 1; k <= 4; k++) {
-        v.anim = { px: from.x * CELL_PX + ((to.x - from.x) * CELL_PX * k) / 4, py: from.y * CELL_PX + ((to.y - from.y) * CELL_PX * k) / 4, dir, step: step++ };
-        await sleep(BATTLE_WALK_STEP_MS);
+      for (let k = 1; k <= ticks; k++) {
+        const d = (CELL_PX * k) / ticks;
+        v.anim = { px: from.x * CELL_PX + (to.x - from.x) * d, py: from.y * CELL_PX + (to.y - from.y) * d, dir, step: Math.floor((d - 1) / 24) };
+        await sleep(BATTLE_WALK_TICK_MS);
       }
+      const se = classId !== undefined ? walkSe(classId, this.battleViewSession?.terrainAt(to.x, to.y) ?? null) : null;
+      if (se !== null) this.playSe(se, 1);
     }
     v.anim = null;
   }
@@ -3525,8 +3544,7 @@ export class PixiRenderer implements SceneRenderer {
     ui.mode = 'busy';
     this.clearBattleNotice();
     this.updateBattleHud();
-    const result = resolveAttack(s, attackerSlot, targetSlot, s.rng);
-    await this.playAttackResult(result);
+    await attackCommand(s, attackerSlot, targetSlot, s.rng, (r) => this.playAttackResult(r)); // 인도 공격(0x2E)이면 두 번
     ui.pendingWait = attackerSlot; // 페이즈 루프가 markActionDone + unitActionDone 을 처리하게 한다.
     this.updateBattleHud();
   }
@@ -3608,7 +3626,7 @@ export class PixiRenderer implements SceneRenderer {
     // 인수 연출의 돌기(UNIT_ANIM 11)는 새 병과로 바뀌기 전 모습이어야 하므로 이 공용 연출도 옛 병과 그림으로 그린다.
     if (res.classUpTo !== null) target.classId = fromClass;
     try {
-      await presentItemUse(this, s, userSlot, targetSlot, itemId, itemUseMeff({ clearAilments: res.clearedAilments }));
+      await presentItemUse(this, s, userSlot, targetSlot, itemId, itemUseMeff({ clearAilments: res.clearedAilments, statAptitudeIndex: resolveConsumable(s.getItems()[itemId]!).statAptitudeIndex }));
     } finally {
       if (res.classUpTo !== null) target.classId = res.classUpTo;
     }
@@ -3653,7 +3671,7 @@ export class PixiRenderer implements SceneRenderer {
       const dir = facingToward(attacker.x, attacker.y, target.x, target.y);
       if (dir !== null) s.setDir(result.attackerSlot, dir);
       await presentStrikeWindup(this.state, this, s, result.attackerSlot, strike);
-      await this.battleUnitAnim(result.attackerSlot, 6); // ATK 4장 휘두름(SE07)
+      await this.battleUnitFx({ kind: 'strikeSwing', slot: result.attackerSlot });
       const numbers: (Text | null)[] = [];
       if (strike.targetHpBefore <= 0) {
         // 이미 쓰러진 대상을 친 연속 공격 2타째(`0x40517d`): 대상은 그대로 서 있고 SE07 만 난다.
@@ -3690,7 +3708,7 @@ export class PixiRenderer implements SceneRenderer {
         if (n) numbers.push(this.drawCellNumber(u.x, u.y, n.value, n.mp));
         this.playSe(strikeReactionSe({ ...o, critical: strike.critical }), 1); // 소리는 첫 대상의 필살 여부(+0x604)를 따른다
       }
-      await sleep(180 / devTimeScale);
+      await sleep(8 * 50); // 17~24단계
       for (const n of numbers) n?.destroy();
       this.battleFx.clearOverride(result.attackerSlot);
       this.battleFx.clearOverride(result.targetSlot);
@@ -3875,7 +3893,7 @@ export class PixiRenderer implements SceneRenderer {
    * 잠깐 보여 준 뒤 넘긴다.
    */
   /**
-   * AI 페이즈(phase 2b): battleActions.runAiPhase 가 그 편 소속 AI 유닛을 슬롯 순서대로 계획·실행한다.
+   * AI 페이즈(phase 2b): battleActions.runAiPhase 가 그 편 소속 AI 유닛을 행동 순번대로 계획·실행한다.
    * 각 유닛 행동마다 이동 연출 → 공격 연출(공격이면) → controls.unitActionDone()(트리거 검사) 순서로 돈다.
    * battleAiFastForward(개발용 빨리 감기)가 켜져 있으면 유닛 사이 대기를 생략한다.
    */
@@ -4167,6 +4185,15 @@ export class PixiRenderer implements SceneRenderer {
 
   async battleUnitFx(step: UnitFxStep): Promise<void> {
     if (!this.battleViewVisible) return;
+    if (step.kind === 'strikeRaise' || step.kind === 'strikeHold' || step.kind === 'strikeSwing') {
+      const u = this.battleViewSession?.units[step.slot];
+      if (!u) return;
+      if (step.kind === 'strikeRaise') await sleep(2 * 50);
+      const part = step.kind === 'strikeRaise' ? 'raise' : step.kind === 'strikeHold' ? 'hold' : 'swing';
+      const frames = strikeFrames(part, u.dir, isArcherClass(u.classId), step.kind === 'strikeRaise' ? step.se : undefined);
+      await this.battleFx.playFrames(step.slot, spriteSet(unitGfx(u.personId, u.classId), u.faction), frames, battleUnitKey(u), (set, frame) => this.battleUnitTexture(set, frame));
+      return;
+    }
     await this.unitPresence.play(step);
   }
 

@@ -102,15 +102,18 @@ export function equipBonus(k: number, equip: Equipment): number {
 
 /**
  * Person_GetEquipEffectValue(code)(0x407ee2): 무기·방어구 고유 효과(코드 일치) 또는 보조구(종류==코드) 값.
+ * 칸 0→2 를 끝까지 돌며 덮어쓰므로 같은 효과가 둘이면 **나중 칸**(방어구 > 무기, 보조구가 맨 뒤) 값이 남는다
+ * (예: 의천검 15 + 가죽방패 10 → 10). 더하지 않는다.
  * 못 찾으면 null(호출부는 보통 0 또는 "없음"으로 취급 — hasEquipEffect 참고).
  */
 export function equipEffectValue(code: number, equip: Equipment): number | null {
+  let value: number | null = null;
   for (const slot of [equip.weapon, equip.armor]) {
     const it = slot?.item;
-    if (it && isUniqueType(it.type) && it.specialEffectCode === code) return it.specialEffectValue;
+    if (it && isUniqueType(it.type) && it.specialEffectCode === code) value = it.specialEffectValue;
   }
-  if (equip.accessory?.type === code) return equip.accessory.power;
-  return null;
+  if (equip.accessory?.type === code) value = equip.accessory.power;
+  return value;
 }
 
 /** Person_HasEquipEffect(code)(0x407df9). */
@@ -127,8 +130,8 @@ export const EquipEffect = {
   RegenWeaponExpPerTurn: 0x16,
   RegenArmorExpPerTurn: 0x17,
   ExpMultiplier: 0x1f,
-  ChargeMove: 0x21, // 돌격 이동(적토마) [미해결: AI 경로 쪽 사용처 0x439ef9 미추적]
-  RoughMove: 0x22, // 험로 이동(적로)
+  ChargeMove: 0x21, // 돌격 이동(적토마): ZOC 검사(`0x439ef9`)가 늘 거짓 — 이동 범위·AI 경로 모두
+  RoughMove: 0x22, // 험로 이동(적로): 지나갈 수 있는 칸 비용 1(`0x441930`)
   OnHitConfuse: 0x23,
   OnHitPoison: 0x24,
   OnHitImmobile: 0x25,
@@ -140,12 +143,12 @@ export const EquipEffect = {
   ThrustAreaEffect: 0x2b, // 찔러 공격: 공격 효과 범위(EFFAREA) = val
   NoCounter: 0x2c, // 무반격 공격
   CavalryBonus: 0x2d, // 기마 공격: 기병 대상 피해 +val%
-  LeadAttack: 0x2e, // 인도 공격 [미해결]
+  LeadAttack: 0x2e, // 인도 공격(방천화극): 첫 대상을 쓰러뜨리면 한 번 더 친다 — combat.ts followUpAttack
   FireTacticBonus: 0x2f, // 화계 책략 보조
   WindTacticBonus: 0x30, // "바람계" 책략 보조 — 코드상 종류 2(땅) 검사(§7 미해결 1)
   MpSave: 0x31, // MP 소비 / val
   ForbiddenTacticGate: 0x32, // 금주 가능(값 = 사신 책략 id)
-  TacticMimic: 0x33, // 책략 모방 [미해결]
+  TacticMimic: 0x33, // 책략 모방(둔갑천서): 이웃 유닛의 책략을 쓴다 — weather.ts learnedTacticIds
   TacticHitBonus: 0x34,
   PhysicalDefenseBonus: 0x35, // 상대 명중 -val
   TacticDefenseBonus: 0x36,
@@ -334,7 +337,7 @@ export interface ConsumableEffect {
   healAllHp?: boolean;
   healAllMp?: boolean;
   clearAilments?: number; // Ailment 비트마스크(0 = 없음, ~0 = 전 상태 해제)
-  statAptitudeIndex?: number; // 0x46~0x4A: 자질 k(0~4) +power(상한 50) [추정]
+  statAptitudeIndex?: number; // 0x46~0x4A: 자질 k(0~4) +power(상한 50)·능력치 +power·단계 상승(`0x41f687`)
   grantExp?: number; // 0x4B: +100 경험치
   classUp?: boolean; // 0x4C: 클래스 업 조건 충족 시
 }
@@ -362,11 +365,7 @@ export function resolveConsumable(item: Item): ConsumableEffect {
       return { clearAilments: 0x04 };
     case 0x45: // 만능약: 전 상태 해제
       return { clearAilments: 0x1e };
-    // 추정: 자질 인덱스는 formula-notes 0.3(공격·방어·정신·순발·사기 = aptitudes[0..4], 전투 공식으로 검증됨)과
-    // ekd5-analysis.md 3.4("자질 무력·지력·통솔·민첩·운 → 공격력·정신력·방어력·순발력·사기", 이름 대응만 [추정])을
-    // 합쳐서 역산했다: 무력→공격(0), 지력→정신(2), 통솔→방어(1), 민첩→순발(3), 운→사기(4).
-    // formula-notes §7 미해결 4번: 열매가 "자질"(영구치)과 "현재 능력치" 중 무엇을 올리는지 확정 못 함 — 여기선
-    // 표에 적힌 그대로 "자질 +위력(상한 50)"으로 자질(영구치)을 올린다고 본다.
+    // 능력 열매: 자질·지금 능력치·단계를 함께 올린다(`0x41f687`~`0x41f8fd`, battleActions.ts raiseAptitude).
     case 0x46:
       return { statAptitudeIndex: 0 }; // 무력의 열매 → 공격
     case 0x47:

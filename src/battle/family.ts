@@ -31,3 +31,8 @@ export function isMageFamily(family: number): boolean {
 export function isRangedFamily(family: number): boolean {
   return family === 2 || family === 4 || family === 5;
 }
+
+/** 기마 계열(0x4420cf): 군주·기병·궁기병·기마책사·서량기병·맹호대·선인 — AI 행동 순번(`0x44fad1`)과 걷기 속도(`0x44450c`)가 본다. */
+export function isMountedFamily(family: number): boolean {
+  return family === 0 || family === 3 || family === 4 || family === 11 || family === 13 || family === 17 || family === 20;
+}

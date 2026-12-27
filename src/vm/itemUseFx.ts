@@ -41,7 +41,11 @@ export async function presentItemUse(r: Fx, s: BattleSession, userSlot: number, 
   if (meff !== null && t && t.status === UnitStatus.OnMap) await r.battleEffect(meff, t.x, t.y);
 }
 
-/** 도구 처리기별 `0x41ecb2` 인자: 상태 회복(소모품 clearAilments)만 MEFF 0x2C, 그 밖(회복·MP·경험치·인수)은 0xFF. */
-export function itemUseMeff(eff: { clearAilments?: number }): number | null {
+/** 능력 열매의 MEFF: 공격·정신 0x22, 방어 0x23, 순발 0x24, 사기 0x25(색인 = 능력 0 공격·1 방어·2 정신·3 순발·4 사기). */
+const MEFF_ITEM_APTITUDE = [0x22, 0x23, 0x22, 0x24, 0x25] as const;
+
+/** 도구 처리기별 `0x41ecb2` 인자: 상태 회복(소모품 clearAilments)만 MEFF 0x2C, 능력 열매는 0x22~0x25(`0x41f6db` 등), 그 밖(회복·MP·경험치·인수)은 0xFF. */
+export function itemUseMeff(eff: { clearAilments?: number; statAptitudeIndex?: number }): number | null {
+  if (eff.statAptitudeIndex !== undefined) return MEFF_ITEM_APTITUDE[eff.statAptitudeIndex]!;
   return eff.clearAilments ? MEFF_ITEM_CURE : null;
 }

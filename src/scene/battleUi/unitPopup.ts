@@ -78,13 +78,13 @@ export function popupContent(
   };
 }
 
-/** 막대 칸 길이(px). 빨간 부분 = 예상 피해. */
-export function barSegments(cur: number, max: number, width: number, after?: number): { fill: number; damage: number } {
-  if (max <= 0) return { fill: 0, damage: 0 };
+/** 막대 칸 길이(px). 빨간 부분 = 예상 피해, 하늘색 부분 = 예상 회복(after > cur). */
+export function barSegments(cur: number, max: number, width: number, after?: number): { fill: number; damage: number; heal: number } {
+  if (max <= 0) return { fill: 0, damage: 0, heal: 0 };
   const f = Math.round((Math.max(0, Math.min(cur, max)) / max) * width);
-  if (after === undefined) return { fill: f, damage: 0 };
+  if (after === undefined) return { fill: f, damage: 0, heal: 0 };
   const a = Math.round((Math.max(0, Math.min(after, max)) / max) * width);
-  return { fill: a, damage: f - a };
+  return a >= f ? { fill: f, damage: 0, heal: a - f } : { fill: a, damage: f - a, heal: 0 };
 }
 
 /**

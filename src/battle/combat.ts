@@ -10,7 +10,7 @@ import { hasOwnCritLine } from './critLine.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { physAttackExp, physArmorExp, physWeaponExp, addExp } from './exp.js';
 import { familyOf, isRangedFamily } from './family.js';
-import { type Equipment, addItemExp, equipEffectValue, hasEquipEffect, healAmount, resolveConsumable } from './items.js';
+import { EquipEffect, type Equipment, addItemExp, equipEffectValue, hasEquipEffect, healAmount, resolveConsumable } from './items.js';
 import type { Rng } from './rng.js';
 import { Ailment, type BattleUnit, NO_PERSON, isAllySide } from './types.js';
 
@@ -535,4 +535,47 @@ export function addItemExpToUnit(unit: BattleUnit, slot: 'weapon' | 'armor', ite
 /** 공개 API: resolveAttack(session, attacker, target, rng) — 상태를 직접 바꾸고 결과를 돌려준다. */
 export function resolveAttack(session: BattleSession, attackerSlot: number, targetSlot: number, rng: Rng): AttackResult {
   return resolveAttackInternal(session, attackerSlot, targetSlot, rng, 0);
+}
+
+/**
+ * 인도 공격(장비 효과 0x2E, 방천화극)의 다음 대상. AI(`0x43cbeb` 의 `0x43cd53`~)와 플레이어 공격 명령(`0x43fbea` 의 `0x43fc9d`~)이
+ * 첫 공격이 끝난 뒤 같은 검사를 한다: 첫 대상의 HP 가 0 이고 공격자에게 0x2E 가 있으면 **지금 칸**의 공격 범위(`0x441a1f`)로 후보를
+ * 다시 모아(`0x438726`: 다른 편·HP > 0, attackCells 순서) **목록의 마지막 유닛**을 고른다. 없으면 null.
+ * 첫 대상이 아닌 유닛(범위 공격에 함께 맞은 유닛)이 쓰러졌거나, 반격으로 상대를 쓰러뜨린 경우는 검사하지 않는다.
+ */
+export function followUpTarget(session: BattleSession, first: AttackResult): number | null {
+  const attacker = session.units[first.attackerSlot];
+  const target = session.units[first.targetSlot];
+  const g = session.grid;
+  if (!attacker || !target || !g || target.hp > 0) return null;
+  const m = masterOf(session);
+  const equip = statsOf(attacker, m).equipment;
+  if (!hasEquipEffect(EquipEffect.LeadAttack, equip)) return null;
+  let last: number | null = null;
+  for (const c of attackCells(effectiveAttackPattern(attacker, m, equip), attacker.x, attacker.y, g.w, g.h)) {
+    const u = session.unitAt(c.x, c.y);
+    if (u && u.hp > 0 && isAllySide(u.slot) !== isAllySide(attacker.slot)) last = u.slot;
+  }
+  return last;
+}
+
+/**
+ * 공격 명령 하나(플레이어·AI 공용): 첫 공격 → 인도 공격이면 followUpTarget 을 **한 번만** 더 친다(둘째도 명중·필살·연속 공격·반격·
+ * 경험치가 모두 있는 완전한 Attack_Execute 이고, 거기서 또 쓰러뜨려도 셋째는 없다). onResult 는 공격마다 다음 공격을 계산하기 전에
+ * 부른다(연출이 모델 값을 되돌렸다 맞추므로 겹치면 안 된다). 행동 완료·트리거·퇴장은 호출부가 둘 다 끝난 뒤 한 번 처리한다.
+ */
+export async function attackCommand(
+  session: BattleSession,
+  attackerSlot: number,
+  targetSlot: number,
+  rng: Rng,
+  onResult: (result: AttackResult) => Promise<void> | void = () => {},
+): Promise<AttackResult[]> {
+  const first = resolveAttack(session, attackerSlot, targetSlot, rng);
+  await onResult(first);
+  const next = followUpTarget(session, first);
+  if (next === null) return [first];
+  const second = resolveAttack(session, attackerSlot, next, rng);
+  await onResult(second);
+  return [first, second];
 }

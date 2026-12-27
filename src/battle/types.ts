@@ -193,9 +193,6 @@ export interface BattleUnit {
   aiTargetPerson: number;
   aiTargetX: number;
   aiTargetY: number;
-  /** 장비 효과 플러그(phase 2에서 장비 표로 채움). 기본 꺼짐. */
-  chargeMove: boolean; // 0x21 돌격 이동(적토마): ZOC 무시
-  roughMove: boolean; // 0x22 험로 이동(적로): 통과 가능한 칸 비용 1
   /**
    * 장수 자질 5종(공격·방어·정신·순발·사기 Lv1 값, 불변, phase 2a 추가). Person.aptitudes 사본 —
    * 전투 중 레벨업으로 능력치가 바뀌어도 stats.ts unitGrowth() 로 그때그때 다시 계산하기 위해 둔다.
@@ -203,6 +200,8 @@ export interface BattleUnit {
    * (`0x40743a` 둘째 인자 1 → 값 << 1, 출진·장수 정보 대화상자 `0x45e7ba`·`0x47a60a`) — town/personSheet.ts.
    */
   aptitudes: [number, number, number, number, number];
+  /** 이 전투에서 열매로 자질이 올랐는가(전투 뒤 장수 기록으로 넘긴다). */
+  aptitudesRaised?: boolean;
   /** 장수 Lv1 HP/MP 기준값(불변, phase 2a 추가). Person.hpBase/mpBase 사본. */
   hpBase: number;
   mpBase: number;

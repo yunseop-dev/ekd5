@@ -1,6 +1,7 @@
 // 반투명(맵이 비치는 어두운 덮개) 유닛 팝업(Pixi). 내용은 unitPopup.ts popupContent. 아이콘은 MARK.E5(하트·깃털·두루마리·칼·갑옷).
 import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
 import { POPUP_EXP_H, POPUP_H, POPUP_W, barSegments, type PopupContent } from './unitPopup.js';
+import { PREVIEW_COLORS } from './preview.js';
 
 const FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
 const BAR_X = 46;
@@ -82,6 +83,7 @@ export class UnitPopupView {
       b.rect(BAR_X, y + 6, BAR_W, 6).fill({ color: 0x000000, alpha: 0.7 });
       if (seg.fill > 0) b.rect(BAR_X, y + 6, seg.fill, 6).fill(color);
       if (seg.damage > 0) b.rect(BAR_X + seg.fill, y + 6, seg.damage, 6).fill(0xe8401c);
+      if (seg.heal > 0) b.rect(BAR_X + seg.fill, y + 6, seg.heal, 6).fill(0x00ffff); // MARK.E5 +0x100 무늬(색 0x34)
       const t = txt(14);
       t.text = label ?? `${String(cur).padStart(3, ' ')} / ${String(max).padStart(3, ' ')}`;
       t.anchor.set(0.5, 0);
@@ -89,7 +91,7 @@ export class UnitPopupView {
       this.texts.addChild(t);
     };
     row('heart', 30, c.hp, c.maxHp, 0x30d838, c.preview ? c.preview.hpAfter : undefined);
-    row('feather', 54, c.mp, c.maxMp, 0xe8e030);
+    row('feather', 54, c.mp, c.maxMp, 0xe8e030, c.preview?.mpAfter);
     if (c.kind === 'exp' && c.exp) {
       row('scroll', 78, c.exp.exp, 100, 0xff80d0, undefined, c.exp.exp >= 0xff ? 'MAX' : `${String(c.exp.exp).padStart(3, ' ')} / 100`);
       const put = (iconName: 'sword' | 'armor', x: number, v: number | null): void => {
@@ -108,21 +110,25 @@ export class UnitPopupView {
       put('sword', 14, c.exp.weapon);
       put('armor', 100, c.exp.armor);
     } else {
-      const left = txt(14, c.preview ? 0x60e060 : c.footLeftColor);
-      const right = txt(14, c.preview ? 0x60e060 : 0x60e060);
-      if (c.preview) {
-        left.text = '손해';
-        right.text = '명중';
-        const lv = txt(14);
-        lv.text = String(c.preview.damage);
-        lv.position.set(70, 74);
-        const rv = txt(14);
-        rv.text = `${c.preview.hitRate}%`;
-        rv.anchor.set(1, 0);
-        rv.position.set(POPUP_W - 10, 74);
-        this.texts.addChild(lv, rv);
-        left.position.set(24, 74);
-        right.position.set(112, 74);
+      const foot = c.preview ? (c.preview.foot ?? { left: '손해', leftColor: PREVIEW_COLORS.harm, value: String(c.preview.damage), right: '명중', rate: `${c.preview.hitRate}%` }) : null;
+      const left = txt(14, foot ? foot.leftColor : c.footLeftColor);
+      const right = txt(14, foot ? PREVIEW_COLORS.rate : 0x60e060);
+      if (foot) {
+        // 글자 칸(`0x442fea`, 8px 단위): 이름 → 이름 끝 + 1칸에 값(물리·책략 피해는 5칸째) → 오른쪽 이름 11칸 뒤 → 5칸 뒤 확률.
+        left.text = foot.left;
+        left.position.set(16, 74);
+        right.text = foot.right ?? '';
+        right.position.set(108, 74);
+        const put = (s: string | null, x: number, anchor: number): void => {
+          if (s === null) return;
+          const t = txt(14);
+          t.text = s;
+          t.anchor.set(anchor, 0);
+          t.position.set(x, 74);
+          this.texts.addChild(t);
+        };
+        put(foot.value, foot.right === null ? left.x + left.width + 8 : 102, foot.right === null ? 0 : 1);
+        put(foot.rate, POPUP_W - 10, 1);
       } else {
         left.text = c.footLeft;
         right.text = c.footRight;

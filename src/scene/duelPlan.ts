@@ -6,7 +6,7 @@
 // 원작은 한 편의 "현재 그림 버퍼"를 들고 있다가 다른 쪽이 움직일 때 그 버퍼를 다시 그린다(`0x445c6d`). 여기서는 프레임마다
 // 두 장수의 모습을 통째로 적는다(DuelFrame.f).
 import type { DuelSide } from '../battle/duel.js';
-import { familyOf } from '../battle/family.js';
+import { familyOf, isMountedFamily } from '../battle/family.js';
 
 export const DUEL_TICK = 50;
 
@@ -118,6 +118,22 @@ export function marchSe(classId: number): number | null {
   if (fam === 5 || fam === 21 || fam === 22) return 25;
   if (fam === 20) return null;
   return 23;
+}
+
+/** 지형 효과음(`0x4414fb` 의 앞 갈래, 표 `0x4415f1`): 옮겨 간 칸이 2 → SE27, 7 → SE26, 9·13 → SE29, 10 → SE28. */
+const TERRAIN_WALK_SE: Readonly<Record<number, number>> = { 2: 27, 7: 26, 9: 29, 10: 28, 13: 29 };
+
+/** 전투 걷기 한 칸의 효과음(`0x44473b` → `0x4414fb(계열, 옮겨 간 칸의 지형)`): 지형 소리가 있으면 그것, 없으면 병과 계열 소리. */
+export function walkSe(classId: number, terrain: number | null): number | null {
+  return (terrain !== null ? TERRAIN_WALK_SE[terrain] : undefined) ?? marchSe(classId);
+}
+
+/**
+ * 한 칸(48px)을 몇 틱에 걷는지. 한 틱(`0x4036a0(1)`)에 나아가는 픽셀 = 이동 속도 설정(0 빠름·1 보통·2 느림)별로
+ * 기마 계열(`0x4420cf`) 48·24·12, 그 밖 48·12·6(`0x4444f1`~`0x444540`). 그래서 보통 속도에서는 기마가 두 배 빠르다.
+ */
+export function walkTicks(classId: number, speed: 0 | 1 | 2): number {
+  return isMountedFamily(familyOf(classId)) ? [1, 2, 4][speed]! : [1, 4, 8][speed]!;
 }
 
 /** 궁병 계열(궁병·궁기병, `0x442203`): 공방 앞 자세가 빠르다(1틱씩, SE37). */

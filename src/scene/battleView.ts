@@ -30,9 +30,9 @@ export function unitStillFrame(u: Pick<BattleUnit, 'dir' | 'hp' | 'maxHp' | 'act
   return movWalkFrame(u.dir, tick);
 }
 
-/** 걷기 애니메이션 프레임: 쌍·2 + (걸음 수/2 & 1). */
+/** 걷기 애니메이션 프레임: 쌍·2 + 그 칸의 앞 절반 0·뒤 절반 1(`0x444687`~`0x44469f`). */
 export function unitWalkFrame(dir: Direction, step: number): SpriteFrame {
-  return movWalkFrame(dir, step >> 1);
+  return movWalkFrame(dir, step);
 }
 
 /** 한 칸 이동 방향(이웃 칸 기준). 같은 칸이면 null. */

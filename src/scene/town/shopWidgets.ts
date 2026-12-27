@@ -5,7 +5,7 @@ import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, C, type ListColumn, type ListRow, type ListView, NO_LIST_CLICK, WIN_FONT, button, dx, dy, getWindowPattern, label, listClick, makeWindow, openGuard, patternFill, raised, sunken, textWidth } from './winKit.js';
+import { type Button, C, type ListColumn, type ListRow, type ListView, NO_LIST_CLICK, WIN_FONT, button, dx, dy, getWindowPattern, headerLabel, label, listClick, makeWindow, openGuard, patternFill, raised, sunken, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -126,7 +126,7 @@ export function shopListView<T>(
       });
     }
     const align = col.align ?? 'left';
-    header.addChild(hg, label(col.title, cx + 4, 2, { align, w: col.width - 8 }));
+    header.addChild(hg, headerLabel(col.title, cx + 4, 2, { align, w: col.width - 8 }));
     cx += col.width;
   }
   if (cx < innerW) header.addChild(raised(new Graphics(), cx, 0, innerW - cx, HEAD_H));
@@ -275,6 +275,7 @@ export function shopListView<T>(
     },
     selected: () => (sel >= 0 ? (rows[sel]?.data ?? null) : null),
     selectedIndex: () => sel,
+    sortedColumn: () => sorted,
     select(index: number) {
       sel = index;
       render();

@@ -8,7 +8,7 @@ import { attackCells } from './attackRange.js';
 import { computeCombatStats } from './combatStats.js';
 import { EXP_ELIGIBLE_MAX_ID } from './exp.js';
 import { familyOf, isRangedFamily } from './family.js';
-import { buildEquipment, equipBonus, equipEffectValue } from './items.js';
+import { EquipEffect, buildEquipment, equipBonus, equipEffectValue, hasEquipEffect } from './items.js';
 import { type MoveRangeResult, buildOccupancy, moveCostRow, moveRange } from './move.js';
 import { Rng } from './rng.js';
 import { baseLevel, effectiveMovePower, initUnit, unitGrowth, unitGrowth7, unitLevel } from './stats.js';
@@ -50,6 +50,8 @@ export interface PersonProgress {
    * addLevelGrowth). 없으면(옛 세이브) stats.ts partyGrowth 대체값을 쓴다.
    */
   growth?: number[];
+  /** 열매로 오른 자질 5종(공격·방어·정신·순발·사기). 없으면 마스터 자질. */
+  aptitudes?: number[];
 }
 
 /** 전투 결과(전투 상태 B+1). 0 진행, 2 승리/종료, 3 패배(map 노트 0.6). */
@@ -237,6 +239,7 @@ export class BattleSession {
       if (u.personId === NO_PERSON || u.personId > EXP_ELIGIBLE_MAX_ID) continue;
       const p: PersonProgress = { level: u.level, exp: u.exp, classId: u.classId };
       if (u.growthAnchor && this.classes[u.classId]) p.growth = unitGrowth7(u, this.classes);
+      if (u.aptitudesRaised) p.aptitudes = [...u.aptitudes];
       out.push([u.personId, p]);
     }
     return out;
@@ -345,8 +348,6 @@ export class BattleSession {
       aiTargetPerson: NO_PERSON,
       aiTargetX: 0,
       aiTargetY: 0,
-      chargeMove: false,
-      roughMove: false,
       aptitudes: [0, 0, 0, 0, 0],
       hpBase: 0,
       mpBase: 0,
@@ -486,6 +487,11 @@ export class BattleSession {
     return effectiveMovePower(cls.move, equipMoveBonus, u.buffs[5], (u.ailments & 0x02) !== 0);
   }
 
+  /** 이 유닛의 지금 장비에 효과 코드가 있는가(`0x407df9`). */
+  hasEffect(u: BattleUnit, code: number): boolean {
+    return hasEquipEffect(code, buildEquipment(u.equip, this.items));
+  }
+
   moveRangeOf(slot: number): MoveRangeResult | null {
     const u = this.units[slot];
     if (!u || !this.grid || u.status !== UnitStatus.OnMap) return null;
@@ -493,8 +499,8 @@ export class BattleSession {
     if (power === null) return null;
     const occ = buildOccupancy(this.grid.w, this.grid.h, this.units);
     return moveRange(this.grid, occ, u, power, moveCostRow(this.moveTable, u.classId), {
-      ignoreZoc: u.chargeMove,
-      roughTerrain: u.roughMove,
+      ignoreZoc: this.hasEffect(u, EquipEffect.ChargeMove),
+      roughTerrain: this.hasEffect(u, EquipEffect.RoughMove),
     });
   }
 
