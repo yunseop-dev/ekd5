@@ -62,6 +62,7 @@ import {
 } from './battleView.js';
 import { BattleFxView } from './battleFxView.js';
 import { GateView } from './gateView.js';
+import { type CoverMark, UnitCover, boatMark } from './unitCover.js';
 import { type FxFrame, UnitPresenceView } from './unitPresenceView.js';
 import { DuelView } from './duelView.js';
 import { isArcherClass, walkSe, walkTicks } from './duelPlan.js';
@@ -185,7 +186,10 @@ interface ActorVisual {
 /** 전투 유닛 화면 상태. anim 이 있으면(걷는 중) 모델 대신 이 위치·걷기 프레임으로 그린다. */
 interface BattleUnitVisual {
   sprite: Sprite;
-  anim: { px: number; py: number; dir: Direction; step: number } | null;
+  /** cell = 유닛이 아직 서 있는 칸(한 칸을 다 걸은 뒤에 바뀐다). 지형 가림(unitCover.ts)이 이 칸을 본다. */
+  anim: { px: number; py: number; dir: Direction; step: number; cell: { x: number; y: number } } | null;
+  /** 대하 위 나룻배(유닛 바로 앞에 겹친다). */
+  boat: Sprite | null;
   /** 마지막으로 정지 상태로 그린 칸(스크립트 이동 연출의 출발점). */
   lastX: number;
   lastY: number;
@@ -437,6 +441,16 @@ export class PixiRenderer implements SceneRenderer {
         return t ? { texture: t, flip: f.flip, size: 64 } : null;
       },
       reveal: (x, y) => this.scrollCellIntoView(x, y),
+      cover: (slot, texture, flip) => {
+        const u = this.battleViewSession?.units[slot];
+        return u ? this.unitCover.apply(texture, this.battleViewSession!.terrainAt(u.x, u.y), u.dir, this.battleTick(), flip) : texture;
+      },
+      boat: (slot) => {
+        const u = this.battleViewSession?.units[slot];
+        const m = u ? boatMark(this.battleViewSession!.terrainAt(u.x, u.y), u.dir, this.battleTick()) : null;
+        const t = m ? this.battleArt.boat(m.offset) : null;
+        return m && t ? { texture: t, flip: m.flip, size: CELL_PX } : null;
+      },
       palette: () => this.battlePal,
       readFile: (name) => this.files.read(name),
       log: (msg) => this.logUnimplemented(0x27, msg, -1),
@@ -2206,6 +2220,7 @@ export class PixiRenderer implements SceneRenderer {
   private readonly gateView: GateView;
   /** 유닛 등장·퇴장·아이템 획득·필살 준비 그림(unitPresenceView.ts, map 노트 11절). */
   private readonly unitPresence: UnitPresenceView;
+  private readonly unitCover = new UnitCover(() => this.battleArt.markBytes());
   /** 일기토 화면(op 0x68·0x60~0x66·0x5f, duelView.ts). */
   private readonly duelView: DuelView;
   /** 날씨 그림(WEATHER.E5)·목표 지역(0x5b) 표시(weatherView.ts). */
@@ -2330,6 +2345,7 @@ export class PixiRenderer implements SceneRenderer {
       this.logUnimplemented(0x27, `SMLMAP.E5 읽기 실패: ${String(err)}`, -1);
     }
     await this.battleArt.load(this.battlePal);
+    this.unitCover.clear();
     await this.battleFx.begin(this.battlePal);
     await this.gateView.load();
     this.unitPresence.setPalette();
@@ -2359,7 +2375,10 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private resetBattleVisuals(): void {
-    for (const v of this.battleUnitVisuals.values()) v.sprite.destroy();
+    for (const v of this.battleUnitVisuals.values()) {
+      v.sprite.destroy();
+      v.boat?.destroy();
+    }
     this.battleUnitVisuals.clear();
     this.battleRangeGfx.clear();
     this.battleCursorGfx.clear();
@@ -2483,7 +2502,7 @@ export class PixiRenderer implements SceneRenderer {
     const start = path[0]!;
     // 모델은 이미 도착 칸이다 — 화면을 맞추는 동안 그림이 도착 칸으로 튀지 않게 출발 칸에 묶어 둔다.
     if (v) {
-      v.anim = { px: start.x * CELL_PX, py: start.y * CELL_PX, dir: this.battleViewSession?.units[slot]?.dir ?? 2, step: 0 };
+      v.anim = { px: start.x * CELL_PX, py: start.y * CELL_PX, dir: this.battleViewSession?.units[slot]?.dir ?? 2, step: 0, cell: start };
       v.lastX = start.x;
       v.lastY = start.y;
     }
@@ -2498,7 +2517,7 @@ export class PixiRenderer implements SceneRenderer {
     if (!v || (v.lastX === u.x && v.lastY === u.y)) return;
     const path = lPath(v.lastX, v.lastY, u.x, u.y);
     // 첫 프레임이 새 칸으로 튀지 않게 출발 칸에 먼저 묶어 둔다.
-    v.anim = { px: v.lastX * CELL_PX, py: v.lastY * CELL_PX, dir: u.dir, step: 0 };
+    v.anim = { px: v.lastX * CELL_PX, py: v.lastY * CELL_PX, dir: u.dir, step: 0, cell: { x: v.lastX, y: v.lastY } };
     const promise = this.animateBattleWalk(u.slot, path);
     this.activeMoves.set(personId, promise);
     void promise.finally(() => {
@@ -2508,6 +2527,11 @@ export class PixiRenderer implements SceneRenderer {
 
   // ---- 매 프레임 ----
 
+  /** 전투 틱(B+5): 대기·대상 고르기 루프가 `0x42ea8b(4)` = 8틱(50 ms)마다 `0x406ab0` 으로 하나 올린다(`0x450289`·`0x4562b3`·`0x457d12`). */
+  private battleTick(): number {
+    return Math.floor(performance.now() / (TOWN_FRAME_MS * 8));
+  }
+
   private tickBattle(deltaMs: number): void {
     if (!this.battleViewVisible) return;
     this.tickBattleScroll(deltaMs);
@@ -2515,8 +2539,7 @@ export class PixiRenderer implements SceneRenderer {
     const s = this.battleViewSession;
     this.battleMapLayer.position.set(-this.battleScroll.x, -this.battleScroll.y);
     if (!s) return;
-    // 추정: 대기 애니메이션 틱(B+5) 주기는 미확인 — 마을 걷기 프레임(50ms)의 6배로 둔다.
-    const tick = Math.floor(performance.now() / (TOWN_FRAME_MS * 6));
+    const tick = this.battleTick();
     this.gateView.sync(s);
     this.battleFx.syncMapObjects(s, tick);
     this.battleFx.syncHighlight(s, tick);
@@ -2529,13 +2552,14 @@ export class PixiRenderer implements SceneRenderer {
       if (!onMap && !v?.anim) {
         this.unitPresence.hides(u.slot, false); // 퇴장 연출이 남긴 숨김을 푼다
         if (v) v.sprite.visible = false;
+        if (v?.boat) v.boat.visible = false;
         this.battleFx.syncUnitIcon(u.slot, 0, 0, 0, tick, false);
         continue;
       }
       if (!v) {
         const sprite = new Sprite();
         this.battleUnitLayer.addChild(sprite);
-        v = { sprite, anim: null, lastX: u.x, lastY: u.y };
+        v = { sprite, anim: null, boat: null, lastX: u.x, lastY: u.y };
         this.battleUnitVisuals.set(u.slot, v);
       }
       const setIdx = spriteSet(unitGfx(u.personId, u.classId), u.faction);
@@ -2554,23 +2578,44 @@ export class PixiRenderer implements SceneRenderer {
         v.lastY = u.y;
       }
       v.sprite.visible = !this.unitPresence.hides(u.slot, true);
+      const at = v.anim?.cell ?? u;
+      const terrain = s.terrainAt(at.x, at.y);
+      const dir = v.anim?.dir ?? u.dir;
       const ov = v.anim ? null : this.battleFx.override(u.slot, battleUnitKey(u));
       if (ov) {
         // UNIT_ANIM(0x50) 이 덮어쓴 모습(SPC/ATK/MOV 프레임, 64×64 공격 그림은 −8 px).
-        v.sprite.texture = ov.texture;
+        v.sprite.texture = this.unitCover.apply(ov.texture, terrain, dir, tick, ov.flip);
         v.sprite.scale.x = ov.flip ? -1 : 1;
         v.sprite.position.set(px + ov.dx + (ov.flip ? ov.size : 0), py + ov.dy);
       } else {
-        v.sprite.texture = this.battleUnitTexture(setIdx, f.frame);
+        v.sprite.texture = this.unitCover.apply(this.battleUnitTexture(setIdx, f.frame), terrain, dir, tick, f.flip);
         v.sprite.scale.x = f.flip ? -1 : 1;
         v.sprite.position.set(px + (f.flip ? CELL_PX : 0), py);
       }
       v.sprite.zIndex = py;
+      // 밀림·깡충(ov.dx·dy)은 그림과 함께 배도 옮긴다: 64×64 그림이면 가운데 48×48(+8).
+      const lift = ov ? (ov.size - CELL_PX) / 2 : 0;
+      this.syncBoat(v, boatMark(terrain, dir, tick), px + (ov?.dx ?? 0) + lift, py + (ov?.dy ?? 0) + lift, py);
       // 행동 끝 표시: 원작은 정지 자세만 쓰지만 알아보기 쉽게 살짝 어둡게 한다. 독: 틱 & 3 ≥ 2 동안 초록빛(`0x432aee`).
       const grey = u.actionDone && !v.anim;
       v.sprite.tint = poisonTintOn(u.ailments, tick) ? (grey ? 0x6a9a6a : 0x9cff9c) : grey ? 0x9a9a9a : 0xffffff;
       this.battleFx.syncUnitIcon(u.slot, u.ailments, px, py, tick, !v.anim);
     }
+  }
+
+  /** 유닛 그림 바로 앞의 나룻배. mark 가 null 이면 숨긴다. */
+  private syncBoat(v: BattleUnitVisual, mark: CoverMark | null, x: number, y: number, z: number): void {
+    const t = mark ? this.battleArt.boat(mark.offset) : null;
+    if (!mark || !t) {
+      if (v.boat) v.boat.visible = false;
+      return;
+    }
+    if (!v.boat) v.boat = this.battleUnitLayer.addChild(new Sprite());
+    v.boat.texture = t;
+    v.boat.scale.x = mark.flip ? -1 : 1;
+    v.boat.position.set(x + (mark.flip ? CELL_PX : 0), y);
+    v.boat.zIndex = z + 0.5;
+    v.boat.visible = v.sprite.visible;
   }
 
   /** 방향키 또는 포인터가 맵 뷰 가장자리(12px)에 있으면 스크롤한다. */
@@ -2785,7 +2830,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /** 범위 칸(D-B6): 이동 = 파랑 체크(팔레트 0x3c), 공격·책략·도구 = 빨강 체크(0x28). 격자선·출발 칸 테두리 없음(rangeTint.ts). */
-  private drawBattleRange(cells: readonly { x: number; y: number }[], kind: 'move' | 'attack' | 'tactic', _origin?: { x: number; y: number }): void {
+  private drawBattleRange(cells: readonly { x: number; y: number }[], kind: 'move' | 'attack' | 'tactic'): void {
     this.paintBattleRange(cells, kind);
   }
 
@@ -3293,7 +3338,10 @@ export class PixiRenderer implements SceneRenderer {
       ui.mode = 'menu';
       this.openBattleMenu();
     } else {
-      this.drawBattleRange(range && s.grid ? reachedCells(range, s.grid.w) : [{ x: u.x, y: u.y }], 'move', { x: u.x, y: u.y });
+      // 이동할 칸을 고르는 동안 지금 자리에서 닿는 공격 칸에 빨간 체크 테두리를 함께 그린다(`0x43f772` → `0x4559bc(칸, 사정)`,
+      // 커서를 따라가지 않는다). 칸을 고르거나 취소하면 둘 다 지운다(`0x43fa99`~`0x43fac8`).
+      const g = s.grid;
+      this.paintBattleRange(range && g ? reachedCells(range, g.w) : [{ x: u.x, y: u.y }], 'move', g ? attackCells(this.attackPatternOf(s, u), u.x, u.y, g.w, g.h) : []);
       this.setBattleNotice(`${this.state.personName(u.personId)}: 이동할 칸을 고르십시오.`, 0);
     }
     this.updateBattleHud();
@@ -3372,7 +3420,7 @@ export class PixiRenderer implements SceneRenderer {
       const dir = stepDirection(from.x, from.y, to.x, to.y) ?? 2;
       for (let k = 1; k <= ticks; k++) {
         const d = (CELL_PX * k) / ticks;
-        v.anim = { px: from.x * CELL_PX + (to.x - from.x) * d, py: from.y * CELL_PX + (to.y - from.y) * d, dir, step: Math.floor((d - 1) / 24) };
+        v.anim = { px: from.x * CELL_PX + (to.x - from.x) * d, py: from.y * CELL_PX + (to.y - from.y) * d, dir, step: Math.floor((d - 1) / 24), cell: from };
         await sleep(BATTLE_WALK_TICK_MS);
       }
       const se = classId !== undefined ? walkSe(classId, this.battleViewSession?.terrainAt(to.x, to.y) ?? null) : null;
@@ -3412,7 +3460,7 @@ export class PixiRenderer implements SceneRenderer {
       void this.showTargetPickMessage(none, 'menu', { cells, kind: 'attack' });
       return;
     }
-    this.drawBattleRange(cells, 'attack', { x: u.x, y: u.y });
+    this.drawBattleRange(cells, 'attack');
     ui.mode = 'attack';
     ui.actionCells = cells;
     this.setBattleNotice('공격할 대상을 고르십시오(우클릭/Esc: 돌아가기).', 0);
@@ -3575,7 +3623,7 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
     }
-    this.drawBattleRange(cells, 'tactic', { x: u.x, y: u.y });
+    this.drawBattleRange(cells, 'tactic');
     ui.mode = 'tactic-target';
     ui.tacticId = tacticId;
     ui.actionCells = cells;
@@ -3647,7 +3695,7 @@ export class PixiRenderer implements SceneRenderer {
       void this.showTargetPickMessage(none, 'item-list', { cells, kind: 'tactic' });
       return;
     }
-    this.drawBattleRange(cells, 'tactic', { x: u.x, y: u.y });
+    this.drawBattleRange(cells, 'tactic');
     ui.mode = 'item-target';
     ui.itemId = itemId;
     ui.actionCells = cells;

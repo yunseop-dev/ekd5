@@ -39,6 +39,10 @@ export interface UnitPresenceHooks {
   critWindup(slot: number): FxFrame | null;
   /** 칸이 화면 밖이면 옮긴다(`0x456ef0`). */
   reveal(x: number, y: number): void;
+  /** 지형에 가린 그림(unitCover.ts, `0x45335c`). flip = 뒤집어 그린다. */
+  cover(slot: number, texture: Texture, flip: boolean): Texture;
+  /** 유닛 위에 덧그릴 나룻배(대하 위에서만). */
+  boat(slot: number): FxFrame | null;
   palette(): RGB[];
   readFile(name: string): Promise<Uint8Array>;
   log(msg: string): void;
@@ -93,6 +97,7 @@ export class UnitPresenceView {
   readonly layer = new Container();
   private readonly hidden = new Set<number>();
   private readonly sprites = new Map<number, Sprite>();
+  private readonly boats = new Map<number, Sprite>();
   private readonly cropped: Texture[] = [];
   private itemIcons: Uint8Array[] | null = null;
   private itemLoading: Promise<void> | null = null;
@@ -118,6 +123,8 @@ export class UnitPresenceView {
     this.hidden.clear();
     for (const s of this.sprites.values()) s.destroy();
     this.sprites.clear();
+    for (const s of this.boats.values()) s.destroy();
+    this.boats.clear();
     for (const t of this.cropped) t.destroy();
     this.cropped.length = 0;
   }
@@ -200,7 +207,30 @@ export class UnitPresenceView {
     return s;
   }
 
+  /**
+   * 유닛 slot 의 그림을 지형에 가려 그리고 대하 위면 나룻배를 덧그린다(`0x45335c`). rows = 위쪽 몇 줄만 찍는지. 배는 그림 가운데에 맞춘다
+   * (y + (h − 48)/2 — 가라앉는 퇴각·솟는 등장에서는 배도 함께 움직인다).
+   */
+  private drawUnit(slot: number, frame: FxFrame | null, px: number, py: number, rows: number | null = null): Sprite {
+    const tex = frame ? this.hooks.cover(slot, frame.texture, frame.flip) : undefined;
+    const s = this.draw(slot, frame, px, py, tex && rows !== null ? this.crop(tex, rows) : tex);
+    const b = frame ? this.hooks.boat(slot) : null;
+    let bs = this.boats.get(slot);
+    if (!b || !frame) {
+      if (bs) bs.visible = false;
+      return s;
+    }
+    if (!bs) this.boats.set(slot, (bs = this.layer.addChild(new Sprite())));
+    bs.texture = b.texture;
+    bs.visible = true;
+    bs.scale.x = b.flip ? -1 : 1;
+    bs.position.set(px + ((frame.size - CELL_PX) >> 1) + (b.flip ? CELL_PX : 0), py + (((rows ?? frame.size) - CELL_PX) >> 1));
+    return s;
+  }
+
   private undraw(slot: number): void {
+    this.boats.get(slot)?.destroy();
+    this.boats.delete(slot);
     const s = this.sprites.get(slot);
     if (!s) return;
     s.destroy();
@@ -234,7 +264,7 @@ export class UnitPresenceView {
     const c = this.cell(slot);
     if (!c) return;
     this.hidden.add(slot);
-    this.draw(slot, this.hooks.mov(slot, 6), c.x, c.y);
+    this.drawUnit(slot, this.hooks.mov(slot, 6), c.x, c.y);
     await this.hooks.sleep(4 * TICK);
   }
 
@@ -245,7 +275,7 @@ export class UnitPresenceView {
     this.hidden.add(slot);
     const f = this.hooks.spc(slot, 0);
     for (let i = 0; i < 12; i++) {
-      if (f) this.draw(slot, f, c.x, c.y, this.crop(f.texture, CELL_PX - 4 * i));
+      if (f) this.drawUnit(slot, f, c.x, c.y, CELL_PX - 4 * i);
       await this.hooks.sleep(TICK);
     }
     this.undraw(slot);
@@ -257,12 +287,15 @@ export class UnitPresenceView {
     const c = this.cell(slot);
     if (!c) return;
     this.hidden.add(slot);
-    const s = this.draw(slot, this.hooks.mov(slot, 9), c.x, c.y);
+    const s = this.drawUnit(slot, this.hooks.mov(slot, 9), c.x, c.y);
+    const boat = this.boats.get(slot);
     for (let k = 1; k < 3; k++) {
       for (let j = 0; j < 2 * k + 2; j++) {
         s.visible = false;
+        if (boat) boat.visible = false;
         await this.hooks.sleep((5 - 2 * k) * TICK);
         s.visible = true;
+        if (boat) boat.visible = true;
         await this.hooks.sleep((5 - 2 * k) * TICK);
       }
     }
@@ -273,7 +306,7 @@ export class UnitPresenceView {
     const c = this.cell(slot);
     if (!c) return;
     this.hidden.add(slot);
-    const s = this.sprites.get(slot) ?? this.draw(slot, this.hooks.mov(slot, 9), c.x, c.y);
+    const s = this.sprites.get(slot) ?? this.drawUnit(slot, this.hooks.mov(slot, 9), c.x, c.y);
     s.visible = true;
     const filter = new ColorMatrixFilter();
     s.filters = [filter];
@@ -298,7 +331,7 @@ export class UnitPresenceView {
     const f = this.hooks.still(slot);
     for (let i = 1; i <= 12; i++) {
       const h = 4 * i;
-      if (f) this.draw(slot, f, c.x, c.y + CELL_PX - h, this.crop(f.texture, h));
+      if (f) this.drawUnit(slot, f, c.x, c.y + CELL_PX - h, h);
       await this.hooks.sleep(TICK);
     }
     this.undraw(slot);
@@ -357,7 +390,7 @@ export class UnitPresenceView {
     const t = this.itemTexture(itemId);
     if (c) {
       this.hidden.add(userSlot);
-      this.draw(userSlot, this.hooks.mov(userSlot, 6), c.x, c.y);
+      this.drawUnit(userSlot, this.hooks.mov(userSlot, 6), c.x, c.y);
       if (t) this.draw(ITEM_USE_ICON_KEY + userSlot, { texture: t, flip: false, size: 32 }, c.x + 8, c.y + 16);
     }
     await this.hooks.sleep(5 * TICK);
@@ -375,7 +408,7 @@ export class UnitPresenceView {
     const userKey = ITEM_USE_ICON_KEY + userSlot;
     if (c) {
       this.hidden.add(userSlot);
-      this.draw(userSlot, this.hooks.spc(userSlot, 4), c.x, c.y);
+      this.drawUnit(userSlot, this.hooks.spc(userSlot, 4), c.x, c.y);
       if (frame) this.draw(userKey, frame, c.x + 8, c.y);
     }
     await this.hooks.sleep(10 * TICK);
@@ -405,7 +438,7 @@ export class UnitPresenceView {
       return;
     }
     this.hidden.add(slot);
-    const s = this.draw(slot, f, c.x, c.y);
+    const s = this.drawUnit(slot, f, c.x, c.y);
     const filter = new ColorMatrixFilter();
     s.filters = [filter];
     for (const n of levels) {
@@ -423,7 +456,7 @@ export class UnitPresenceView {
       return;
     }
     this.hidden.add(slot);
-    const s = this.draw(slot, f, c.x - 8, c.y - 8);
+    const s = this.drawUnit(slot, f, c.x - 8, c.y - 8);
     const filter = new ColorMatrixFilter();
     s.filters = [filter];
     for (const w of whitenFractions(whitenLevels(6))) {
