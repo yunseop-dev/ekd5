@@ -4,6 +4,7 @@
 //
 // 원작에서 일기토 op 자체는 HP·상태를 바꾸지 않는다. 결과(퇴장·사망·플래그)는 일기토 블록 뒤의 스크립트(UNIT_WITHDRAW 등)가 낸다.
 // 모델에 남는 효과는 하나뿐이다: 오른쪽(1번) 편이 이기고(0x62 인자 1) 그 유닛이 아군(진영 0)이면 끝(0x5f)에서 경험치를 얻는다.
+import { type GrowthSnapshot, growthSnapshot } from './combat.js';
 import type { BattleSession } from './session.js';
 import { addExp, physAttackExp } from './exp.js';
 import { type BattleUnit, Faction, isAllySide } from './types.js';
@@ -27,6 +28,8 @@ export interface DuelExpResult {
   personId: number;
   exp: number;
   levelUps: number;
+  /** 경험치를 쓰기 전·뒤(결과 창과 레벨업 표시가 옛 값에서 시작한다). */
+  growth: { before: GrowthSnapshot; after: GrowthSnapshot };
 }
 
 /**
@@ -125,7 +128,8 @@ export function settleDuel(session: BattleSession, duel: DuelState, winner: Duel
 export function finishDuel(session: BattleSession, duel: DuelState): DuelExpResult | null {
   const right = session.units[duel.sides[1].slot];
   if (!right || right.faction !== Faction.Player || duel.exp <= 0) return null;
+  const before = growthSnapshot(right);
   const levelUps = addExp(right, duel.exp);
   if (levelUps > 0) session.refreshMaxHpMp(right);
-  return { slot: right.slot, personId: right.personId, exp: duel.exp, levelUps };
+  return { slot: right.slot, personId: right.personId, exp: duel.exp, levelUps, growth: { before, after: growthSnapshot(right) } };
 }

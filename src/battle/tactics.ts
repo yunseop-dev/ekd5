@@ -6,10 +6,11 @@ import { effectAreaCells } from './attackRange.js';
 import { type CombatStats, computeCombatStats } from './combatStats.js';
 import { addExp, tacticArmorExp, tacticExp, tacticWeaponExp } from './exp.js';
 import { familyOf } from './family.js';
-import { type Equipment, equipEffectValue, hasEquipEffect } from './items.js';
+import { type Equipment, equipEffectValue } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { hitLadder } from './combat.js';
+import { objectParticle, subjectParticle } from '../vm/josa.js';
 import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from './types.js';
 import { type TargetPick, noPickCandidateMessage, pickTargetCell } from './targetPick.js';
 
@@ -123,13 +124,25 @@ export function tacticPickCell(tactic: Tactic, caster: BattleUnit, target: Battl
   return pickTargetCell(tacticPicksAllies(tactic), caster, target, inRange);
 }
 
-/** 사신 책략(64~67 청룡·주작·현무·백호) 전용 보옥·날씨 조건. */
-function dragonGateOk(id: number, weatherKind: number, casterEquip: Equipment): boolean {
-  if (id === 64) return hasEquipEffect(0x32, casterEquip) && weatherKind >= 2; // 청룡: 보옥 + 악천후
-  if (id === 65) return hasEquipEffect(0x32, casterEquip) && weatherKind === 0; // 주작: 보옥 + 맑음
-  if (id === 66) return hasEquipEffect(0x32, casterEquip) && weatherKind === 1; // 현무: 보옥 + 흐림
-  if (id === 67) return hasEquipEffect(0x32, casterEquip); // 백호: 보옥만
-  return true;
+const SUBJECT = { 64: '악천후 때', 65: '맑은 날씨', 66: '흐린 날씨' } as const;
+
+/**
+ * 시전 가능 검사(`0x422439(책략, 유닛, 표시)`): 못 쓰면 띠 문구, 쓸 수 있으면 null. 목록 창에서 고른 뒤 `Tactic_Execute 0x427cbf` 맨 앞에서
+ * 부르고(표시 = 사람이 조작할 때만), 걸리면 MP·행동을 쓰지 않은 채 목록 창으로 돌아간다. MP 는 여기서 보지 않는다 — 목록 창이 막는다.
+ * - 0~4 불: 악천후(날씨 종류 ≥ 2)면 불가. 62 명상: HP ≥ 3.
+ * - 64~67 사신: 장비 효과 0x32(보옥)의 값이 책략 번호와 같아야 하고, 그 다음 날씨(청룡 악천후·주작 맑음·현무 흐림, 백호는 없음).
+ */
+export function tacticCastReject(id: number, caster: BattleUnit, ctx: CastContext, weatherKind: number): string | null {
+  if (id <= 4) return weatherKind >= 2 ? '악천후 때는 사용할 수 없습니다.' : null;
+  if (id === 62) return caster.hp < 3 ? 'HP가 모자랍니다.' : null;
+  if (id < 64 || id > 67) return null;
+  if (equipEffectValue(0x32, statsOf(caster, ctx).equipment) !== id) {
+    const orb = ctx.items.find((it) => it?.type === 0x32 && it.power === id)?.name ?? '';
+    const name = ctx.tactics[id]?.name ?? '';
+    return `${name}${objectParticle(name)} 발동하려면 ${orb}${subjectParticle(orb)} 필요합니다.`;
+  }
+  const weatherOk = id === 64 ? weatherKind >= 2 : id === 65 ? weatherKind === 0 : id === 66 ? weatherKind === 1 : true;
+  return weatherOk ? null : `${SUBJECT[id as keyof typeof SUBJECT]} 이외는 사용할 수 없습니다.`;
 }
 
 export interface CanCastResult {
@@ -137,10 +150,7 @@ export interface CanCastResult {
   reason?: string;
 }
 
-/**
- * Tactic_CanCast(0x422439): 불 계열(0~4)은 악천후(날씨 종류 ≥ 2)면 불가. 62 명상은 HP≥3 필요.
- * 64~67 은 dragonGateOk. MP 부족이면 당연히 불가(호출부에서 별도 확인하지만 여기서도 가드).
- */
+/** AI·자동 플레이용 한 번에 보는 검사: 자기 병과로 배운 책략이고(`0x43a5d4` 목록), tacticCastReject 에 안 걸리고, MP 가 있다. */
 export function canCast(
   id: number,
   caster: BattleUnit,
@@ -152,23 +162,17 @@ export function canCast(
   // 0.11 AI 책략 목록 "병과 습득 레벨 ≤ Lv"). 예전에는 레벨을 보지 않아 Lv1 책사가 업화 등 상위 책략을 썼다.
   const learn = tactic.learnLevel[caster.classId] ?? 0;
   if (learn === 0 || learn > caster.level) return { ok: false, reason: '습득하지 않은 책략' };
-  const stats = statsOf(caster, ctx);
-  if (tactic.effectType === TacticEffect.Fire && weatherKind >= 2) return { ok: false, reason: '악천후' };
-  if (id === 62 && caster.hp < 3) return { ok: false, reason: 'HP 부족(명상)' };
-  if (id >= 64 && id <= 67 && !dragonGateOk(id, weatherKind, stats.equipment)) return { ok: false, reason: '사신 책략 조건 미충족' };
-  const cost = mpCost(tactic, stats.equipment);
+  const reject = tacticCastReject(id, caster, ctx, weatherKind);
+  if (reject !== null) return { ok: false, reason: reject };
+  const cost = mpCost(tactic, statsOf(caster, ctx).equipment);
   if (caster.mp < cost) return { ok: false, reason: 'MP 부족' };
   return { ok: true };
 }
 
-/** Tactic_PayCost(0x4255a5): cost = mpVal / (0x31 MP절약 있으면 val, 아니면 1). */
+/** 소비 MP(`0x4255a5`, 목록 창 `0x46841a`): cost = mpVal / (0x31 MP절약 있으면 val, 아니면 1). */
 export function mpCost(tactic: Tactic, casterEquip: Equipment): number {
   const save = equipEffectValue(0x31, casterEquip);
   return Math.floor(tactic.mpCost / (save && save > 0 ? save : 1));
-}
-
-export function payMpCost(caster: BattleUnit, tactic: Tactic, casterEquip: Equipment): void {
-  caster.mp = sat(caster.mp, mpCost(tactic, casterEquip));
 }
 
 // ---- 책략 명중(Calc_TacticHitChance 0x43d84f) ----
@@ -448,7 +452,12 @@ export function applyTacticExp(
   return exp;
 }
 
-/** applyTacticExp 의 계산만(적용하지 않음) — 시전자가 플레이어 부대가 아니면 0. */
+/** 책략 경험치를 받는 시전자(this+0x4a8): 플레이어 부대(진영 0, `0x4420b5`)이거나 AI 모드 7(사람이 조작). */
+function gainsTacticExp(caster: BattleUnit): boolean {
+  return (caster.faction === 0 || caster.aiMode === 7) && caster.personId !== NO_PERSON;
+}
+
+/** applyTacticExp 의 계산만(적용하지 않음) — 받을 수 없는 시전자면 0. */
 export function tacticExpFor(
   caster: BattleUnit,
   target: BattleUnit,
@@ -456,21 +465,29 @@ export function tacticExpFor(
   isEnemyLeader: boolean,
   casterStats: CombatStats,
 ): number {
-  if (caster.faction !== 0 || caster.personId === NO_PERSON) return 0;
+  if (!gainsTacticExp(caster)) return 0;
   const exp = tacticExp(caster.level, target.level, kind, isEnemyLeader);
   return Math.floor((exp * Math.max(equipEffectValue(0x1f, casterStats.equipment) ?? 10, 10)) / 10);
 }
 
-/** 책략 무기 경험치(0x423923): 무기 보정 능력치가 정신(선·보검, type 10~13)일 때만. */
+/**
+ * 책략 무기 경험치(0x423923): 무기 보정 능력치가 정신(선·보검, type 10~13)일 때만 (3, La > Lt 면 2, 날씨는 3) × 시전자 경험치 배율
+ * (`0x40765d`)/10. 명중했는지는 보지 않는다. 여러 대상이면 호출부가 최댓값 하나만 쓴다.
+ */
 export function tacticWeaponExpFor(caster: BattleUnit, target: BattleUnit, casterStats: CombatStats): number {
   const w = casterStats.equipment.weapon;
-  if (!w || w.item.type < 10 || w.item.type > 13) return 0;
-  return tacticWeaponExp(caster.level, target.level);
+  if (!gainsTacticExp(caster) || !w || w.item.type < 10 || w.item.type > 13) return 0;
+  return Math.floor((tacticWeaponExp(caster.level, target.level) * casterStats.expMult) / 10);
 }
 
-/** 책략 방어구 경험치(0x423a3b): 공격 책략이 맞았을 때만(호출부에서 hit 확인 후 호출). */
-export function tacticArmorExpFor(caster: BattleUnit, target: BattleUnit): number {
-  return tacticArmorExp(caster.level, target.level);
+/**
+ * 책략 방어구 경험치(0x423a3b): 플레이어 부대가 적 대상 책략(0x0C = 0)을 맞아 값(+0x84+4i)이 0 이 아닐 때만 (4, Lt > La 면 3) ×
+ * 대상 경험치 배율/10. 값은 HP·MP 피해, 그리고 팔진도(38)가 뽑은 회복(음수)도 센다. 능력 하강·상태이상만인 책략은 값이 0 이다.
+ * 현무(66)는 결과 적용 `0x424b40` 을 거치지 않아 쓰이지 않는다.
+ */
+export function tacticArmorExpFor(id: number, tactic: Tactic, caster: BattleUnit, target: BattleUnit, targetStats: CombatStats, value: number): number {
+  if (target.faction !== 0 || tactic.targetFaction !== 0 || id === 66 || value === 0) return 0;
+  return Math.floor((tacticArmorExp(caster.level, target.level) * targetStats.expMult) / 10);
 }
 
 // ---- 대상 진영(책략 0x0C, 런타임 +0x0B) ----
@@ -522,7 +539,7 @@ export function tacticTargetCells(session: BattleSession, casterSlot: number, id
   const g = session.grid;
   const tactic = session.getTactics()[id];
   if (!tacticFiltersByFaction(id)) return immediateTacticTargets(session, session.units[casterSlot]!, id).map((u) => ({ x: u.x, y: u.y }));
-  return g && tactic ? effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h) : [{ x: center.x, y: center.y }];
+  return g && tactic ? effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h, session.units[casterSlot]!) : [{ x: center.x, y: center.y }];
 }
 
 // ---- 대상 칸(사정 범위·효과 범위) ----

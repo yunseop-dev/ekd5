@@ -86,6 +86,8 @@ export interface TableRow {
   cells: string[];
   icon?: Texture | null;
   onClick: (() => void) | null;
+  /** 못 고르는 줄에서 열마다 다른 글자색(없으면 회색). */
+  disabledColors?: Readonly<Record<number, number>>;
 }
 
 export interface TableColumn {
@@ -146,7 +148,7 @@ export function buildTableWindow(
     row.addChild(new Graphics().rect(0, 0, lw - 4, ROW).fill({ color: 0xffffff, alpha: 0.001 }));
     let x = 0;
     columns.forEach((col, k) => {
-      const t = label(r.cells[k] ?? '', x + (k === 0 && r.icon ? 18 : 3), 2, { align: col.align ?? 'left', w: col.width - 6, color: enabled ? C.text : 0x8a8a8a });
+      const t = label(r.cells[k] ?? '', x + (k === 0 && r.icon ? 18 : 3), 2, { align: col.align ?? 'left', w: col.width - 6, color: enabled ? C.text : (r.disabledColors?.[k] ?? 0x8a8a8a) });
       if (col.align === 'right') t.position.x = x + col.width - 3;
       row.addChild(t);
       x += col.width;

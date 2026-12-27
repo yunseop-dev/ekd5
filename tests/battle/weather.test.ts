@@ -4,7 +4,8 @@ import { runGameLoop } from '../../src/app/gameLoop.js';
 import { Rng, ScriptedRng } from '../../src/battle/rng.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import { tacticWeatherChange, TacticEffect } from '../../src/battle/tactics.js';
-import { currentWeatherKind, turnStartWeather, usableTacticIdsByWeather, weatherChange, type WeatherChange } from '../../src/battle/weather.js';
+import { usableTacticIds } from '../../src/battle/battleActions.js';
+import { currentWeatherKind, turnStartWeather, weatherChange, type WeatherChange } from '../../src/battle/weather.js';
 import { type GameFiles, NodeGameFiles } from '../../src/data/fs.js';
 import { GameState } from '../../src/vm/state.js';
 import { UnitStatus } from '../../src/battle/types.js';
@@ -167,9 +168,9 @@ describe.skipIf(!hasDataDir)('날씨로 거른 책략(Tactic_CanCast 0x422439)',
           caster.maxMp = 999;
           session.setup.climate = 2;
           session.setup.weatherStage = 0; // 맑음
-          const clear = usableTacticIdsByWeather(session, caster!.slot);
+          const clear = usableTacticIds(session, caster!.slot);
           session.setup.weatherStage = 2; // 기후 2 단계 2 = 비
-          const rain = usableTacticIdsByWeather(session, caster!.slot);
+          const rain = usableTacticIds(session, caster!.slot);
           result = { clear, rain, fireIds };
         } catch (e) {
           driverErr = e;

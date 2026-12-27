@@ -1,94 +1,19 @@
 // 적벽~합비 플레이에서 찾은 표시·규칙 차이 회귀 테스트. 근거는 각 it 의 EXE 주소.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveTacticCast } from '../../src/battle/battleActions.js';
 import { applyAutoBean, resolveAttack, type AttackResult } from '../../src/battle/combat.js';
-import { computeCombatStats } from '../../src/battle/combatStats.js';
 import { Rng } from '../../src/battle/rng.js';
 import type { BattleSession } from '../../src/battle/session.js';
 import { immediateTacticTargets, meditation, tacticFiltersByFaction, tacticTargetCells } from '../../src/battle/tactics.js';
 import { runTurnStart } from '../../src/battle/turnStart.js';
-import { Ailment, type BattleUnit, emptyDeployRecord, Faction } from '../../src/battle/types.js';
+import { Ailment } from '../../src/battle/types.js';
 import { hasLearnedTactic } from '../../src/battle/weather.js';
-import { parseMaster } from '../../src/data/master.js';
-import { execBattleOp, finalizeBattle } from '../../src/vm/battleOps.js';
 import { attackDisplayStart, presentAttackExp, presentAutoBean, presentStrikeResult, presentTurnStart, withDisplayState } from '../../src/vm/resultFx.js';
-import { GameState } from '../../src/vm/state.js';
-import type { ResultGains } from '../../src/scene/renderer.js';
-import { FakeRenderer } from '../vm/fakeRenderer.js';
-import { DATA_DIR, hasDataDir } from '../helpers.js';
+import { hasDataDir } from '../helpers.js';
+import { equipmentOf, itemOfEffect, LogRenderer, nameOf, setup } from './resultSetup.js';
 
 const BEAN = 87;
 const BEAN_POUCH = 0x3e;
-
-interface Setup {
-  session: BattleSession;
-  sou: BattleUnit;
-  mate: BattleUnit;
-  ally: BattleUnit;
-  foe: BattleUnit;
-  foe2: BattleUnit;
-}
-
-/** 조조(0)·하후돈(1) = 플레이어 부대, 유비(157) = 우군, 적 둘. 평지 10×10. */
-function setup(): Setup {
-  const bytes = readFileSync(join(DATA_DIR, 'DATA.E5'));
-  const master = parseMaster(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-  const state = new GameState();
-  state.loadPersons(master.persons);
-  state.loadItems(master.items);
-  state.loadBattleData(master.classes, master.moveTable, null);
-  state.loadTactics(master.tactics);
-  state.battleGrids = [{ w: 10, h: 10, terrain: new Uint8Array(100) }];
-  state.sortieList = [0, 1];
-  state.sortieListBuilt = true;
-  execBattleOp(0x44, [], state);
-  const rec = state.battleDeploy!.records;
-  Object.assign(rec[0]!, { x: 5, y: 5 });
-  Object.assign(rec[1]!, { x: 1, y: 5 });
-  Object.assign(rec[15]!, { ...emptyDeployRecord(), personId: 157, faction: Faction.Ally, x: 8, y: 8 });
-  Object.assign(rec[35]!, { ...emptyDeployRecord(), personId: 474, faction: Faction.Enemy, x: 6, y: 5, relLevel: 0 });
-  Object.assign(rec[36]!, { ...emptyDeployRecord(), personId: 475, faction: Faction.Enemy, x: 9, y: 0, relLevel: 0 });
-  const session = finalizeBattle(state, 0)!;
-  const at = (id: number): BattleUnit => session.unitOfPerson(id)!;
-  const r = { session, sou: at(0), mate: at(1), ally: at(157), foe: at(474), foe2: at(475) };
-  session.itemBag.clear();
-  for (const u of [r.sou, r.mate, r.ally, r.foe, r.foe2]) {
-    u.equip.accessoryId = null;
-    u.maxHp = 200;
-    u.hp = 200;
-  }
-  return r;
-}
-
-const itemOfEffect = (s: BattleSession, code: number): number => s.getItems().findIndex((it) => it?.type === code);
-const equipmentOf = (s: BattleSession, u: BattleUnit) => computeCombatStats(u, s.getClasses(), s.getItems()).equipment;
-
-/** 결과 창을 유닛의 그 순간 화면 값과 함께 기록한다. */
-class LogRenderer extends FakeRenderer {
-  readonly seq: string[] = [];
-  private readonly s: BattleSession;
-  constructor(s: BattleSession) {
-    super();
-    this.s = s;
-  }
-  async battleResultPopup(slot: number, dHp: number, dMp: number, g: ResultGains): Promise<void> {
-    if (!dHp && !dMp && !g.exp && !g.weaponExp && !g.armorExp) return;
-    const u = this.s.units[slot]!;
-    this.seq.push(`popup@${slot} hp${u.hp}(${dHp}) Lv${u.level}`);
-  }
-  override async showMessage(text: string): Promise<void> {
-    this.seq.push(`msg:${text}`);
-  }
-  override playSe(id: number): void {
-    this.seq.push(`se${id}`);
-  }
-  override async battleEffect(id: number): Promise<void> {
-    this.seq.push(`meff${id}`);
-  }
-}
-const nameOf = (id: number): string => `p${id}`;
 
 /** 휘두름 그림을 뺀 공격 연출 순서(pixiRenderer.playAttackStrikes 와 같은 뼈대). */
 async function present(r: LogRenderer, s: BattleSession, result: AttackResult): Promise<void> {

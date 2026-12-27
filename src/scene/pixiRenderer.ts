@@ -9,7 +9,7 @@ import { atkFrame, facingToward } from '../battle/facing.js';
 import { familyOf } from '../battle/family.js';
 import { equipEffectValue, isBattleUsableItem, itemPowerAtLevel, statOf } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
-import { TacticEffect, mpCost, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
+import { TacticEffect, mpCost, tacticCastReject, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
 import { PickMode, noPickCandidateMessage, pickCellsWithSelf, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
@@ -72,7 +72,7 @@ import { conditionsPlan, startBannerPlan, turnBannerPlan } from './turnBanner.js
 import { SAVE_PROMPT_TEXT, VictoryScreenLog, victoryPlan } from './victoryScreen.js';
 import { BATTLE_TITLE_LOGO, BATTLE_TITLE_MS, BATTLE_TITLE_Y, battleTitleText, chapterScreenPlan } from './battleTitleCard.js';
 import { cursorCss, extractGroupCursor } from './waitCursor.js';
-import { currentWeatherKind, hasLearnedTactic, usableTacticIdsByWeather, weatherName, type WeatherChange } from '../battle/weather.js';
+import { currentWeatherKind, hasLearnedTactic, learnedTacticIds, weatherName, type WeatherChange } from '../battle/weather.js';
 import { targetAreaOf } from '../vm/battleMiscOps.js';
 import { paginateDialogBody } from '../vm/dialog.js';
 import { audioSettings } from './audioSettings.js';
@@ -80,14 +80,14 @@ import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
 import { presentClassUp, presentLevelUps } from '../vm/levelUpFx.js';
 import { itemUseMeff, presentItemUse } from '../vm/itemUseFx.js';
-import { attackDisplayStart, presentAttackExp, presentAutoBean, presentStrikeResult, withDisplayState } from '../vm/resultFx.js';
+import { attackDisplayStart, presentAttackExp, presentGrowth, presentStrikeResult, withDisplayState } from '../vm/resultFx.js';
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TutorialDemo, UnitFxStep } from './renderer.js';
-import { presentTactic } from '../vm/tacticFx.js';
+import { presentTactic, presentTacticCaster, tacticDisplayStart } from '../vm/tacticFx.js';
 import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
@@ -109,7 +109,7 @@ import { BattleArt } from './battleUi/battleArt.js';
 import { TerrainPopupView } from './battleUi/terrainPopupView.js';
 import { sidePopupPosition, terrainPopupContent, TERRAIN_POPUP_H, TERRAIN_POPUP_W } from './battleUi/terrainPopup.js';
 import { rangeColorIndex, type RangeKind } from './battleUi/rangeTint.js';
-import { moveClickOutcome, reachedCells, rejectStripAnchor } from './battleUi/moveClick.js';
+import { moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from './battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battleUi/itemList.js';
 import { loadSmlmap } from '../data/battleMap.js';
 import { alertBox, confirmBox, openGuard, patternFill, setWindowPattern } from './town/winKit.js';
@@ -200,7 +200,7 @@ interface BattleHitArea {
  * → busy(실행·연출 중, 페이즈 루프가 markActionDone + unitActionDone 처리).
  */
 interface PlayerPhaseUi {
-  mode: 'idle' | 'selected' | 'moving' | 'menu' | 'attack' | 'tactic-pick' | 'tactic-target' | 'item-pick' | 'item-target' | 'busy';
+  mode: 'idle' | 'inspect' | 'selected' | 'moving' | 'menu' | 'attack' | 'tactic-pick' | 'tactic-target' | 'item-pick' | 'item-target' | 'busy';
   slot: number | null;
   range: MoveRangeResult | null;
   /** 이동 전 자리(메뉴에서 취소하면 되돌린다). */
@@ -2588,7 +2588,7 @@ export class PixiRenderer implements SceneRenderer {
     if (this.popupLock) return;
     const ui = this.bp;
     // 이동할 칸 고르는 동안은 팝업을 띄우지 않는다(D-B6, 영상 S_01 164s).
-    const hoverable = !!ui && this.modalDepth === 0 && !this.battleMenu.visible && !this.battleConfirm.visible && ui.mode !== 'busy' && ui.mode !== 'moving' && ui.mode !== 'selected';
+    const hoverable = !!ui && this.modalDepth === 0 && !this.battleMenu.visible && !this.battleConfirm.visible && ui.mode !== 'busy' && ui.mode !== 'moving' && ui.mode !== 'selected' && ui.mode !== 'inspect';
     if (!u || !hoverable) {
       this.hideUnitPopup();
       // 빈 칸 = 지형 팝업(D-B3, 영상 S_01 154s). 평상시(유닛을 고르지 않은 때)만 [근사: 다른 모드의 빈 칸 장면은 영상에 없음].
@@ -2735,7 +2735,7 @@ export class PixiRenderer implements SceneRenderer {
     const range = s.moveRangeOf(u.slot);
     const g = s.grid;
     // 색: 조작할 수 있는 부대 = 파랑(0x3c), 그 밖 = 초록(0x5a) — 튜토리얼 대사 「녹색」「청색」, `0x4543c6`(뷰 +0x64). 공격 칸 = 빨간 체크 테두리.
-    const kind: RangeKind = u.aiMode === 7 && u.faction === Faction.Player ? 'move' : 'aiMove';
+    const kind: RangeKind = u.aiMode === 7 || u.faction === Faction.Player ? 'move' : 'aiMove'; // `0x43f71b`~`0x43f74b`
     const fill = range && g ? reachedCells(range, g.w) : [{ x: u.x, y: u.y }];
     this.paintBattleRange(fill, kind, g ? attackCells(this.attackPatternOf(s, u), u.x, u.y, g.w, g.h) : []);
   }
@@ -2967,6 +2967,8 @@ export class PixiRenderer implements SceneRenderer {
     this.refreshBattleInfo();
     if (ui.mode === 'idle') {
       this.trySelectBattleUnit(cell.x, cell.y);
+    } else if (ui.mode === 'inspect') {
+      void this.finishInspect(true);
     } else if (ui.mode === 'selected') {
       const u = s.units[ui.slot!]!;
       const outcome = moveClickOutcome(ui.range, g.w, u, cell, !!s.unitAt(cell.x, cell.y));
@@ -3068,26 +3070,13 @@ export class PixiRenderer implements SceneRenderer {
       }
       return;
     }
-    if (u.aiMode !== 7) {
-      // 사용자 보고 9: 조작할 수 없는 다른 편 유닛도 정보 창(장수열전·능력치·장비) + 이동/공격 범위를 보여준다
-      // (같은 유닛을 다시 클릭하면 닫는다 — 0x455e12).
-      if (this.battleInfoPanelSlot === u.slot) this.hideUnitInfoPanel();
-      else this.showUnitInfoAndRange(u);
-      this.setBattleNotice(isAllySide(u.slot) ? '우군 부대입니다.' : '적군 부대입니다.');
-      return;
-    }
-    if (u.actionDone) {
-      if (this.battleInfoPanelSlot === u.slot) this.hideUnitInfoPanel();
-      else this.showUnitInfoAndRange(u);
-      this.setBattleNotice('행동이 이미 끝났습니다.');
-      return;
-    }
-    // 유닛을 누를 때 막는 상태는 혼란뿐이다(`0x43f648` 의 `0x43f6d1`, 비트 8 → 「혼란 상태입니다.」 `0x498824`). 부동은 고를 수 있고
-    // 이동력만 0 이며(`0x4418b0`), 금책은 행동 메뉴의 책략 단추에서만 막힌다(`0x43fd31`, onBattleMenuMagic).
-    if (u.ailments & 0x08) {
-      if (this.battleInfoPanelSlot === u.slot) this.hideUnitInfoPanel();
-      else this.showUnitInfoAndRange(u);
-      this.setBattleNotice('혼란 상태입니다.');
+    const refuse = unitRefuseMessage(u);
+    if (refuse !== null) {
+      // `0x43f648`: 범위만 먼저 보이고 다음 클릭을 기다린다. 그 클릭은 어느 칸이든 문구를 띄우고 범위를 걷는 데 쓰인다(finishInspect).
+      this.showUnitInfoAndRange(u);
+      this.inspectMessage = refuse;
+      ui.mode = 'inspect';
+      this.updateBattleHud();
       return;
     }
     // 조작할 수 있는 내 유닛도 정보 창은 띄운다(이동 범위·선택 흐름 자체는 그대로 — 범위 그림은 battleRangeGfx
@@ -3107,6 +3096,23 @@ export class PixiRenderer implements SceneRenderer {
       this.setBattleNotice(`${this.state.personName(u.personId)}: 이동할 칸을 고르십시오.`, 0);
     }
     this.updateBattleHud();
+  }
+
+  /** trySelectBattleUnit 이 범위를 보인 유닛의 문구(ui.mode = 'inspect' 동안). */
+  private inspectMessage = '';
+
+  /**
+   * 조작할 수 없는 유닛의 범위를 보인 뒤의 다음 클릭(`0x43f911` 표의 갈래 0·1·5·6): 왼쪽이면 SE02 + 띠 문구(범위는 그대로 보인다),
+   * 오른쪽이면 SE01 → 범위를 걷고 부대 고르기로 돌아간다.
+   */
+  private async finishInspect(show: boolean): Promise<void> {
+    const ui = this.bp;
+    if (!ui) return;
+    ui.mode = 'busy';
+    this.playSe(show ? 2 : 1, 1);
+    if (show) await this.showStripBanner(this.inspectMessage);
+    if (this.bp !== ui) return;
+    this.deselectBattleUnit();
   }
 
   private deselectBattleUnit(): void {
@@ -3212,7 +3218,10 @@ export class PixiRenderer implements SceneRenderer {
     this.updateBattleHud();
   }
 
-  /** 책략 목록(책략 창 `0x46849f`, 대화상자 282 — D26): 표 「책략명/효과/MP」 + 「취소」. 날씨로 못 쓰는 것은 올리지 않는다. */
+  /**
+   * 책략 목록(책략 창 `0x46849f`, 대화상자 282 — D26): 표 「책략명/효과/MP」 + 「취소」. 배운 책략은 모두 오르고(`0x467a14`), MP 가 모자란
+   * 줄만 회색에 MP 숫자가 짙은 빨강(`0x4677af` 0x80)으로 남으며 눌러도 반응이 없다. 날씨·HP·보옥은 고른 뒤에 알린다(onPickTactic).
+   */
   private onBattleMenuMagic(): void {
     const ui = this.bp;
     const s = this.battleSession;
@@ -3224,7 +3233,7 @@ export class PixiRenderer implements SceneRenderer {
       void this.showTargetPickMessage('금책 상태입니다.', 'menu');
       return;
     }
-    const ids = usableTacticIdsByWeather(s, ui.slot); // 날씨 종류(기후 표)로 거른다(battle/weather.ts)
+    const ids = learnedTacticIds(s, ui.slot);
     const tactics = s.getTactics();
     const items = s.getItems();
     const caster = s.units[ui.slot]!;
@@ -3233,7 +3242,7 @@ export class PixiRenderer implements SceneRenderer {
       const t = tactics[id]!;
       const cost = mpCost(t, casterEquip);
       // 이름 앞 16×16 아이콘 = MgcIcon.dll 100 + 2·(레코드 +0x10)(D-B7, 영상 S_01 168s 선풍 노란 회오리, battleArt.ts).
-      return { cells: [t.name, tacticEffectName(t.effectType), String(cost)], icon: this.battleArt.tacticIcon(t.animation), onClick: caster.mp >= cost ? () => this.onPickTactic(id) : null };
+      return { cells: [t.name, tacticEffectName(t.effectType), String(cost)], icon: this.battleArt.tacticIcon(t.animation), onClick: caster.mp >= cost ? () => this.onPickTactic(id) : null, disabledColors: { 2: 0x800000 } };
     });
     const win = buildTableWindow(
       this.menuArt(),
@@ -3330,6 +3339,13 @@ export class PixiRenderer implements SceneRenderer {
     const u = s.units[ui.slot]!;
     const tactic = s.getTactics()[tacticId];
     this.closeBattleMenu();
+    // 시전 처리(`0x427cbf`) 맨 앞의 검사 `0x422439(…, 1)`: 걸리면 띠 문구 뒤 책략 창으로 돌아간다.
+    const ctx = { classes: s.getClasses(), items: s.getItems(), moveTable: s.getMoveTable(), tactics: s.getTactics() };
+    const reject = tacticCastReject(tacticId, u, ctx, currentWeatherKind(s.setup));
+    if (reject !== null) {
+      void this.showTargetPickMessage(reject, 'tactic-list');
+      return;
+    }
     if (tactic && !tacticFiltersByFaction(tacticId)) {
       // 기합·패기·명상·날씨·모래폭풍·현무·백호: 처리기가 대상 고르기 `0x45731d` 를 부르지 않는다 — 고르면 바로 시전한다
       // (대상은 tactics.ts immediateTacticTargets).
@@ -3470,16 +3486,19 @@ export class PixiRenderer implements SceneRenderer {
     const s = this.battleSession;
     if (!s) return;
     if (result.targets.length === 0) await this.battleScrollTo(center.x, center.y);
-    try {
-      await presentTactic(s, result, tactic?.name ?? '', this);
-    } finally {
-      this.battleFx.clearOverride(casterSlot);
-      for (const t of result.targets) this.battleFx.clearOverride(t.slot);
-      this.clearTacticNumbers();
-    }
-    await this.playTacticBeans(result);
-    await this.playTacticResult(result);
-    await this.reportTacticLevelUps(result);
+    const nameOf = (id: number): string => this.state.personName(id);
+    // 모델은 이미 끝까지 바뀌었다 — 화면 값(HP·MP·경험치)을 적용 전으로 되돌렸다가 원작 쓰기 순서대로 맞춘다.
+    await withDisplayState(s, tacticDisplayStart(result), async () => {
+      try {
+        await presentTactic(s, result, tactic?.name ?? '', this, nameOf);
+      } finally {
+        this.battleFx.clearOverride(casterSlot);
+        for (const t of result.targets) this.battleFx.clearOverride(t.slot);
+        this.clearTacticNumbers();
+      }
+      await this.playTacticResult(result);
+      await presentTacticCaster(s, result, this, nameOf);
+    });
     // 결함 3: 책략 자세·대상 쪽 UNIT_ANIM 덮어쓰기가 남지 않게 끝에서 한 번 지운다(s00-re 가 순서를 바꿔도 최소 변경으로 머지되게).
     this.battleFx.clearOverride(casterSlot);
     for (const t of result.targets) this.battleFx.clearOverride(t.slot);
@@ -3596,17 +3615,6 @@ export class PixiRenderer implements SceneRenderer {
     this.battleFx.clearOverride(result.targetSlot);
   }
 
-  /** 책략 피해 뒤 자동 콩(0x3E, `0x4252f9`~`0x4253d6`): 콩을 쓴 대상마다 도구 연출 → 회복 결과 창. */
-  private async playTacticBeans(result: TacticCastResult): Promise<void> {
-    const s = this.battleSession;
-    if (!s || this.battleAiFastForward) return;
-    const beans = result.targets.filter((t) => t.beanHeal > 0 && s.units[t.slot]);
-    const start = new Map(beans.map((t) => [t.slot, { hp: s.units[t.slot]!.hp - t.beanHeal }]));
-    await withDisplayState(s, start, async () => {
-      for (const t of beans) await presentAutoBean(this, s, t.slot, t.beanHeal);
-    });
-  }
-
   /** 책략 연출 뒤 정리: 날씨가 바뀌었으면 안내. HP 0 유닛은 행동 끝(controls.unitActionDone)의 공용 퇴장 연출이 지운다. */
   private async playTacticResult(result: TacticCastResult): Promise<void> {
     const s = this.battleSession;
@@ -3622,13 +3630,6 @@ export class PixiRenderer implements SceneRenderer {
     const u = s?.units[slot];
     if (!s || !u) return;
     await presentLevelUps(this, s, u.personId, this.state.personName(u.personId), u.classId, fromLevel, u.level);
-  }
-
-  private async reportTacticLevelUps(result: TacticCastResult): Promise<void> {
-    const s = this.battleSession;
-    if (!s || result.casterLevelUps <= 0) return;
-    const u = s.units[result.casterSlot];
-    if (u) await this.showLevelUps(u.slot, u.level - result.casterLevelUps);
   }
 
   private backToBattleMenu(): void {
@@ -3673,6 +3674,8 @@ export class PixiRenderer implements SceneRenderer {
       this.trySelectBattleUnit(u.x, u.y);
     } else if (ui.mode === 'selected') {
       this.deselectBattleUnit();
+    } else if (ui.mode === 'inspect') {
+      void this.finishInspect(false);
     } else if (ui.mode === 'idle' && this.battleInfoPanelSlot !== null) {
       // 다른 편 유닛을 살펴보던 정보 창을 Esc/우클릭으로 닫는다.
       this.hideUnitInfoPanel();
@@ -3896,18 +3899,18 @@ export class PixiRenderer implements SceneRenderer {
 
   /**
    * 결과 창 `0x452964(대상, 상대, −HP, −MP, 경험치, 무기, 방어구, 1)`: 값이 모두 0 이면 아무것도 하지 않는다. HP/MP 막대를 i = 4..0 마다
-   * 1틱씩 d·i/4 만큼 덜 찬 데서 지금 값으로 채우고(`0x452d74`~`0x452e68`), 마지막 인자 1 이면 8틱 둔 뒤 다시 그린다. 대상이 플레이어
+   * 1틱씩 d·i/4 만큼 덜 찬 데서 지금 값으로 채우고(`0x452d74`~`0x452e68`), 8틱(마지막 인자가 0 이면 4틱, `0x452e79`) 둔 뒤 창을 걷는다. 대상이 플레이어
    * 부대(유닛 +5 = 0, `0x4420b5`)면 경험치 막대가 있는 창(`0x452016`)이다: 경험치도 같은 5단계로 옛 값 + 얻은 양까지 차고, 4틱 뒤 무기·
    * 방어구 경험치 숫자가 얻은 양/3 씩 4단계로 오른다(resultExpValues). 클릭으로 넘기지 않는다(`0x4036a0` 틱 대기). 창 모양은 정보 팝업을 빌려 쓴다 [근사].
    * HP/MP 는 이미 바뀐 값, 레벨·경험치는 아직 옛 값이어야 한다(vm/resultFx.ts).
    */
-  async battleResultPopup(slot: number, dHp: number, dMp: number, gains: ResultGains): Promise<void> {
+  async battleResultPopup(slot: number, dHp: number, dMp: number, gains: ResultGains, hold = true): Promise<void> {
     if (dHp === 0 && dMp === 0 && gains.exp === 0 && gains.weaponExp === 0 && gains.armorExp === 0) return;
     const u = this.battleViewSession?.units[slot];
     const player = u?.faction === Faction.Player;
     const equipGain = gains.weaponExp > 0 || gains.armorExp > 0;
     if (!u || u.status !== UnitStatus.OnMap || !this.battleViewVisible) {
-      await this.wait((13 + (player ? 4 : 0) + (player && equipGain ? 4 : 0)) * 50);
+      await this.wait(((hold ? 13 : 9) + (player ? 4 : 0) + (player && equipGain ? 4 : 0)) * 50);
       return;
     }
     const show = (i: number, equipStep: number | null): void => {
@@ -3930,7 +3933,7 @@ export class PixiRenderer implements SceneRenderer {
           }
         }
       }
-      await this.wait(8 * 50);
+      await this.wait((hold ? 8 : 4) * 50);
     } finally {
       this.hideUnitPopup();
       this.popupLock = false;
@@ -3983,22 +3986,6 @@ export class PixiRenderer implements SceneRenderer {
       while (this.clickSeq === seq && performance.now() < until) await sleep(16);
     } finally {
       box.destroy({ children: true });
-    }
-  }
-
-  /** 일기토 뒤 경험치 팝업(D24 와 같은 창): Lv·HP/MP·분홍 Exp 막대·무기/방어구 경험치. 약 1초 또는 클릭. */
-  private async showExpPopup(slot: number): Promise<void> {
-    const u = this.battleViewSession?.units[slot];
-    if (!u || u.status !== UnitStatus.OnMap) return;
-    this.popupLock = true;
-    try {
-      this.showUnitPopup(u, { exp: resultExpValues(u, { exp: 0, weaponExp: 0, armorExp: 0 }, 0, null) });
-      const seq = this.clickSeq;
-      const until = performance.now() + 1000 / devTimeScale;
-      while (this.clickSeq === seq && performance.now() < until) await sleep(16);
-    } finally {
-      this.hideUnitPopup();
-      this.popupLock = false;
     }
   }
 
@@ -4518,11 +4505,15 @@ export class PixiRenderer implements SceneRenderer {
     if (!this.duelView.layer.parent) this.battleLayer.addChildAt(this.duelView.layer, this.battleLayer.getChildIndex(this.battleView) + 1);
     await this.duelView.run(cmd, this.battlePal);
     if (cmd.kind === 'end' && cmd.exp) {
-      // `0x452964` 경험치 표시 → `0x408d42` 경험치 쓰기(모델은 VM 이 이미 바꿈).
-      // 원작 `0x452964` 는 공격 경험치(Attack_GiveExp `0x405ffc`)와 같은 경험치 창이다 — 떠오르는 「EXP+n」 글자는 없다.
-      const u = this.battleViewSession?.units[cmd.exp.slot];
-      if (u) await this.showExpPopup(u.slot);
-      if (cmd.exp.levelUps > 0 && u) await this.showLevelUps(u.slot, u.level - cmd.exp.levelUps);
+      // `0x44ba60`: `0x452964` 경험치 결과 창(옛 값에서 얻은 만큼 차오른다) → `0x408d42` 경험치 쓰기·레벨업 표시.
+      const s = this.battleViewSession;
+      const { slot, exp, growth } = cmd.exp;
+      const u = s?.units[slot];
+      if (!s || !u) return;
+      await withDisplayState(s, new Map([[slot, growth.before]]), async () => {
+        await this.battleResultPopup(slot, 0, 0, { exp, weaponExp: 0, armorExp: 0 });
+        await presentGrowth(this, s, (id) => this.state.personName(id), u, growth);
+      });
     }
   }
 

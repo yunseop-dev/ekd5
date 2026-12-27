@@ -11,7 +11,7 @@ import type { SceneRenderer } from '../scene/renderer.js';
 import { presentItemUse } from './itemUseFx.js';
 import { presentEquipLevelUps, presentLevelUps } from './levelUpFx.js';
 
-type NameOf = (personId: number) => string;
+export type NameOf = (personId: number) => string;
 
 /** 화면에 보일 HP/MP/레벨/경험치·장비 경험치. 없는 항목은 그대로 둔다. */
 export type DisplayState = Partial<GrowthSnapshot> & { hp?: number; mp?: number; weaponExp?: number; armorExp?: number };
@@ -39,6 +39,9 @@ export async function withDisplayState(s: BattleSession, start: ReadonlyMap<numb
     if (!u) continue;
     finals.push([u, { hp: u.hp, mp: u.mp, level: u.level, exp: u.exp, maxHp: u.maxHp, maxMp: u.maxMp, weaponExp: u.equip.weaponExp, armorExp: u.equip.armorExp }]);
     writeDisplay(u, v);
+    // 가득 찬 채 레벨이 오르면 모델 HP/MP 는 이미 새 최대치다 — 레벨업 전 창에 「250/244」로 보이지 않게 옛 최대치로 자른다.
+    if (v.maxHp !== undefined) u.hp = Math.min(u.hp, v.maxHp);
+    if (v.maxMp !== undefined) u.mp = Math.min(u.mp, v.maxMp);
   }
   try {
     await run();
@@ -75,7 +78,7 @@ export async function presentStrikeResult(r: SceneRenderer, s: BattleSession, na
   await presentAutoBean(r, s, targetSlot, strike.beanHeal);
 }
 
-async function presentEquip(r: SceneRenderer, s: BattleSession, nameOf: NameOf, u: BattleUnit, slot: 'weapon' | 'armor', up: EquipLevelUp | null): Promise<void> {
+export async function presentEquip(r: SceneRenderer, s: BattleSession, nameOf: NameOf, u: BattleUnit, slot: 'weapon' | 'armor', up: EquipLevelUp | null): Promise<void> {
   if (up) await presentEquipLevelUps(r, s, u.personId, nameOf(u.personId), slot, up);
 }
 
@@ -92,7 +95,7 @@ export async function presentAttackExp(r: SceneRenderer, s: BattleSession, nameO
   await presentEquip(r, s, nameOf, u, 'weapon', result.weaponLevelUp);
 }
 
-async function presentGrowth(r: SceneRenderer, s: BattleSession, nameOf: NameOf, u: BattleUnit, growth: AttackResult['attackerGrowth']): Promise<void> {
+export async function presentGrowth(r: SceneRenderer, s: BattleSession, nameOf: NameOf, u: BattleUnit, growth: AttackResult['attackerGrowth']): Promise<void> {
   if (!growth) return;
   applyGrowth(u, growth.after);
   await presentLevelUps(r, s, u.personId, nameOf(u.personId), u.classId, growth.before.level, growth.after.level);

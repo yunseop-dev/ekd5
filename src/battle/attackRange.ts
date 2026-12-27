@@ -2,6 +2,8 @@
 // 패턴 번호 = 장비 효과 0x2a(간접 공격) 값이 있으면 그 값, 없으면 병과 attackRange(0x441a1f).
 // 조립 힌트: 화면 단계는 attackCells(pattern, x, y, w, h) 로 빨간 칸을 칠한다(phase 1 은 표시만, 피해 계산 없음).
 
+import { type Equipment, equipEffectValue } from './items.js';
+
 export type Offset = readonly [number, number];
 /** 패턴 10: 맵 전체(그림이 전부 빨강). */
 export const ATTACK_ALL = 'all';
@@ -67,9 +69,9 @@ export function attackCells(pattern: number, x: number, y: number, w: number, h:
   return out;
 }
 
-// ---- 책략 효과 범위(EFFAREA.E5, 0~9). 근거: ekd5-battle-notes-formula.md 0.5(런타임 +0x0D)
-// 와 ekd5-battle-notes-map.md 0.1 그림 표본("0 1칸, 1 십자, 2 3×3, 3 반경2 마름모, 6 반경3 마름모,
-// 4·5 직선형(찌르기)"). 7~9 는 그림·코드 모두 대조하지 못해 1칸(자기 칸만)으로 둔다 [추정].
+// ---- 효과 범위(EFFAREA.E5, 0~9). 책략 +0x0D 와 공격의 효과 범위(`0x407c08`)가 같은 `0x437ea6` 을 쓴다.
+// 근거: ekd5-battle-notes-formula.md 0.5, ekd5-battle-notes-map.md 0.1 그림 표본("0 1칸, 1 십자, 2 3×3, 3 반경2 마름모,
+// 6 반경3 마름모"), 4·5 = `0x438244`·`0x43832a`. 7~9 는 대조하지 못해 1칸(대상 칸만)으로 둔다 [추정].
 
 /** 효과 범위 패턴 0~9 → 중심(선택한 칸) 기준 상대좌표(중심 포함). */
 const EFFECT_AREA_PATTERNS: readonly (readonly Offset[])[] = [
@@ -77,24 +79,46 @@ const EFFECT_AREA_PATTERNS: readonly (readonly Offset[])[] = [
   [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0]], // 1: 십자(중심 + 상하좌우 1칸)
   cellsWhere(1, () => true).concat([[0, 0]]), // 2: 3×3
   [[0, 0], ...ring(1, 2)], // 3: 반경 2 마름모 — 추정: "반경2" = 중심 포함 거리 0~2
-  [[0, 0], [1, 0], [2, 0]], // 4: 직선형(찌르기, 추정: 정면 2칸 — 방향 회전은 호출부 책임)
-  [[0, 0], [1, 0]], // 5: 직선형(찌르기, 추정: 정면 1칸)
+  [[0, 0]], // 4: 대상 칸 + 그 뒤 1칸(THRUST_DEPTH)
+  [[0, 0]], // 5: 대상 칸 + 그 뒤 5칸(THRUST_DEPTH)
   [[0, 0], ...ring(1, 3)], // 6: 반경 3 마름모
   [[0, 0]], // 7 [추정: 그림 미대조, 1칸으로 둠]
   [[0, 0]], // 8 [추정]
   [[0, 0]], // 9 [추정]
 ];
 
-/** 패턴 번호 → 상대좌표 목록(중심 포함). 범위 밖 번호는 중심 1칸. */
-export function effectAreaOffsets(pattern: number): readonly Offset[] {
+/** 직선형 4·5 가 대상 뒤로 뻗는 칸 수(`0x438244` 1번, `0x4383da`~`0x43842f` 5번). */
+const THRUST_DEPTH: Readonly<Record<number, number>> = { 4: 1, 5: 5 };
+
+/**
+ * 직선형(4·5)이 뻗는 방향 = 쏘는 유닛(+6/+7) → 대상 칸의 부호(가로·세로 따로라 대각선도 된다, `0x43835e`~`0x4383d3`).
+ */
+export function areaDirection(origin: { x: number; y: number }, center: { x: number; y: number }): Offset {
+  return [Math.sign(center.x - origin.x), Math.sign(center.y - origin.y)];
+}
+
+/** 패턴 번호 → 상대좌표 목록(중심 포함). 직선형은 dir(areaDirection)로 뻗는다. 범위 밖 번호는 중심 1칸. */
+export function effectAreaOffsets(pattern: number, dir: Offset = [0, 0]): readonly Offset[] {
+  const depth = THRUST_DEPTH[pattern] ?? 0;
+  if (depth > 0 && (dir[0] !== 0 || dir[1] !== 0)) return Array.from({ length: depth + 1 }, (_, i): Offset => [dir[0] * i, dir[1] * i]);
   return EFFECT_AREA_PATTERNS[pattern] ?? [[0, 0]];
 }
 
-/** 중심(cx, cy) 기준 효과 범위의 맵 안 칸 목록(맵 크기 w×h, 범위 밖 제외, 중복 제거). */
-export function effectAreaCells(pattern: number, cx: number, cy: number, w: number, h: number): { x: number; y: number }[] {
+/**
+ * 공격의 효과 범위 번호(`0x407c08`): 궁기병 2·3단계(병과 16·17) = 1(십자), 병과 43 = 4(대상 뒤 1칸), 그 밖은 장비 효과 0x2B 의 값,
+ * 없으면 0(대상 칸만).
+ */
+export function attackEffectArea(classId: number, equipment: Equipment): number {
+  if (classId === 16 || classId === 17) return 1;
+  if (classId === 43) return 4;
+  return equipEffectValue(0x2b, equipment) ?? 0;
+}
+
+/** 중심(cx, cy) 기준 효과 범위의 맵 안 칸 목록(맵 크기 w×h, 범위 밖 제외, 중복 제거). origin = 쏘는 유닛 칸(직선형의 방향). */
+export function effectAreaCells(pattern: number, cx: number, cy: number, w: number, h: number, origin: { x: number; y: number } = { x: cx, y: cy }): { x: number; y: number }[] {
   const seen = new Set<number>();
   const out: { x: number; y: number }[] = [];
-  for (const [dx, dy] of effectAreaOffsets(pattern)) {
+  for (const [dx, dy] of effectAreaOffsets(pattern, areaDirection(origin, { x: cx, y: cy }))) {
     const x = cx + dx;
     const y = cy + dy;
     if (x < 0 || y < 0 || x >= w || y >= h) continue;

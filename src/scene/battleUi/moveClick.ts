@@ -6,9 +6,22 @@
 //  를 `0x431c4c(2, 문구)` 로 보이고 선택 루프(`0x43f781`)로 돌아간다 — 범위·선택은 그대로다. 취소는 오른쪽 클릭.
 // 영상 S_01 386s: 범위 밖 빈 칸 클릭 → 범위 유지 + 양피지 띠 「이동 범위가 아닙니다.」(클릭 칸 바로 아래).
 import type { MoveRangeResult } from '../../battle/move.js';
+import { Ailment, type BattleUnit, isAllySide } from '../../battle/types.js';
 
 export const MSG_OUT_OF_RANGE = '이동 범위가 아닙니다.';
 export const MSG_OCCUPIED = '다른 부대가 있으므로 이동할 수 없습니다.';
+
+/**
+ * 누른 유닛을 조작할 수 없으면 그 이유(`0x43f648` 앞부분 `0x43f677`~`0x43f6ee` 의 판정 순서 그대로), 조작할 수 있으면 null.
+ * 적 → 사람이 조작하지 않는 유닛 → 혼란(비트 8) → 행동 끝. 부동·금책은 막지 않는다(부동은 이동력만 0, 금책은 책략 단추에서 막힌다).
+ */
+export function unitRefuseMessage(u: Pick<BattleUnit, 'slot' | 'aiMode' | 'ailments' | 'actionDone'>): string | null {
+  if (!isAllySide(u.slot)) return '적군 부대입니다.';
+  if (u.aiMode !== 7) return '우군 부대입니다.';
+  if (u.ailments & Ailment.Confusion) return '혼란 상태입니다.';
+  if (u.actionDone) return '행동이 이미 끝났습니다.';
+  return null;
+}
 
 const UNREACHED = 0xffff;
 

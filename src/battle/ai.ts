@@ -1,7 +1,7 @@
 // 적 AI(이동·공격·책략 계획). 근거: formula-notes 0.11, §5 근거, map 노트 0.6/2.6.
 // 조립 힌트: 전투 루프가 AI 페이즈마다 행동 순번(+0xb)대로 planAiAction() 을 불러 결과를 그대로
 // session.applyMove()/combat.resolveAttack()/tactics.resolveTactic() 에 넘긴다(여기서는 상태를 바꾸지 않는다).
-import { attackCells, effectAreaOffsets } from './attackRange.js';
+import { areaDirection, attackCells, attackEffectArea, effectAreaOffsets } from './attackRange.js';
 import { physDamage } from './combat.js';
 import { type CombatStats, computeCombatStats, terrainEffect } from './combatStats.js';
 import { familyOf, isMageFamily } from './family.js';
@@ -75,21 +75,24 @@ function attackPatternOf(session: BattleSession, unit: BattleUnit, stats: Combat
  * Ai_AttackScore(0x43abc0) 근사: 예상 피해(랜덤 없이 PhysDamage) 기반 점수 + 보정. from = 공격할 칸(후보 칸).
  * 지형 효과와 "대상이 그 칸에 반격할 수 있으면 −1" 은 후보 칸 기준이다(formula-notes 0.11 "그 칸") — 예전에는 현재 칸을 썼다.
  */
-function attackScoreAgainst(session: BattleSession, mode: number, attacker: BattleUnit, target: BattleUnit, enemyLeaderPerson: number | null, from: Cell = attacker): number {
+export function attackScoreAgainst(session: BattleSession, mode: number, attacker: BattleUnit, target: BattleUnit, enemyLeaderPerson: number | null, from: Cell = attacker): number {
   const aStats = statsOf(session, attacker);
   const tStats = statsOf(session, target);
   const terrainA = session.terrainAt(from.x, from.y);
-  const terrainT = session.terrainAt(target.x, target.y);
   const effA = terrainA === null ? 10 : terrainEffect(attacker.classId, terrainA, session.getMoveTable());
-  const effT = terrainT === null ? 10 : terrainEffect(target.classId, terrainT, session.getMoveTable());
-  const dmg = physDamage(
-    { level: attacker.level, classId: attacker.classId, stats: aStats, terrainEff: effA },
-    { hp: target.hp, classId: target.classId, stats: tStats, terrainEff: effT },
-    // AI 평가용: random=false 라 Rng 를 실제로 쓰지 않는다(타입만 맞추면 되므로 더미).
-    { below: () => 0, percent: () => true, rand15: () => 0, getSeed: () => 0, setSeed: () => {} } as unknown as Rng,
-    false,
-    false,
-  ).value;
+  // 예상 피해(`0x43dd5b(대상, 0, 0)`): 난수 없이 구한다.
+  const expected = (t: BattleUnit, stats: CombatStats): number => {
+    const terr = session.terrainAt(t.x, t.y);
+    const terrainEff = terr === null ? 10 : terrainEffect(t.classId, terr, session.getMoveTable());
+    return physDamage(
+      { level: attacker.level, classId: attacker.classId, stats: aStats, terrainEff: effA },
+      { hp: t.hp, classId: t.classId, stats, terrainEff },
+      NO_RNG,
+      false,
+      false,
+    ).value;
+  };
+  const dmg = expected(target, tStats);
 
   let score: number;
   if (dmg >= target.hp) score = 80;
@@ -102,15 +105,40 @@ function attackScoreAgainst(session: BattleSession, mode: number, attacker: Batt
   score += target.personId < 0xae ? (isNamedLeader ? 8 : 4) : 0;
 
   // 책략가 계열은 점수 75 미만이면 공격보다 책략을 우선(0 처리) — formula-notes 0.11.
-  if (score < 75 && isMageFamily(familyOf(attacker.classId))) score = 0;
+  if (score < 75 && isMageFamily(familyOf(attacker.classId))) return 0;
 
-  // 대상이 이 칸에 반격할 수 있으면 -1(간단화: 사정거리만 확인, 사망·혼란 등은 보지 않는다 [추정: 세부 생략]).
+  // 범위 공격(`0x43adb4`~`0x43ae47`): 효과 범위 안의 다른 적(중심 = 대상은 뺀다)마다 `0x43af36` 갈래 0(책략 id 0xff) — 예상 피해가
+  // HP 이상이면 +10, 최대 HP 의 1/10 이상이면 +4. 하나도 없으면 −4(최소 0). 칸 점유로 모으므로 공격자는 아직 지금 칸에 있다.
+  const area = attackEffectArea(attacker.classId, aStats.equipment);
+  if (area !== 0) {
+    const others = areaOthers(session, area, attacker, target, (x, y) => session.unitAt(x, y)).filter((u) => isAllySide(u.slot) !== isAllySide(attacker.slot));
+    if (others.length === 0) score = Math.max(score - 4, 0);
+    for (const u of others) {
+      const d = expected(u, statsOf(session, u));
+      score += d >= u.hp ? 10 : d * 10 >= u.maxHp ? 4 : 0;
+    }
+  }
+
+  // 대상이 이 칸에 반격할 수 있으면 -1(간단화: 사정거리만 확인, 사망·혼란 등은 보지 않는다 [추정: 세부 생략]). 1점 이하는 그대로(`0x43af1d`).
   const pattern = attackPatternOf(session, target, tStats);
   const g = session.grid;
-  if (g && attackCells(pattern, target.x, target.y, g.w, g.h).some((c) => c.x === from.x && c.y === from.y)) {
+  if (g && attackCells(pattern, target.x, target.y, g.w, g.h).some((c) => c.x === from.x && c.y === from.y) && score > 1) {
     score -= 1;
   }
   return score;
+}
+
+/** 효과 범위 안 유닛에서 중심(대상) 칸을 뺀 것(`0x437c4d`). 직선형의 방향은 쏘는 유닛이 지금 서 있는 칸에서 잰다. */
+function areaOthers(session: BattleSession, pattern: number, origin: Cell, center: Cell, at: (x: number, y: number) => BattleUnit | null): BattleUnit[] {
+  const g = session.grid;
+  if (!g) return [];
+  return effectAreaOffsets(pattern, areaDirection(origin, center)).flatMap(([dx, dy]) => {
+    if (dx === 0 && dy === 0) return [];
+    const x = center.x + dx;
+    const y = center.y + dy;
+    const u = x < 0 || y < 0 || x >= g.w || y >= g.h ? null : at(x, y);
+    return u ? [u] : [];
+  });
 }
 
 /**
@@ -766,19 +794,10 @@ function aiTargetSlot(session: BattleSession, caster: BattleUnit): number {
  */
 function areaBonus(session: BattleSession, caster: BattleUnit, id: number, center: Cell, base: number, mode: 0 | 1 | 5, casterCell: Cell): number {
   const t = session.getTactics()[id]!;
-  const g = session.grid!;
-  const others: BattleUnit[] = [];
-  for (const [dx, dy] of effectAreaOffsets(t.areaPattern)) {
-    if (dx === 0 && dy === 0) continue;
-    const x = center.x + dx;
-    const y = center.y + dy;
-    if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
-    let u: BattleUnit | null = null;
-    if (x === casterCell.x && y === casterCell.y) u = caster;
-    else if (!(x === caster.x && y === caster.y)) u = session.unitAt(x, y);
-    if (!u || !tacticFactionAllows(t, caster, u)) continue;
-    others.push(u);
-  }
+  const others = areaOthers(session, t.areaPattern, caster, center, (x, y) => {
+    if (x === casterCell.x && y === casterCell.y) return caster;
+    return x === caster.x && y === caster.y ? null : session.unitAt(x, y);
+  }).filter((u) => tacticFactionAllows(t, caster, u));
   if (others.length === 0) return base > 4 ? base - 4 : 0;
   const goal = aiTargetSlot(session, caster);
   let sum = 0;

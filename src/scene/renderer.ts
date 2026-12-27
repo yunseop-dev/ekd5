@@ -260,9 +260,9 @@ export interface SceneRenderer {
   battleEntered?(): void;
   /**
    * 결과 창 `0x452964(대상, 상대, −HP, −MP, 경험치, 무기, 방어구, 1)`. dHp·dMp 는 오른 양(피해는 음수), 유닛의 HP/MP 는 이미 바뀐
-   * 값이고 레벨·경험치는 아직 옛 값이다(vm/resultFx.ts). 모두 0 이면 창이 없다. 선택 구현.
+   * 값이고 레벨·경험치는 아직 옛 값이다(vm/resultFx.ts). 모두 0 이면 창이 없다. hold = 마지막 인자(기본 1): 다 찬 창을 8틱 둔다. 선택 구현.
    */
-  battleResultPopup?(slot: number, dHp: number, dMp: number, gains: ResultGains): Promise<void>;
+  battleResultPopup?(slot: number, dHp: number, dMp: number, gains: ResultGains, hold?: boolean): Promise<void>;
   /** 장비 레벨업 창(`0x4087df` 뒷부분, 화면 가운데 256×96). level = 오른 뒤 레벨. 선택 구현. */
   battleEquipWindow?(info: { itemId: number; level: number; personName: string }): Promise<void>;
   /**
