@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { parseMaster } from '../../src/data/master.js';
 import { buildTableWindow, mpBarWidths } from '../../src/scene/battleUi/menus.js';
 import { INITIAL_SORT, compareItems, compareTactics, sortByColumn, type SortedColumn } from '../../src/town/listSort.js';
-import { shopListView } from '../../src/scene/town/shopWidgets.js';
 import { listView } from '../../src/scene/town/winKit.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
 
@@ -60,11 +59,11 @@ describe('목록 머리 클릭 정렬', () => {
   });
 });
 
-describe('마을 목록(구입 = shopListView, 매각·장비 창고 = listView)', () => {
+describe('마을 목록(listView)', () => {
   it('머리를 누르면 줄이 정렬되고, 고른 줄은 그 줄을 따라가며, 다시 채워도 정렬이 유지된다', () => {
-    for (const make of [listView<number>, shopListView<number>]) {
+    {
       const cols = [{ title: '이름', width: 60 }, { title: '값', width: 40 }];
-      const list = make(new Container(), 0, 0, 200, 150, cols, { compare: (c, a, b) => (c === 0 ? a - b : b - a) });
+      const list = listView<number>(new Container(), 0, 0, 200, 150, cols, { compare: (c, a, b) => (c === 0 ? a - b : b - a) });
       const row = (n: number) => ({ cells: [String(n), String(n)], data: n });
       list.setRows([1, 2, 3].map(row));
       list.select(0);

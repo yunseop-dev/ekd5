@@ -106,6 +106,36 @@ export function buyConfirmText(itemName: string, unitPrice: number, qty: number 
   return `${itemName}${p} ${qty}개로 금 ${unitPrice * qty} 입니다.\n구입해도 좋습니까?`;
 }
 
+/** 매각 확인 말풍선: 무기·방어구 0x48feb0 「%s Lv.%2d%s 금 %d 입니다.」, 보조구 0x48fee0(`0x46d085`~`0x46d12d`). */
+export function sellConfirmText(item: Item, level: number, price: number): string {
+  const kind = itemKind(item);
+  const who = kind === 'weapon' || kind === 'armor' ? `${item.name} Lv.${String(level).padStart(2)}${'136780'.includes(String(level % 10)) ? '은' : '는'}` : `${item.name}${topicParticle(item.name)}`;
+  return `${who} 금 ${price} 입니다.\n매각해도 좋습니까?`;
+}
+
+/** 도구 매각 말풍선: 0x48fe10, 수량이 비면 0x48fe78(`0x4703dd`). */
+export function sellQuantityText(itemName: string, unitPrice: number, qty: number): string {
+  const p = topicParticle(itemName);
+  return qty > 0 ? `${itemName}${p} ${qty}개로 금 ${unitPrice * qty} 입니다.\n매각해도 좋습니까?` : `${itemName}${p} 1개당 금 ${unitPrice} 입니다.\n매각할 양을 입력해 주십시오.`;
+}
+
+/** 덤을 받았을 때(0x48ff40): 「상인은 Lv. 3의 %s%s\n몹시 마음에 들었는지\n%s%s 주었습니다.」. 조사 = `0x40e9c8(이름, 0 / 2)` 이/가·을/를. */
+export function sellGiftText(itemName: string, level: number, giftName: string): string {
+  const jong = (n: string): boolean => (n.charCodeAt(n.length - 1) - 0xac00) % 28 !== 0;
+  return `상인은 Lv.${String(level).padStart(2)}의 ${itemName}${jong(itemName) ? '이' : '가'}\n몹시 마음에 들었는지\n${giftName}${jong(giftName) ? '을' : '를'} 주었습니다.`;
+}
+
+/**
+ * Lv 3 인 일반(고유가 아닌) 무기·방어구를 팔면 상인이 덤으로 주는 아이템(`0x40d989`: 레벨 = 3, `0x40cbf1` 고유 아님, 종류별 표 0x40da80).
+ * 검 → 경험의 열매, 창·포차 → 무력, 활·곤봉 → 운, 부채·보검 → 지력, 갑옷 → 통솔력, 옷 → 민첩성. 없으면 null.
+ */
+const SELL_GIFT: Record<number, number> = { 0: 103, 2: 98, 4: 102, 6: 102, 8: 98, 10: 99, 12: 99, 14: 100, 16: 101 };
+export function sellGift(item: Item, level: number): number | null {
+  const kind = itemKind(item);
+  if ((kind !== 'weapon' && kind !== 'armor') || item.uniqueFlag === 1 || level !== 3) return null;
+  return SELL_GIFT[item.type] ?? null;
+}
+
 /** 수량이 비었을 때(0) 구입 말풍선(`0x48fe40`, `0x47027e` 빈 칸 갈래). */
 export function buyUnitPriceText(itemName: string, unitPrice: number): string {
   return `${itemName}${topicParticle(itemName)} 1개당 금 ${unitPrice} 입니다.\n구입할 양을 입력해 주십시오.`;

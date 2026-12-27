@@ -102,7 +102,10 @@ import { battleTitleFor } from './battleTitle.js';
 import { getSettings } from './hud/gameSettings.js';
 import { MinimapView } from './hud/minimapView.js';
 import { openGeneralListWindow, openItemListWindow, openSettingsWindow, openTreasureWindow, openVersionWindow, type WindowHost } from './hud/windows.js';
-import { generalInfoData, openGeneralInfo } from './battleUi/generalInfo.js';
+import { type GeneralInfoHost, generalInfoData, openGeneralInfo, partyInfoData } from './battleUi/generalInfo.js';
+import { itemInfoData, openItemInfo } from './itemInfo.js';
+import type { GeneralRow } from '../town/generalList.js';
+import { rosterIds } from '../town/personSheet.js';
 import { ACTION_MENU_H, ACTION_MENU_W, buildActionMenu, buildTableWindow, type MenuArt, type MenuChild, tacticEffectName } from './battleUi/menus.js';
 import { attackPreview, itemPreview, tacticPreview } from './battleUi/preview.js';
 import { popupContent, popupPosition, resultExpValues, type PopupContent } from './battleUi/unitPopup.js';
@@ -115,7 +118,7 @@ import { moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } 
 import { INITIAL_SORT, type SortedColumn, compareItems, compareTactics, sortByColumn } from '../town/listSort.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battleUi/itemList.js';
 import { loadSmlmap } from '../data/battleMap.js';
-import { alertBox, confirmBox, openGuard, patternFill, setWindowPattern } from './town/winKit.js';
+import { alertBox, confirmBox, openGuard, patternFill, setRowPattern, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -371,7 +374,8 @@ export class PixiRenderer implements SceneRenderer {
     });
     // 전투 화면 전용 입력: 우클릭 취소(브라우저 메뉴 막기), 포인터가 캔버스를 떠나면 가장자리 스크롤 중지, 방향키 스크롤.
     canvas.addEventListener('contextmenu', (e) => {
-      if (this.battleViewVisible) e.preventDefault();
+      // 마을 창의 목록도 오른쪽 단추로 정보 창을 연다(`0x46728d`).
+      e.preventDefault();
     });
     canvas.addEventListener('pointerleave', () => {
       this.battlePointer = null;
@@ -469,6 +473,7 @@ export class PixiRenderer implements SceneRenderer {
     await this.hudAssets.preload();
     this.hudAssets.setPalette(this.curPalette);
     setWindowPattern(this.hudAssets.pattern(8));
+    setRowPattern((color) => this.hudAssets.rowPattern(color));
     this.frame.attachWeather(this.weatherView.container);
     this.frame.invalidateArt();
     this.weatherView.setChrome(false);
@@ -1515,7 +1520,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private windowHost(): WindowHost {
-    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), battle: this.battleSession };
+    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r) };
   }
 
   /** 메뉴·툴바로 연 창(모달). 닫힐 때까지 다른 명령·맵 입력을 막는다. */
@@ -3943,39 +3948,61 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  /** 「장수 정보」 대화상자(166). 앞/다음 장수로 = 같은 편 맵 위 유닛 순서. */
+  /** 「장수 정보」 대화상자(166). 앞/다음 장수로 = 같은 편(아군·우군 함께) 맵 위 부대를 장수 번호 순으로(`0x47ba13`). */
   async openGeneralInfoFor(slot: number): Promise<void> {
-    const s = this.battleViewSession;
-    const u = s?.units[slot];
-    if (!s || !u || this.modalDepth > 0) return;
-    const side = isAllySide(slot);
-    const order = s.units.filter((v) => v.status === UnitStatus.OnMap && v.personId !== NO_PERSON && isAllySide(v.slot) === side && v.faction === u.faction).map((v) => v.slot);
+    if (!this.battleViewSession?.units[slot] || this.modalDepth > 0) return;
     this.hideUnitPopup();
     this.openModal();
     this.generalInfoOpen = true;
     try {
-      await openGeneralInfo(
-        {
-          stage: this.app.stage,
-          faceTexture: (pid) => this.faceTexture(pid),
-          unitTexture: (sl) => {
-            const v = s.units[sl];
-            return v ? this.battleUnitTexture(spriteSet(unitGfx(v.personId, v.classId), v.faction), 6) : null;
-          },
-          itemIcon: (id, size) => this.townItemIcon(id, size),
-          hitAreaImage: async (n) => load(await this.files.read('HITAREA.E5'))[n] ?? null,
-        },
-        (sl) => {
-          const v = s.units[sl];
-          return v ? generalInfoData(v, s, this.state) : null;
-        },
-        order,
-        slot,
-      );
+      await this.showGeneralInfo(slot);
     } finally {
       this.generalInfoOpen = false;
       this.closeModal();
     }
+  }
+
+  private async showGeneralInfo(slot: number): Promise<void> {
+    const s = this.battleViewSession;
+    if (!s) return;
+    const side = isAllySide(slot);
+    const order = s.units
+      .filter((v) => v.status === UnitStatus.OnMap && v.personId !== NO_PERSON && isAllySide(v.slot) === side)
+      .sort((a, b) => a.personId - b.personId)
+      .map((v) => v.slot);
+    await openGeneralInfo(
+      {
+        ...this.generalInfoHost(),
+        unitTexture: (sl) => {
+          const v = s.units[sl];
+          return v ? this.battleUnitTexture(spriteSet(unitGfx(v.personId, v.classId), v.faction), 6) : null;
+        },
+      },
+      (sl) => {
+        const v = s.units[sl];
+        return v ? generalInfoData(v, s, this.state) : null;
+      },
+      order,
+      slot,
+    );
+  }
+
+  private generalInfoHost(): Omit<GeneralInfoHost, 'unitTexture'> {
+    return {
+      stage: this.app.stage,
+      faceTexture: (pid) => this.faceTexture(pid),
+      itemIcon: (id, size) => this.townItemIcon(id, size),
+      hitAreaImage: async (n) => load(await this.files.read('HITAREA.E5'))[n] ?? null,
+      itemInfo: (id, level, exp) => openItemInfo({ stage: this.app.stage, itemIcon: (i, size) => this.townItemIcon(i, size) }, itemInfoData(this.state.items, this.state.classes, this.state.imsg, id, level, exp)),
+    };
+  }
+
+  /** 장수 일람의 줄 → 장수 정보(`0x47cfea`). 전투 밖에서는 조조와 동료를 장수 번호 순으로 넘긴다. */
+  private async openGeneralInfoOf(row: GeneralRow): Promise<void> {
+    if (row.slot !== undefined) return this.showGeneralInfo(row.slot);
+    const order = rosterIds(this.state).sort((a, b) => a - b);
+    const tex = new Map(await Promise.all(order.map(async (id) => [id, await this.townUnitTexture(id)] as const)));
+    await openGeneralInfo({ ...this.generalInfoHost(), unitTexture: (id) => tex.get(id) ?? null }, (id) => partyInfoData(this.state, id), order, row.id);
   }
 
   private generalInfoOpen = false;

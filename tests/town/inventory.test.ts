@@ -69,8 +69,10 @@ describe.skipIf(!hasDataDir)('town/inventory (실제 DATA.E5)', () => {
     expect(sellItem(state, SWORD)).toEqual({ ok: false, reason: '보유하지 않은 아이템' });
     expect(sellItem(state, UNIQUE)).toEqual({ ok: false, reason: '비매품' });
     grantItem(state, SWORD, 1, 3); // Lv3 대검 → 750 × 4/2 = 1500
-    expect(sellItem(state, SWORD, 1, 3)).toEqual({ ok: true });
+    // Lv3 일반 장비의 덤(`0x40d989`): 검 종류 → 경험의 열매(103)
+    expect(sellItem(state, SWORD, 1, 3)).toEqual({ ok: true, gift: 103 });
     expect(state.gold).toBe(750 + 1500);
+    expect(bagCount(state, 103)).toBe(1);
   });
 
   it('장비: 창고에서 꺼내 장착하고, 기존 장비는 창고로 돌아간다(조조=0, 군주계1)', () => {

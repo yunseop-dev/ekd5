@@ -1,33 +1,55 @@
 // 구입(RT_DIALOG 327, 395×227 DLU)·매각(329, 313×227 DLU) 대화상자 [확인: EKD5.EXE 리소스, 목록 열·칸 글자는 town/shopModel.ts].
 // 구입: 왼쪽 「상품 일람」 탭(무기상/도구상) + 목록, 소지금·종료. 오른쪽 장수 콤보·Lv·얼굴·능력치 8종(+미리보기)·장비 3칸·뒤로/다음.
 // 매각: 「창고 일람」 탭(무기상/도구상) + 목록, 소지금·종료.
-// 구입: 목록 줄을 고르면(한 번 누름, 줄 전체 파란 띠) 오른쪽에 그 상품을 장비했을 때의 능력치 차이를 보이고, 두 번 누르면
+// 구입: 목록 줄에 마우스를 올리면(줄 전체 파란 띠) 오른쪽에 그 상품을 장비했을 때의 능력치 차이를 보이고(`0x46a3bb`), 한 번 누르면
 // 상인(담당 장수) 말풍선 + 수치 입력(도구, 수량에 따라 문구가 바뀜)·확인 상자(장비) → 「구입」 한 번으로 거래(`0x46a4e0`~`0x46a6f9`).
-// 매각: 두 번 누르면 확인 상자 → 도구는 수량 입력(대화상자 320) → 거래. 문구는 EXE 문자열("매각해도 좋습니까?" 등) 그대로.
-import { Container, Graphics } from 'pixi.js';
+// 매각: 한 번 누르면 상인 말풍선 + 확인 상자(장비 `0x46d030`)·수치 입력(도구 `0x46d4e7`) → 거래. Lv 3 일반 장비를 팔면 열매를 덤으로 받는다(`0x40d989`).
+import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
 import { MAX_TOOL_COUNT, bagCount, buyItem, effectiveEquip, sellItem } from '../../town/inventory.js';
 import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice } from '../../town/items.js';
 import { personClassId } from '../../town/inventory.js';
-import { buyConfirmText, buyUnitPriceText, shopKeepers } from '../../town/shop.js';
+import { buyConfirmText, buyUnitPriceText, sellConfirmText, sellGiftText, sellQuantityText, shopKeepers, topicParticle } from '../../town/shop.js';
 import { personSheet, rosterIds } from '../../town/personSheet.js';
-import { COLUMNS, GRAY, type ItemRow, LIST_COLUMNS, RED, buyRows, itemRowCompare, sellRows } from '../../town/shopModel.js';
+import { COLUMNS, type ColumnKind, type ItemRow, LIST_COLUMNS, buyRows, itemRowColors, itemRowCompare, sellRows } from '../../town/shopModel.js';
 import type { PersonEquip } from '../../vm/state.js';
+import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
 import { shopPersonPanel } from './shopPersonPanel.js';
-import { iconTabs, merchantBalloon, merchantConfirmBox, merchantQuantityBox, shopListView } from './shopWidgets.js';
-import { C, TITLE_H, alertBox, button, confirmBox, dx, dy, groupBox, label, listView, makeWindow, quantityBox, sunken, tabs, type ListRow, type ListView } from './winKit.js';
+import { iconTabs, merchantBalloon, merchantConfirmBox, merchantQuantityBox } from './shopWidgets.js';
+import { C, TITLE_H, alertBox, button, dx, dy, groupBox, label, listView, makeWindow, sunken, tabs, type ListRow, type ListView } from './winKit.js';
 
 /** 상점 탭 이름(문자열 표 0x48fcc8 / 0x48fce0: "무기상", "도구상") [확인]. */
 export const SHOP_TAB_TITLES = ['무기상', '도구상'];
 
-function toListRows(host: TownScreenHost, rows: ItemRow[]): ListRow<ItemRow>[] {
+function toListRows(host: TownScreenHost, cols: readonly ColumnKind[], rows: ItemRow[]): ListRow<ItemRow>[] {
   return rows.map((r) => ({
     cells: r.cells,
     icon: host.itemIcon(r.itemId, 16),
-    // 회색 줄(금 부족 가격·장비 불가 줄 전체), 「장비」 칸 × 는 빨강(영상 12s) [확인].
-    colors: r.cells.map((cell, i) => (r.equipOk === false && cell === '×' ? RED : r.gray[i] ? GRAY : undefined)),
+    colors: itemRowColors(cols, r),
+    enabled: r.enabled,
     data: r,
   }));
+}
+
+/** 말풍선만 띄우고 아무 곳이나 누를 때까지 기다린다(`0x46fa12` 종류 0). */
+function nextClick(stage: Container): Promise<void> {
+  return new Promise((resolve) => {
+    const veil = new Container();
+    veil.eventMode = 'static';
+    veil.hitArea = new Rectangle(0, 0, 640, 480);
+    veil.on('pointertap', (e: FederatedPointerEvent) => {
+      e.stopPropagation();
+      veil.destroy();
+      resolve();
+    });
+    stage.addChild(veil);
+  });
+}
+
+/** 오른쪽 단추 = 아이템 정보(`0x4696ed`). */
+function showInfo(host: TownScreenHost, r: ItemRow): void {
+  const s = host.state;
+  void openItemInfo(host, itemInfoData(s.items, s.classes, s.imsg, r.itemId, r.level, r.exp ?? 0));
 }
 
 function goldBox(parent: Container, xLabel: number, xVal: number, wVal: number, y: number, gold: number): void {
@@ -81,6 +103,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
     win.body.addChild(sunken(new Graphics(), dx(245), dy(1), 2, dy(225)));
 
     let list: ListView<ItemRow> | null = null;
+    const buyListRows = (): ListRow<ItemRow>[] => toListRows(host, tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools, buyRows(state, tab, roster[personIdx]!));
     const buildList = (): void => {
       for (const c of left.removeChildren()) c.destroy({ children: true });
       const icons = [host.commandIcon?.(0) ?? null, host.commandIcon?.(2) ?? null];
@@ -93,15 +116,16 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       const cols = (tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools).map((k) => COLUMNS[k]);
       // 무기상 목록 1457 은 229 DLU. 도구상 목록 1003 은 리소스상 189 DLU 지만 원작 화면(20s·1633s)에서는 무기상과 같은 폭으로
       // 이름·효능·효과·재고·가격 5칸이 가로 스크롤 없이 다 보인다(D-S5/B09) — 같은 폭(229)으로 그린다 [확인: 영상, 크기 조정 코드 미확인].
-      list = shopListView<ItemRow>(left, dx(7), dy(26), dx(229), dy(175), cols, {
+      list = listView<ItemRow>(left, dx(7), dy(26), dx(229), dy(175), cols, {
         onSelect: (r) => {
           previewItem = r ? r.itemId : null;
           drawRight();
         },
         onActivate: (r) => void doBuy(r),
+        onInfo: (r) => showInfo(host, r),
         compare: itemRowCompare(state, tab === 0 ? LIST_COLUMNS.buyWeapons : LIST_COLUMNS.buyTools),
       });
-      list.setRows(toListRows(host, buyRows(state, tab, roster[personIdx]!)));
+      list.setRows(buyListRows());
     };
 
     const drawGold = (): void => {
@@ -124,18 +148,14 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
         onPerson: (i) => {
           if (i < 0 || i >= roster.length || i === personIdx) return;
           personIdx = i;
-          const sel = list?.selectedIndex() ?? -1;
-          list?.setRows(toListRows(host, buyRows(state, tab, roster[personIdx]!)));
-          if (sel >= 0) list?.select(sel);
+          list?.setRows(buyListRows());
           drawRight();
         },
       });
     };
 
     const refresh = (): void => {
-      const sel = list?.selectedIndex() ?? -1;
-      list?.setRows(toListRows(host, buyRows(state, tab, roster[personIdx]!)));
-      if (sel >= 0) list?.select(sel);
+      list?.setRows(buyListRows());
       drawGold();
       drawRight();
     };
@@ -166,7 +186,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
         if (itemKind(item) === 'consumable') {
           const maxQty = Math.min(MAX_TOOL_COUNT - bagCount(state, row.itemId), Math.floor(state.gold / price));
           if (maxQty <= 0) {
-            await alertBox(host.stage, '구입', state.gold < price ? '금이 부족합니다.' : '구입할 필요는 없습니다.');
+            await alertBox(host.stage, '구입', `${item.name}${topicParticle(item.name)} 창고에 충분히 있습니다.\n구입할 필요는 없습니다.`); // 0x48ff08
             return;
           }
           // 수치 입력(320, 「구입수 ( 1 - n ):」 0x48ff90)과 상인 말풍선 「%s%s %d개로 금 %d 입니다.」(0x48fde0)를 함께 띄우고
@@ -182,10 +202,6 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
           const r = buyItem(state, row.itemId, n);
           if (!r.ok) await alertBox(host.stage, '구입', r.reason ?? '구입할 수 없습니다.');
         } else {
-          if (state.gold < price) {
-            await alertBox(host.stage, '구입', '금이 부족합니다.');
-            return;
-          }
           // 무기·방어구·보조구: 상인 말풍선 「%s%s 금 %d 입니다.\n구입해도 좋습니까?」(0x48fdb8) + 확인 상자(346) 「구입」 [확인: 코드 `0x46a5c6`~`0x46a60e`].
           const balloon = merchantBalloon(host.stage, host, merchant, bx, by, buyConfirmText(item.name, price, null));
           let ok: boolean;
@@ -222,6 +238,7 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
     const goldLayer = new Container();
     win.body.addChild(goldLayer);
     let list: ReturnType<typeof listView<ItemRow>> | null = null;
+    const sellListRows = (): ListRow<ItemRow>[] => toListRows(host, tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools, sellRows(state, tab));
 
     const buildList = (): void => {
       for (const c of left.removeChildren()) c.destroy({ children: true });
@@ -233,39 +250,71 @@ export function openSellScreen(host: TownScreenHost): Promise<void> {
       // 무기 목록 1457 은 298 DLU, 도구 목록 1003 은 188 DLU 폭 [확인].
       list = listView<ItemRow>(left, dx(7), dy(26), dx(tab === 0 ? 298 : 188), dy(175), cols, {
         onActivate: (r) => void doSell(r),
+        onInfo: (r) => showInfo(host, r),
         compare: itemRowCompare(state, tab === 0 ? LIST_COLUMNS.sellWeapons : LIST_COLUMNS.sellTools),
       });
-      list.setRows(toListRows(host, sellRows(state, tab)));
+      list.setRows(sellListRows());
     };
     const drawGold = (): void => {
       for (const c of goldLayer.removeChildren()) c.destroy({ children: true });
       goldBox(goldLayer, 189, 216, 28, 213, state.gold);
     };
     const refresh = (): void => {
-      list?.setRows(toListRows(host, sellRows(state, tab)));
+      list?.setRows(sellListRows());
       drawGold();
     };
 
+    let busy = false;
     const doSell = async (row: ItemRow): Promise<void> => {
+      if (busy) return;
       const item = state.items[row.itemId];
       if (!item) return;
       const kind = itemKind(item);
       const unit = sellPrice(item, kind === 'weapon' || kind === 'armor' ? row.level : 0);
-      if (unit === null) {
-        await alertBox(host.stage, '매각', '매각할 수 없습니다.');
-        return;
+      if (unit === null) return;
+      busy = true;
+      try {
+        const merchant = shopKeepers(state.shops, state.scenarioN)?.merchant ?? 0;
+        // 자리는 구입 창과 같게 둔다 [추정].
+        const p = host.stage.toLocal(win.body.getGlobalPosition());
+        const by = Math.round(p.y - 3 - TITLE_H + 37);
+        const qx = Math.round(p.x - 3 + 150);
+        const qy = Math.round(p.y - 3 - TITLE_H + 138);
+        let qty = 1;
+        if (kind === 'consumable') {
+          // 수치 입력(`0x46d56e`, 1 ~ 가진 수) 하나로 끝난다 — 뒤에 확인 상자는 없다. 말풍선 = 0x48fe10, 빈 칸이면 0x48fe78.
+          const have = bagCount(state, row.itemId);
+          const balloon = merchantBalloon(host.stage, host, merchant, 16, by, sellQuantityText(item.name, unit, 1));
+          try {
+            const n = await merchantQuantityBox(host.stage, qx, qy, `매각수 ( 1 - ${have} ):`, 1, have, '매각', (q) => balloon.setText(sellQuantityText(item.name, unit, q)));
+            if (n === null) return;
+            qty = n;
+          } finally {
+            balloon.destroy();
+          }
+        } else {
+          const balloon = merchantBalloon(host.stage, host, merchant, 16, by, sellConfirmText(item, row.level, unit));
+          try {
+            if (!(await merchantConfirmBox(host.stage, qx, qy, '매각'))) return;
+          } finally {
+            balloon.destroy();
+          }
+        }
+        const r = sellItem(state, row.itemId, qty, row.level, row.exp);
+        if (!r.ok) await alertBox(host.stage, '매각', r.reason ?? '매각할 수 없습니다.');
+        else if (r.gift !== undefined) {
+          drawGold();
+          const gift = state.items[r.gift];
+          const balloon = merchantBalloon(host.stage, host, merchant, 16, by, sellGiftText(item.name, row.level, gift?.name ?? ''));
+          try {
+            await nextClick(host.stage);
+          } finally {
+            balloon.destroy();
+          }
+        }
+      } finally {
+        busy = false;
       }
-      let qty = 1;
-      if (kind === 'consumable') {
-        const have = bagCount(state, row.itemId);
-        // "매각할 양을 입력해 주십시오." + "매각수 ( %d - %d ):" [확인: 문자열 0x48fe91/0x48ffa8].
-        const n = await quantityBox(host.stage, `매각수 ( 1 - ${have} ):`, 1, have);
-        if (n === null) return;
-        qty = n;
-      }
-      if (!(await confirmBox(host.stage, '매각', `${item.name}  ${unit * qty}\n매각해도 좋습니까?`))) return;
-      const r = sellItem(state, row.itemId, qty, row.level, row.exp);
-      if (!r.ok) await alertBox(host.stage, '매각', r.reason ?? '매각할 수 없습니다.');
       refresh();
     };
 

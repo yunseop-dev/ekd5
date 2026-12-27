@@ -14,6 +14,7 @@ import type { BattleSession } from '../../battle/session.js';
 import { GENERAL_COLUMNS, type GeneralRow, battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../town/generalList.js';
 import type { GameState } from '../../vm/state.js';
 import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, sunken, tabs, type ListView } from '../town/winKit.js';
+import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import { DEFAULT_SETTINGS, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
 
 export interface WindowHost {
@@ -22,6 +23,8 @@ export interface WindowHost {
   itemIcon(itemId: number, size: 16 | 32): Promise<Texture | null>;
   /** 전투 중이면 그 전투(장수 일람이 싸움터의 부대를 보인다). */
   battle?: BattleSession | null;
+  /** 장수 일람의 줄을 누르면 여는 「장수 정보」 창. */
+  generalInfo?(row: GeneralRow): Promise<void>;
 }
 
 /** 짙은 빨강 글자(COLORREF 0x80). */
@@ -136,7 +139,12 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
       const w = dx(i === 0 ? 283 : 213);
       const h = dy(173);
       const cols = stretchColumns(kinds.map((k) => COLUMNS[k]), listClientWidth(w, h, rows.length));
-      const list = listView<ItemRow>(page, dx(2), dy(15), w, h, cols, { compare: itemRowCompare(host.state, kinds), hover: true });
+      const list = listView<ItemRow>(page, dx(2), dy(15), w, h, cols, {
+        compare: itemRowCompare(host.state, kinds),
+        striped: true,
+        // 줄을 누르면(왼쪽·오른쪽 모두) 아이템 정보(`0x4696ed`).
+        onInfo: (r) => void openItemInfo(host, itemInfoData(host.state.items, host.state.classes, host.state.imsg, r.itemId, r.level, r.exp ?? 0)),
+      });
       // 「창고」와 특수효과 「있음」은 짙은 빨강(COLORREF 0x80, `0x469cfc`·`0x469d68`).
       list.setRows(rows.map((r) => ({ cells: r.cells, colors: r.cells.map((c, k) => ((kinds[k] === 'owner' && c === '창고') || (kinds[k] === 'special' && c === '있음') ? DARK_RED : undefined)), icon: host.itemIcon(r.itemId, 16), data: r })));
     };
@@ -217,6 +225,14 @@ export function openTreasureWindow(host: WindowHost): Promise<void> {
             void host.itemIcon(id, 32).then((tex) => {
               if (tex && !sp.destroyed) sp.texture = tex;
             });
+            // 찾은 보물의 칸을 누르면 아이템 정보(레벨 1·경험치 0, `0x472442`~`0x472460`).
+            cell.eventMode = 'static';
+            cell.cursor = 'pointer';
+            cell.hitArea = new Rectangle(0, 0, CW, CH);
+            cell.on('pointertap', (e: FederatedPointerEvent) => {
+              e.stopPropagation();
+              void openItemInfo(host, itemInfoData(host.state.items, host.state.classes, host.state.imsg, id, 1, 0));
+            });
           }
           grid.addChild(cell);
         }
@@ -257,7 +273,7 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
     const draw = (allies: boolean): void => {
       for (const c of layer.removeChildren()) c.destroy({ children: true });
       const rows = sortGenerals(host.battle ? battleGeneralRows(host.battle, host.state, allies) : partyGeneralRows(host.state), sorted);
-      const list = listView<GeneralRow>(layer, dx(4), dy(2), w, h, stretchColumns(GENERAL_COLUMNS, listClientWidth(w, h, rows.length)), { compare: compareGenerals, initialSort: sorted, hover: true });
+      const list = listView<GeneralRow>(layer, dx(4), dy(2), w, h, stretchColumns(GENERAL_COLUMNS, listClientWidth(w, h, rows.length)), { compare: compareGenerals, initialSort: sorted, striped: true, onInfo: (r) => void host.generalInfo?.(r) });
       list.setRows(rows.map((r) => ({ cells: generalCells(r), colors: generalColors(r), data: r })));
       current = list;
     };

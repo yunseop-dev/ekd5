@@ -6,15 +6,16 @@
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { attackCells } from '../../battle/attackRange.js';
 import { computeCombatStats } from '../../battle/combatStats.js';
-import { equipEffectValue } from '../../battle/items.js';
+import { buildEquipment, equipEffectValue } from '../../battle/items.js';
+import type { Tactic } from '../../data/master.js';
 import type { BattleSession } from '../../battle/session.js';
 import { AILMENT_NAMES, type BattleUnit } from '../../battle/types.js';
-import { CLASS_NAMES } from '../../town/personSheet.js';
+import { CLASS_NAMES, personSheet, toEquipState } from '../../town/personSheet.js';
 import { itemAttrName } from '../../town/shop.js';
 import type { GameState } from '../../vm/state.js';
 import { buildUnitInfo, personBiography } from '../unitInfoView.js';
 import { equipEffectLines } from '../town/personPanel.js';
-import { C, bar, button, dx, dy, groupBox, label, makeWindow, sunken, textWidth } from '../town/winKit.js';
+import { C, bar, button, dx, dy, groupBox, label, listView, makeWindow, sunken, wrapByWidth } from '../town/winKit.js';
 import { aptitudeRows, classDescription, classGradeRows, HIT_COLORS, hitAreaFromImage, hitAreaPixels, hitAreaRuns, type HitColor, lastGeneralInfoTab, rememberGeneralInfoTab } from './generalInfoModel.js';
 import { tacticEffectName } from './menus.js';
 
@@ -61,6 +62,48 @@ export function statusText(ailments: number): string {
   return names.length ? names.join(' ') : '정상';
 }
 
+function tacticRows(tactics: readonly Tactic[], classId: number, level: number): { name: string; effect: string; mp: number }[] {
+  return tactics.filter((t) => (t.learnLevel[classId] ?? 0) > 0 && (t.learnLevel[classId] ?? 0) <= level).map((t) => ({ name: t.name, effect: tacticEffectName(t.effectType), mp: t.mpCost }));
+}
+
+/** 전투 밖의 동료(장수 일람 → 장수 정보 `0x47cfea` → `0x47b99b`). slot 자리에는 장수 번호를 넣는다. HP·MP 는 최대값. */
+export function partyInfoData(state: GameState, personId: number): GeneralInfoData {
+  const s = personSheet(state, personId);
+  const eq = state.currentEquip(personId);
+  const slot = (title: string, id: number, level: number, exp: number) => {
+    const item = state.items[id];
+    return { title, itemId: item ? id : null, name: item ? item.name : '없음', level, exp, effects: item ? equipEffectLines(item, level) : [] };
+  };
+  const attr = (id: number): string => (state.items[id] ? itemAttrName(state.items[id]!) : '--');
+  const cls = state.classes[s.classId];
+  const pattern = equipEffectValue(0x2a, buildEquipment(toEquipState(eq), state.items)) ?? cls?.attackRange ?? 11;
+  return {
+    slot: personId,
+    personId,
+    name: s.name,
+    belong: '【아군】',
+    gold: personId === 0 ? state.gold : null,
+    className: s.className,
+    level: s.level,
+    exp: s.exp,
+    hp: s.maxHp,
+    maxHp: s.maxHp,
+    mp: s.maxMp,
+    maxMp: s.maxMp,
+    status: statusText(0),
+    stats: { atk: s.atk, spi: s.spi, def: s.def, agi: s.agi, mor: s.mor, move: s.move },
+    equip: [slot('무기', eq.weaponId, Math.max(1, eq.weaponLevel), eq.weaponExp ?? 0), slot('방어구', eq.armorId, Math.max(1, eq.armorLevel), eq.armorExp ?? 0), slot('보조', eq.accessoryId, 1, 0)],
+    tactics: tacticRows(state.tactics, s.classId, s.level),
+    biography: personBiography(state.imsg, personId),
+    aptitudes: (state.persons[personId]?.aptitudes ?? [0, 0, 0, 0, 0]) as [number, number, number, number, number],
+    attackPattern: pattern,
+    weaponAttr: attr(eq.weaponId),
+    armorAttr: attr(eq.armorId),
+    grades: classGradeRows(cls),
+    classDescription: classDescription(state.imsg, s.classId),
+  };
+}
+
 export function generalInfoData(unit: BattleUnit, session: BattleSession, state: GameState): GeneralInfoData {
   const info = buildUnitInfo(unit, session, state);
   const items = session.getItems();
@@ -70,11 +113,7 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
     const item = id !== null ? items[id] : undefined;
     return { title, itemId: id, name: item ? item.name : '없음', level, exp, effects: item ? equipEffectLines(item, level) : [] };
   };
-  const tactics = session
-    .getTactics()
-    .map((t, id) => ({ t, id }))
-    .filter(({ t }) => (t.learnLevel[unit.classId] ?? 0) > 0 && (t.learnLevel[unit.classId] ?? 0) <= unit.level)
-    .map(({ t }) => ({ name: t.name, effect: tacticEffectName(t.effectType), mp: t.mpCost }));
+  const tactics = tacticRows(session.getTactics(), unit.classId, unit.level);
   const person = state.persons[unit.personId];
   const apt = (person?.aptitudes ?? unit.aptitudes ?? [0, 0, 0, 0, 0]) as [number, number, number, number, number];
   // AttackRange(u)(`0x441a1f`): 간접 공격(0x2A) 장비가 있으면 그 값, 없으면 병과 사정.
@@ -110,22 +149,6 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
   };
 }
 
-/** 글자 폭(굴림체 근사)으로 줄바꿈 — 원작 정적 칸(SS_LEFT)처럼 단어 중간에서도 끊는다. */
-export function wrapByWidth(text: string, widthPx: number): string[] {
-  const out: string[] = [];
-  for (const para of text.split('\n')) {
-    let line = '';
-    for (const ch of para) {
-      if (textWidth(line + ch) > widthPx) {
-        out.push(line);
-        line = ch === ' ' ? '' : ch;
-      } else line += ch;
-    }
-    out.push(line);
-  }
-  return out;
-}
-
 export interface GeneralInfoHost {
   stage: Container;
   faceTexture(personId: number): Texture | undefined;
@@ -133,6 +156,8 @@ export interface GeneralInfoHost {
   itemIcon(itemId: number, size: 16 | 32): Promise<Texture | null>;
   /** HITAREA.E5 n번 그림(64×64 팔레트 번호). 없으면 칸 규칙(hitAreaPixels)으로 그린다. */
   hitAreaImage?(pattern: number): Promise<ArrayLike<number> | null>;
+  /** 장비 탭의 그림을 누르면 여는 「아이템 정보」 창(`0x47972d` → `0x40c2e7`). */
+  itemInfo?(itemId: number, level: number, exp: number): Promise<void>;
 }
 
 /**
@@ -354,6 +379,15 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
         void host.itemIcon(e.itemId, 32).then((t) => {
           if (t && !sp.destroyed) sp.texture = t;
         });
+        const id = e.itemId;
+        ig.eventMode = 'static';
+        ig.cursor = 'pointer';
+        ig.hitArea = new Rectangle(dx(5), dy(y + 11), 34, 34);
+        const info = (ev: FederatedPointerEvent): void => {
+          ev.stopPropagation();
+          void host.itemInfo?.(id, e.level, e.exp);
+        };
+        ig.on('pointertap', info);
         if (k < 2) {
           p.addChild(label('Lv', dx(31), dy(y + 12)), label(String(e.level), dx(46), dy(y + 12)));
           p.addChild(label('Exp', dx(31), dy(y + 22)));
@@ -366,25 +400,7 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
     });
     return;
   }
-  // 200 책략: 리스트 뷰(이름·효과·MP).
-  const lg = new Graphics();
-  sunken(lg, 0, dy(1), dx(95), dy(152), 0xffffff);
-  p.addChild(lg);
-  const cols: [string, number][] = [
-    ['책략명', 48],
-    ['효과', 62],
-    ['MP', 30],
-  ];
-  let cx = 2;
-  for (const [t, w] of cols) {
-    const hg = new Graphics();
-    hg.rect(cx, dy(1) + 2, w, 16).fill(C.face).stroke({ color: C.shadow, width: 1, alignment: 0 });
-    p.addChild(hg, label(t, cx + 3, dy(1) + 3));
-    cx += w;
-  }
-  d.tactics.slice(0, 12).forEach((t, i) => {
-    const y = dy(1) + 20 + i * 15;
-    p.addChild(label(t.name, 5, y), label(t.effect, 50, y, { size: 11 }), label(String(t.mp), 112, y, { align: 'right', w: 26 }));
-  });
-  if (d.tactics.length === 0) p.addChild(label('(없음)', 5, dy(1) + 20, { color: C.disabled }));
+  // 200 책략: 리스트 뷰(이름·효과·MP). 목록 클래스 `0x4901a8`(짝·홀 줄무늬). 줄을 누르면 열리는 책략 정보(285)는 아직 없다.
+  const list = listView<number>(p, 0, dy(1), dx(95), dy(152), [{ title: '책략명', width: 48 }, { title: '효과', width: 62 }, { title: 'MP', width: 24, align: 'right' }], { striped: true });
+  list.setRows(d.tactics.map((t, i) => ({ cells: [t.name, t.effect, String(t.mp)], data: i })));
 }

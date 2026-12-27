@@ -4,7 +4,7 @@ import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
 import type { BattleSnapshot } from './battleSnapshot.js';
 import type { TownSnapshot } from './townSnapshot.js';
-import { autoEquipFor, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
+import { autoEquipFor, initialEquipExp, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
 import { joinGrowth } from '../battle/stats.js';
 import type { Class, Item, MoveRow, Person, Shop, Tactic } from '../data/master.js';
 
@@ -370,8 +370,8 @@ export class GameState {
       const item = id === null ? undefined : this.items[id];
       if (id === null || (this.items.length > 0 && (!item || itemCategory(item.type) !== slot))) return;
       const level = item ? scriptEquipLevel(item, lvOf, norm(rawLevel)) : Math.max(1, norm(rawLevel));
-      if (slot === 0) Object.assign(next, { weaponId: id, weaponLevel: level, weaponExp: 0 });
-      else if (slot === 1) Object.assign(next, { armorId: id, armorLevel: level, armorExp: 0 });
+      if (slot === 0) Object.assign(next, { weaponId: id, weaponLevel: level, weaponExp: initialEquipExp(item, level) });
+      else if (slot === 1) Object.assign(next, { armorId: id, armorLevel: level, armorExp: initialEquipExp(item, level) });
       else next.accessoryId = id;
     };
     apply(0, weaponId, weaponLevel);
@@ -471,10 +471,10 @@ export class GameState {
       this.personEquip.set(personId, {
         weaponId: w ? w.id : EQUIP_NONE,
         weaponLevel: w ? w.level : 0,
-        weaponExp: 0,
+        weaponExp: w ? initialEquipExp(this.items[w.id], w.level) : 0,
         armorId: a ? a.id : EQUIP_NONE,
         armorLevel: a ? a.level : 0,
-        armorExp: 0,
+        armorExp: a ? initialEquipExp(this.items[a.id], a.level) : 0,
         accessoryId: EQUIP_NONE,
       });
     }

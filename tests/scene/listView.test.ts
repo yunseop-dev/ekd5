@@ -1,84 +1,78 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Container, EventBoundary, FederatedContainer, type FederatedPointerEvent, Text, extensions } from 'pixi.js';
 import { type MenuArt, buildTableWindow } from '../../src/scene/battleUi/menus.js';
-import { shopListView } from '../../src/scene/town/shopWidgets.js';
-import { DOUBLE_CLICK_MS, NO_LIST_CLICK, ROW_HOVER, listClick, listView, type ListView } from '../../src/scene/town/winKit.js';
+import { ROW_HOVER, listView, setRowPattern, type ListView } from '../../src/scene/town/winKit.js';
 
-describe('listClick', () => {
-  it('선택 안 된 줄의 첫 클릭은 선택만 한다', () => {
-    expect(listClick(NO_LIST_CLICK, -1, 2, 1000).activated).toBe(false);
-  });
-
-  it('선택 안 된 줄 더블클릭은 둘째 클릭에서 실행한다(간격 0ms 포함)', () => {
-    const first = listClick(NO_LIST_CLICK, -1, 2, 1000);
-    expect(listClick(first, 2, 2, 1000).activated).toBe(true);
-    expect(listClick(first, 2, 2, 1120).activated).toBe(true);
-  });
-
-  it('선택된 줄을 한참 뒤에 다시 클릭해도 실행한다', () => {
-    const first = listClick(NO_LIST_CLICK, -1, 2, 1000);
-    expect(listClick(first, 2, 2, 1000 + 10 * DOUBLE_CLICK_MS).activated).toBe(true);
-  });
-
-  it('선택된 줄 더블클릭은 한 번만 실행한다', () => {
-    const select = listClick(NO_LIST_CLICK, -1, 2, 0);
-    const act = listClick(select, 2, 2, 2000);
-    const second = listClick(act, 2, 2, 2100);
-    expect([act.activated, second.activated]).toEqual([true, false]);
-  });
-
-  it('다른 줄로 옮기면 선택부터 다시 한다', () => {
-    const first = listClick(NO_LIST_CLICK, -1, 2, 1000);
-    expect(listClick(first, 2, 3, 1010).activated).toBe(false);
-  });
-});
-
-/** 목록의 줄 컨테이너(누를 수 있는 손 모양 커서). */
-function rowViews(view: Container): Container[] {
-  const out: Container[] = [];
-  const walk = (c: Container): void => {
-    if (c.cursor === 'pointer') out.push(c);
-    for (const child of c.children) walk(child as Container);
-  };
-  walk(view);
-  return out;
+/** 목록 바닥에서 커서를 줄 index(0부터, 보이는 줄)에 두고 이벤트를 보낸다. */
+function fire(list: ListView<number>, type: string, index: number, button = 0): void {
+  const body = list.view.children.find((c) => c.label === 'list-body')! as Container;
+  const p = body.toGlobal({ x: 10, y: index * 17 + 5 });
+  body.emit(type as 'pointertap', { stopPropagation: () => {}, global: p, button } as unknown as FederatedPointerEvent);
 }
 
-const tap = (c: Container): void => void c.emit('pointertap', { stopPropagation: () => {} } as unknown as FederatedPointerEvent);
-
-describe.each([
-  ['listView', listView<number>],
-  ['shopListView', shopListView<number>],
-])('%s 더블클릭', (_name, make) => {
-  const setup = () => {
+describe('listView: 마우스를 올리면 선택, 한 번 누르면 실행(`0x466e64`·`0x46728d`)', () => {
+  const setup = (withActivate = true) => {
     const onSelect = vi.fn();
     const onActivate = vi.fn();
-    const list: ListView<number> = make(new Container(), 0, 0, 200, 120, [{ title: '이름', width: 100 }], { onSelect, onActivate });
-    list.setRows([0, 1, 2].map((n) => ({ cells: [`줄${n}`], data: n })));
-    return { list, onSelect, onActivate };
+    const onInfo = vi.fn();
+    const list = listView<number>(new Container(), 0, 0, 200, 120, [{ title: '이름', width: 100 }], { onSelect, onInfo, ...(withActivate ? { onActivate } : {}) });
+    list.setRows([0, 1, 2].map((n) => ({ cells: [`줄${n}`], enabled: n !== 2, data: n })));
+    return { list, onSelect, onActivate, onInfo };
   };
 
-  it('첫 클릭 뒤에도 줄 객체가 그대로여서 둘째 클릭을 바로 받는다', () => {
-    const { list, onSelect, onActivate } = setup();
-    const row = rowViews(list.view)[1]!;
-    tap(row);
-    expect(rowViews(list.view)[1]).toBe(row);
-    expect(onActivate).not.toHaveBeenCalled();
-    tap(row);
-    expect(onSelect.mock.calls).toEqual([[1]]);
-    expect(onActivate.mock.calls).toEqual([[1]]);
+  it('올린 줄이 선택되고 벗어나면 풀린다', () => {
+    const { list, onSelect } = setup();
+    fire(list, 'pointermove', 1);
     expect(list.selected()).toBe(1);
+    fire(list, 'pointermove', 1);
+    fire(list, 'pointermove', 4); // 빈 자리
+    expect(list.selected()).toBe(null);
+    fire(list, 'pointermove', 0);
+    fire(list, 'pointerout', 0);
+    expect(onSelect.mock.calls).toEqual([[1], [null], [0], [null]]);
   });
 
-  it('선택된 줄을 더블클릭해도 한 번만 실행한다', () => {
-    const { list, onActivate } = setup();
-    list.select(2);
-    const row = rowViews(list.view)[2]!;
-    tap(row);
-    expect(onActivate).not.toHaveBeenCalled();
-    tap(row);
-    tap(row);
+  it('왼쪽 단추 한 번으로 실행하고, 못 고르는 줄은 아무 일도 없다', () => {
+    const { list, onActivate, onInfo } = setup();
+    fire(list, 'pointertap', 1);
+    expect(onActivate.mock.calls).toEqual([[1]]);
+    fire(list, 'pointertap', 2);
     expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(onInfo).not.toHaveBeenCalled();
+  });
+
+  it('오른쪽 단추는 못 고르는 줄에서도 정보를 연다. 실행이 없는 일람은 왼쪽 단추도 정보다(`0x40e690`)', () => {
+    const a = setup();
+    fire(a.list, 'rightclick', 2, 2);
+    expect(a.onInfo.mock.calls).toEqual([[2]]);
+    const b = setup(false);
+    fire(b.list, 'pointertap', 1);
+    expect(b.onInfo.mock.calls).toEqual([[1]]);
+  });
+
+  it('줄을 다시 채우면 커서 밑 줄로 다시 미리보기한다(`0x46ddf7`)', () => {
+    const { list, onSelect } = setup();
+    fire(list, 'pointermove', 1);
+    onSelect.mockClear();
+    list.setRows([10, 11].map((n) => ({ cells: [String(n)], data: n })));
+    expect(onSelect.mock.calls).toEqual([[11]]);
+  });
+
+  it('striped 목록은 홀수 줄 바탕이 어둡고, 빈 자리도 바닥까지 칠한다(`0x466683`·`0x466983`)', () => {
+    const seen: number[] = [];
+    setRowPattern((p) => {
+      seen.push(p);
+      return null;
+    });
+    try {
+      listView<number>(new Container(), 0, 0, 200, 21 + 17 * 4, [{ title: '이름', width: 100 }], { striped: true });
+      expect(seen).toEqual([0x13, 0x15, 0x13, 0x15]);
+      seen.length = 0;
+      listView<number>(new Container(), 0, 0, 200, 21 + 17 * 4, [{ title: '이름', width: 100 }]);
+      expect(seen).toEqual([0x13, 0x13, 0x13, 0x13]);
+    } finally {
+      setRowPattern(() => null);
+    }
   });
 });
 
@@ -105,16 +99,13 @@ describe('마우스를 올린 줄 강조(`0x466e64`)', () => {
   });
 });
 
-describe.each([
-  ['listView', listView<number>],
-  ['shopListView', shopListView<number>],
-] as const)('%s 머리 글자 위 클릭', (_n, make) => {
+describe('listView 머리 글자 위 클릭', () => {
   it('글자가 가로채지 않고 머리 칸이 받아 정렬한다', () => {
     extensions.mixin(Container, FederatedContainer as never); // 화면 없는 환경에는 이벤트 판정이 붙지 않는다
     const textHit = vi.spyOn(Text.prototype, 'containsPoint').mockReturnValue(true); // 누른 점이 글자 위
     const root = new Container();
     root.eventMode = 'static';
-    make(root, 0, 0, 200, 100, [{ title: '가', width: 80 }, { title: '나', width: 60 }] as never, { compare: (_c: number, a: number, b: number) => a - b });
+    listView<number>(root, 0, 0, 200, 100, [{ title: '가', width: 80 }, { title: '나', width: 60 }] as never, { compare: (_c: number, a: number, b: number) => a - b });
     const hit = new EventBoundary(root).hitTest(100, 8);
     textHit.mockRestore();
     expect(hit.eventNames()).toContain('pointertap');

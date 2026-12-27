@@ -102,6 +102,17 @@ describe('초열(id0, 불, coef7) — 조조(SPI50) vs 황건적(SPI20, 명중 �
   });
 });
 
+describe('피해 최소값(`0x43e416`)', () => {
+  it('분산을 더한 뒤에 0 이면 1 — 0 에서 분산이 위로 가면 그 값 그대로다', () => {
+    const weak = stats(0, 0);
+    const strong = stats(400, 0);
+    const caster = unit({ level: 1 });
+    const target = unit({ hp: 90, maxHp: 90 });
+    const roll = (r: number): number => tacticDamage(0, caster, target, weak, strong, new ScriptedRng([0, r]), true, false).value;
+    expect([roll(0), roll(6)]).toEqual([1, 4]);
+  });
+});
+
 describe('소보급(id39, HP 회복) — h = SPI(C)/10 + 40', () => {
   it('SPI 50 -> h = 5+40 = 45, noRandom 이면 보너스 없이 그대로(상한 안에서)', () => {
     const target = unit({ hp: 30, maxHp: 100 });

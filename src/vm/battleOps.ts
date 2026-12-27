@@ -15,7 +15,7 @@ import {
   UnitStatus,
   emptyDeployRecord,
 } from '../battle/types.js';
-import { itemCategory, scriptEquipToItemId } from '../battle/items.js';
+import { EQUIP_REMOVE, itemCategory, scriptEquipToItemId } from '../battle/items.js';
 import type { Arg } from '../data/eex.js';
 import type { GameState, PersonEquip } from './state.js';
 
@@ -77,12 +77,13 @@ export function mapIndexFromFileName(name: string | undefined): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** 출진 슬롯 장수들의 현재 장비(state.currentEquip, -1 = 미장착) → 전투용 EquipState(null = 미장착). */
+/** 출진 슬롯 장수와 우군으로 나온 동료의 현재 장비(state.currentEquip, -1 = 미장착) → 전투용 EquipState(null = 미장착). */
 function sortieEquip(state: GameState, records: readonly DeployRecord[]): Map<number, EquipState> {
   const out = new Map<number, EquipState>();
-  for (let i = 0; i < SORTIE_SLOT_END; i++) {
+  for (let i = 0; i < ALLY_NPC_SLOT_END; i++) {
     const r = records[i];
-    if (!r || r.personId === NO_PERSON || r.faction !== Faction.Player) continue;
+    if (!r || r.personId === NO_PERSON) continue;
+    if (i < SORTIE_SLOT_END ? r.faction !== Faction.Player : !state.partyMembers.has(r.personId)) continue;
     out.set(r.personId, personEquipToEquipState(state.currentEquip(r.personId)));
   }
   return out;
@@ -140,6 +141,8 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
     playerEquip: sortieEquip(state, b.records),
     // 파티 공용 창고를 참조로 넘긴다 — 전투 중 도구 소비가 state.itemBag 에 그대로 반영된다(소지품 영속화).
     partyBag: state.itemBag,
+    partyMembers: state.partyMembers,
+    ageStage: state.ageStage,
     // 테스트 전용 결정적 시드 훅(state.ts nextBattleSeed 주석). null이면 BattleSession 기본값(비결정적)을 쓴다.
     seed: state.nextBattleSeed ?? undefined,
   });
@@ -262,6 +265,7 @@ export function execBattleOp(op: number, args: Arg[], state: GameState): boolean
       const rec = b?.records.find((r) => r.personId === a(0));
       if (rec) {
         const decode = (slot: 0 | 1 | 2, v: number): number => {
+          if (v === 1) return EQUIP_REMOVE;
           const id = scriptEquipToItemId(slot, v);
           if (id === null) return NONE;
           const it = state.items[id];

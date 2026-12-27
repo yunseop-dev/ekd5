@@ -162,10 +162,10 @@ export const EquipEffect = {
   AutoBean: 0x3e, // 자동 콩 사용
 } as const;
 
-// ---- 자동 장비(0x4083d7). 마스터 무기/방어구 ID 가 255(없음)일 때 레벨에 맞춰 기본 장비를 고른다. ----
-// 추정 1: 호출 시점(언제 불리는지)은 노트에 없다 — 여기서는 "유닛 생성 때 마스터 장비가 없으면" 적용한다.
-// 추정 2: 여러 장비 계열을 쓸 수 있는 병과는 class.equip 배열에서 먼저 나오는(인덱스가 작은) 계열을 고른다.
-//         노트는 "등급·레벨 공식"만 [확인]이고 "여러 계열 중 어느 것을 고르는지"는 다루지 않는다.
+// ---- 자동 장비(0x4083d7). 레벨과 병과에 맞춰 기본 장비를 고른다(마스터 무기·방어구가 있어도 덮어쓴다). ----
+// 호출 시점 [확인]: 합류(`0x40c987`/`0x40c99c`, 한 단계 낮춤 1)와 NPC 배치(`0x44ee9d` → `0x444b4e` → `0x444bb2`, 낮춤 0).
+// 여러 장비 계열을 쓸 수 있는 병과는 병과 장비 칸을 앞에서부터 보아 처음 허용된 계열을 쓴다(무기 0~13 `0x40851a`, 방어구 14~17 `0x4085f4`).
+// 허용된 계열이 없으면 아무것도 쓰지 않는다 — 마스터 장비가 그대로 남는다.
 
 /** 무기 7계열(검·창·궁·곤봉·투석기·선·보검) 기준 아이템 인덱스. 계열 k → [tier0, tier1, tier2] = k*3 + {0,1,2}. */
 const WEAPON_CATEGORY_BASE = [0, 3, 6, 9, 12, 15, 18] as const;
@@ -258,9 +258,19 @@ export function scriptEquipLevel(item: Item, unitLevel: number, requested: numbe
   return Math.min(requested, max);
 }
 
+/** 장비를 끼울 때의 경험치(`0x4081dc` 끝, `0x4083d7`): 최대 레벨(고유 9·일반 3)이면 0xFF(「MAX」), 아니면 0. */
+export function initialEquipExp(item: Item | undefined, level: number): number {
+  return item && level >= itemMaxLevel(item) ? 0xff : 0;
+}
+
+/** 스크립트 장비 값 1 = 해제(`0x444bbd` → `0x4081b4`). 배치 레코드(DeployRecord.equip)에서 아이템 번호 대신 쓴다. */
+export const EQUIP_REMOVE = 0xfffe;
+
 /**
- * 배치/마스터 장비 지정 → EquipState. rec 가 특정 슬롯을 지정하지 않았거나(null/NONE) 마스터 ID 가
- * 255(없음)이면 자동 장비로 채운다. accessory 는 자동 장비 대상이 아니다(노트에 근거 없음).
+ * NPC 배치 장비(`0x44ecdc` → 칸마다 `0x444b4e(칸, 값, 레벨)`) → EquipState. 마스터를 다시 읽어 마스터 장비(Lv1)에서 시작하고
+ * - 지정 없음(UNIT_EQUIP 이 없거나 0, 레코드 기본값 0 `0x415152`)이면 무기·방어구는 **마스터 장비가 있어도** 자동 장비로 덮어쓴다
+ *   (`0x444bb2`). 그 병과가 쓸 계열이 없으면 마스터 그대로. 보조구는 자동 장비가 없다.
+ * - 해제(1)면 비운다. 아이템이면 끼우되, 그 병과가 못 쓰는 무기·방어구는 무시한다(`0x40824d` → `0x407cf7`).
  */
 export function resolveEquip(
   masterWeaponId: number,
@@ -280,26 +290,30 @@ export function resolveEquip(
     auto: (c: Class, lv: number, it: readonly Item[]) => AutoEquipResult | null,
     recLevel: number | undefined,
   ): { id: number | null; level: number } => {
+    if (recId === EQUIP_REMOVE) return { id: null, level: 1 };
     // op 0x48 이 이미 아이템 인덱스로 풀어 둔 값(battleOps.ts). 레벨 0/생략이면 유닛 레벨로 자동(scriptEquipLevel).
     if (recId !== undefined && recId !== NONE) {
       const it = items[recId];
-      return { id: recId, level: it ? scriptEquipLevel(it, level, recLevel ?? 0) : (recLevel ?? 1) };
+      if (!it) return { id: recId, level: recLevel ?? 1 };
+      if (!cls || (cls.equip[it.type] ?? 0) !== 0) return { id: recId, level: scriptEquipLevel(it, level, recLevel ?? 0) };
+    } else {
+      const a = cls ? auto(cls, level, items) : null;
+      if (a) return { id: a.id, level: a.level };
     }
-    if (masterId !== NO_ITEM) return { id: masterId, level: recLevel || 1 };
-    const a = cls ? auto(cls, level, items) : null;
-    return a ? { id: a.id, level: a.level } : { id: null, level: 1 };
+    return masterId !== NO_ITEM ? { id: masterId, level: 1 } : { id: null, level: 1 };
   };
+  const expOf = (e: { id: number | null; level: number }): number => (e.id === null ? 0 : initialEquipExp(items[e.id], e.level));
   const w = pick(recEquip?.[0], masterWeaponId, autoEquipWeapon, recEquipLevel?.[0]);
   const a = pick(recEquip?.[1], masterArmorId, autoEquipArmor, recEquipLevel?.[1]);
   const accId = recEquip?.[2];
   return {
     weaponId: w.id,
     weaponLevel: w.level,
-    weaponExp: 0,
+    weaponExp: expOf(w),
     armorId: a.id,
     armorLevel: a.level,
-    armorExp: 0,
-    accessoryId: accId !== undefined && accId !== NONE ? accId : null,
+    armorExp: expOf(a),
+    accessoryId: accId !== undefined && accId !== NONE && accId !== EQUIP_REMOVE ? accId : null,
   };
 }
 

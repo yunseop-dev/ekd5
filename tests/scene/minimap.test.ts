@@ -14,7 +14,7 @@ describe('전장 지도', () => {
   it('흰 사각형 = 스크롤/8, 맵 뷰 640×400 → 80×50', () => {
     expect(minimapViewport({ x: 192, y: 96 })).toEqual({ x: 24, y: 12, w: 80, h: 50 });
   });
-  it('유닛 점: 맵 위 유닛만, 아군 빨강·우군 주황·적군 파랑', () => {
+  it('유닛 점: 맵 위 유닛만, 아군 빨강·우군 주황·적군 파랑, 5×5(`0x44c67b`)', () => {
     const dots = minimapDots([
       { x: 1, y: 2, faction: Faction.Player, status: UnitStatus.OnMap, personId: 0 },
       { x: 3, y: 4, faction: Faction.Ally, status: UnitStatus.OnMap, personId: 1 },
@@ -23,9 +23,9 @@ describe('전장 지도', () => {
       { x: 9, y: 9, faction: Faction.Enemy, status: UnitStatus.OnMap, personId: NO_PERSON },
     ]);
     expect(dots).toEqual([
-      { x: 6, y: 12, size: 6, color: MINIMAP_COLORS.player },
-      { x: 18, y: 24, size: 6, color: MINIMAP_COLORS.ally },
-      { x: 30, y: 36, size: 6, color: MINIMAP_COLORS.enemy },
+      { x: 6, y: 12, size: 5, color: MINIMAP_COLORS.player },
+      { x: 18, y: 24, size: 5, color: MINIMAP_COLORS.ally },
+      { x: 30, y: 36, size: 5, color: MINIMAP_COLORS.enemy },
     ]);
   });
   it('처음 자리 = 클라이언트 맨 위·오른쪽 끝(0x44c9cf: (뷰 너비, 0) 을 작업 영역 안으로 당김)', () => {

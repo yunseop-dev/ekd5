@@ -157,6 +157,8 @@ export function partyGrowth(person: Person, classes: readonly Class[], level: nu
   return joinGrowth(classes, person.classId, person.aptitudes, level);
 }
 
+const cap255 = (v: number): number => Math.min(v, 255);
+
 /** 레벨 L 장수의 능력치(장비 보정 전). stats5 = 공격·방어·정신·순발·사기 현재값. */
 export interface LeveledStats {
   stats5: [number, number, number, number, number];
@@ -171,8 +173,8 @@ export interface LeveledStats {
 export function statsFromGrowth(person: Person, growth: readonly number[]): LeveledStats {
   const a = person.aptitudes;
   return {
-    // 추정: 능력치 5종의 상한(바이트 저장이면 255)은 노트에 없다. 상한 없이 둔다(phase 2 공격 공식에서 400 으로 자름).
-    stats5: [a[0] + growth[0]!, a[1] + growth[1]!, a[2] + growth[2]!, a[3] + growth[3]!, a[4] + growth[4]!],
+    // 능력치 5종은 255 에서 멈춘다(Person_AddStat `0x4071f1`~`0x407282` CapAdd(…, 0xFF)).
+    stats5: [cap255(a[0] + growth[0]!), cap255(a[1] + growth[1]!), cap255(a[2] + growth[2]!), cap255(a[3] + growth[3]!), cap255(a[4] + growth[4]!)],
     maxHp: Math.min(person.hpBase + growth[5]!, HP_CAP),
     maxMp: Math.min(person.mpBase + growth[6]!, MP_CAP),
   };
@@ -184,16 +186,25 @@ export function statsAtLevel(person: Person, classes: readonly Class[], classId:
 }
 
 /**
- * 클래스 단계 모드(태그 69)로 레벨에 맞는 병과를 고른다(Unit_SetLevelAndClass 0x4449e5 의 첫 인자).
- * 추정(map 노트 0.3 [추정]): 0 = 마스터 병과 고정, 1 = Lv15 이상이면 2단계까지, 2 = Lv15 → 2단계, Lv30 → 3단계.
- * 마스터 병과보다 낮은 단계로 내리지는 않는다.
+ * 클래스 단계 모드(태그 69)로 레벨에 맞는 병과를 고른다(Unit_SetLevelAndClass 0x4449e5 의 첫 인자) [확인 `0x444a4a`~`0x444aef`]:
+ * 0 = 마스터 병과 고정, 1 = Lv15 이상이면 +1, 2 = Lv30 이상이면 +2, Lv15 이상이면 +1. 마스터 병과(≤ 38)에 그대로 더한다
+ * (마스터는 모두 1단계라 다음 병과 사슬로 넘어가는 일은 없다).
  */
 export function classForStageMode(masterClassId: number, level: number, mode: number): number {
   if (!hasClassStages(masterClassId) || mode === 0) return masterClassId;
-  const stage = masterClassId % 3;
-  const maxStage = mode === 1 ? 1 : 2;
-  const byLevel = Math.min(level >= 30 ? 2 : level >= 15 ? 1 : 0, maxStage);
-  return masterClassId - stage + Math.max(stage, byLevel);
+  const up = level >= 30 ? 2 : level >= 15 ? 1 : 0;
+  return masterClassId + (mode === 1 ? Math.min(up, 1) : up);
+}
+
+/** 이 번호부터는 이름 없는 병사(부대) — 클래스 단계 모드가 이야기 단계로 정해진다(`0x444a0d`). */
+export const GENERIC_PERSON_MIN = 0xae;
+
+/**
+ * NPC 의 클래스 단계 모드(`0x444a0d`~`0x444a47`): 이름 없는 병사(ID ≥ 0xAE)는 배치 레코드 값 대신 이야기 단계(저장 상태 +6,
+ * CHAPTER_SCREEN 의 장 − 1 = GameState.ageStage)로 덮는다 — 1장 0(단계를 올리지 않음), 2장 1, 3·4장 2.
+ */
+export function npcStageMode(personId: number, recMode: number, ageStage: number): number {
+  return personId >= GENERIC_PERSON_MIN ? Math.min(ageStage, 2) : recMode;
 }
 
 /** 이동력(0x40761b + 0x4418b0): min(병과 이동력 + 장비 보조, 255), 부동이면 0, 이동 단계 ≥4 → +2, ≤2 → −1. */
@@ -226,15 +237,21 @@ export interface InitUnitArgs {
    * 쓰고, 없으면 partyGrowth 대체값(그 레벨 합류분 L × g)을 쓴다. 적·우군 슬롯은 무시하고 NPC 식을 쓴다.
    */
   growthOverride?: readonly number[];
+  /** 이야기 단계(GameState.ageStage) — 이름 없는 병사의 클래스 단계(npcStageMode). 없으면 배치 레코드 값을 그대로 쓴다. */
+  ageStage?: number;
+  /** 우군 슬롯에 놓인 동료(`0x44edd4`): 마스터를 다시 읽지 않고 장수의 지금 레벨·병과·성장·장비를 쓴다. */
+  partyAlly?: boolean;
 }
 
 /** 배치 레코드 → 런타임 유닛(HP·MP 최대로 시작). 빈 슬롯이면 status Empty. */
-export function initUnit({ slot, rec, person, classes, level, items, classIdOverride, equipOverride, growthOverride }: InitUnitArgs): BattleUnit {
+export function initUnit({ slot, rec, person, classes, level, items, classIdOverride, equipOverride, growthOverride, ageStage, partyAlly = false }: InitUnitArgs): BattleUnit {
   const playerSlot = slot < SORTIE_SLOT_END;
-  // 추정: 아군 출진 장수는 클래스 단계 모드를 적용하지 않고 마스터(=현재) 병과를 쓴다(클래스 업 상태 저장소가 아직 없음).
-  const classId = playerSlot ? (classIdOverride ?? person.classId) : classForStageMode(person.classId, level, rec.classStageMode);
+  const own = playerSlot || partyAlly;
+  // 아군 출진 장수와 우군으로 나온 동료는 지금 병과 그대로(`0x444a..` 를 거치지 않는다).
+  const stageMode = ageStage === undefined ? rec.classStageMode : npcStageMode(rec.personId, rec.classStageMode, ageStage);
+  const classId = own ? (classIdOverride ?? person.classId) : classForStageMode(person.classId, level, stageMode);
   // 동료(아군 출진 슬롯)는 영속 성장(합류 L × g + 이후 레벨업), NPC 는 Person_CalcGrowth((L−1) × g) [확인: 0x44ed71/0x4449e5].
-  const growthAnchor = playerSlot ? { level, growth: partyGrowth(person, classes, level, growthOverride) } : undefined;
+  const growthAnchor = own ? { level, growth: partyGrowth(person, classes, level, growthOverride) } : undefined;
   const s = statsFromGrowth(person, growthAnchor ? growthAnchor.growth : npcGrowth(classes, classId, person.aptitudes, level));
   const empty = rec.personId === NO_PERSON;
   const equip = equipOverride

@@ -1,7 +1,7 @@
 // 마을 구입/매각/장비 — 파티 공용 창고(state.itemBag + 사본별 레벨·경험치 state.itemLevels) 모델. ekd5-scene-notes.md 9.10 참고.
 // VM 상태(GameState)를 직접 변이하되, 규칙(가격·장비 가능 여부)은 items.ts의 순수 함수에 위임한다.
 import type { GameState, PersonEquip, StoredEquipCopy } from '../vm/state.js';
-import { inStock } from './shop.js';
+import { inStock, sellGift } from './shop.js';
 import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice, type EquipSlotKind } from './items.js';
 
 /**
@@ -37,6 +37,8 @@ function setEquip(state: GameState, personId: number, patch: Partial<PersonEquip
 export interface ShopResult {
   ok: boolean;
   reason?: string;
+  /** 매각의 덤(`0x40d989`)으로 받은 아이템. */
+  gift?: number;
 }
 
 const ok: ShopResult = { ok: true };
@@ -160,7 +162,10 @@ export function sellItem(state: GameState, itemId: number, qty = 1, level = 1, e
   if (price === null) return fail('비매품');
   if (!takeItem(state, itemId, qty, level, exp)) return fail('보유하지 않은 아이템');
   state.gold = Math.min(999999, state.gold + price * qty);
-  return ok;
+  const gift = sellGift(item, lv);
+  if (gift === null || !state.items[gift]) return ok;
+  grantItem(state, gift, 1);
+  return { ok: true, gift };
 }
 
 /** 장수의 현재 병과 번호(인수 클래스 업·합류 단계 반영 → 마스터 병과). */
