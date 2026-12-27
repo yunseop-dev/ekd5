@@ -8,6 +8,7 @@ import { loadConfirmText } from '../../src/app/saveTitle.js';
 import { type GameFiles, NodeGameFiles } from '../../src/data/fs.js';
 import { GAME_OVER_PICTURE, GAME_OVER_TEXT, GAME_OVER_WAIT_MS, START_MENU_BGM, START_MENU_ITEMS, TITLE_PICTURE } from '../../src/scene/gameOverScreen.js';
 import type { StartMenuChoice } from '../../src/scene/renderer.js';
+import { LoadGameSignal } from '../../src/vm/loadGame.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
@@ -179,5 +180,43 @@ describe.skipIf(!hasDataDir)('실제 S 파일 패배 본문(GAME_OVER 0x0e)도 �
     expect(t.log).toEqual(['scenario:13:S_06.EEX', 'scenario:0:R_00.EEX', 'halt:R_00.EEX을 찾을 수 없음']);
     expect(state.gold).toBe(0);
     expect(state.flags.some((f) => f)).toBe(false);
+  });
+});
+
+describe.skipIf(!hasDataDir)('게임 중 「불러오기」(`0x41c979`)', () => {
+  const run = async (startN: number, only: string, renderer: FakeRenderer, slots: Record<number, GameState>) => {
+    const state = new GameState();
+    state.scenarioN = startN;
+    state.gold = 777;
+    const log: string[] = [];
+    await runGameLoop(new Only([only]), renderer, state, {
+      onScenario: (n) => log.push(`scenario:${n}`),
+      onHalt: () => log.push('halt'),
+      onError: () => undefined,
+      onQuit: () => log.push('quit'),
+      loadSlot: (i) => (slots[i] ? { gameState: serializeGameState(slots[i]) } : null),
+    });
+    return { state, log };
+  };
+  const saved = new GameState();
+  saved.scenarioN = 40;
+  saved.gold = 5;
+
+  it('전투의 아군 차례에서 고르면 전투를 버리고 그 세이브로 이어 간다', async () => {
+    const renderer = new FakeRenderer({ battleDriver: async () => Promise.reject(new LoadGameSignal(2)) });
+    const t = await run(13, 'S_06.EEX', renderer, { 2: saved });
+    expect(t.log).toEqual(['scenario:13', 'scenario:40', 'halt']);
+    expect([t.state.gold, t.state.battle]).toEqual([5, null]);
+    expect(methods(renderer)).toEqual([]);
+  });
+
+  it('마을 자유 행동에서 고르면 그 장면을 버린다. 슬롯을 읽을 수 없으면 시작 메뉴로 간다', async () => {
+    const town = (): FakeRenderer => new FakeRenderer({ freeRoamDriver: async () => Promise.reject(new LoadGameSignal(1)), startMenuAnswers: [{ kind: 'quit' }] });
+    const t = await run(2, 'R_01.EEX', town(), { 1: saved });
+    expect(t.log).toEqual(['scenario:2', 'scenario:40', 'halt']);
+    expect(t.state.gold).toBe(5);
+    const r = town();
+    expect((await run(2, 'R_01.EEX', r, {})).log).toEqual(['scenario:2', 'halt', 'quit']);
+    expect(methods(r)).toEqual(['showStartMenu']);
   });
 });

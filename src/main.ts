@@ -69,10 +69,9 @@ async function main(): Promise<void> {
   const panel = mountDebugPanel(debugHost, state, () => renderer.currentBgmTrack);
   const saveAvailability = createSaveAvailabilityTracker(panel.hooks);
   const saveContext = createSaveContext(state, saveAvailability, renderer);
-  const saveUIHandle = mountSaveUI(saveHost, saveContext, saveAvailability, (cb) => saveAvailability.onChange(cb));
-  // 원작 창 메뉴바(파일/기능/정보, D16) — 캔버스 바로 위. 저장은 「데이터 보존」 창, 불러오기는 옆의 저장 패널.
+  mountSaveUI(saveHost, saveContext, saveAvailability, (cb) => saveAvailability.onChange(cb));
+  // 원작 창 메뉴바(파일/기능/정보, D16) — 캔버스 바로 위. 저장·불러오기는 게임 안 창(338·337), 세이브 파일 내보내기·가져오기는 옆의 저장 패널.
   mountMenuBar(canvasHost, { modeInput: () => renderer.modeInput(), run: (cmd) => renderer.runCommand(cmd) });
-  renderer.onOpenSavePanel = () => saveUIHandle.open();
   // 툴바·메뉴 「저장」과 승리 뒤 「여기서 저장하겠습니까?」의 「예」가 여는 「데이터 보존」 창.
   renderer.saveStore = saveContext;
   renderer.onUnimplemented = (op, name, at) => {

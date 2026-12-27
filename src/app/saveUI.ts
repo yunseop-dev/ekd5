@@ -1,8 +1,6 @@
-// 캔버스 밖 개발·관리용 저장 패널. 게임 안의 「파일 > 저장」·툴바는 원작 모양 창(scene/saveDialog.ts)을 연다 — 이 패널은
-// 내보내기·가져오기·삭제와 「불러오기」에 쓴다. 10슬롯, localStorage +
-// 내보내기(파일 다운로드)/가져오기. 불러오기는 시작 화면의 "이어하기"에서만 한다(startScreen.ts) —
-// 실행 중인 게임 루프를 안전하게 중단할 방법이 없어, 불러오기는 늘 "새로고침 → 이어하기"로 유도한다
-// (아래 "새로고침해서 불러오기" 버튼).
+// 캔버스 밖 개발·관리용 저장 패널. 게임 안의 「파일 > 저장·불러오기」·툴바는 원작 모양 창(scene/saveDialog.ts)을 연다 — 이 패널은
+// 내보내기(파일 다운로드)·가져오기·삭제에 쓴다. 10슬롯, localStorage. 가져온 슬롯은 게임 안 「불러오기」 창에 바로 보이고,
+// 입력 대기가 아닐 때를 위해 "새로고침해서 불러오기"(시작 화면의 "이어하기", startScreen.ts)도 둔다.
 import type { SaveSlot } from './saveData.js';
 import type { SaveContext } from './saveContext.js';
 import type { SaveAvailability } from './saveAvailability.js';
@@ -26,8 +24,6 @@ function slotSummary(slot: SaveSlot | null): string {
 
 export interface SaveUIHandle {
   destroy(): void;
-  /** 패널을 펼친다(메뉴 「파일 > 저장/불러오기」·툴바에서). */
-  open(): void;
 }
 
 /** 저장 패널을 마운트한다. availability는 "지금 저장해도 되는지"를 보여주는 읽기 전용 소스
@@ -147,7 +143,7 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
       try {
         const slot = await importSlotFromFile(file);
         const ok = saveSlot(importTargetIndex, slot);
-        noticeEl.textContent = ok ? `슬롯 ${importTargetIndex}로 가져왔습니다. "새로고침해서 불러오기"로 이어하세요.` : '가져오기 실패(저장소 오류)';
+        noticeEl.textContent = ok ? `슬롯 ${importTargetIndex}로 가져왔습니다. 게임 안 「불러오기」나 "새로고침해서 불러오기"로 이어하세요.` : '가져오기 실패(저장소 오류)';
       } catch (err) {
         noticeEl.textContent = `가져오기 실패: ${String(err instanceof Error ? err.message : err)}`;
       } finally {
@@ -168,11 +164,6 @@ export function mountSaveUI(root: HTMLElement, context: SaveContext, availabilit
       if (pollTimer !== null) clearInterval(pollTimer);
       pollTimer = null;
       el.remove();
-    },
-    open() {
-      body.style.display = '';
-      render();
-      syncPolling();
     },
   };
 }

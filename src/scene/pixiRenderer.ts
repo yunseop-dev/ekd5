@@ -125,6 +125,7 @@ import { moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } 
 import { INITIAL_SORT, type SortedColumn, compareItems, compareTactics, sortByColumn } from '../town/listSort.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battleUi/itemList.js';
 import { loadSmlmap } from '../data/battleMap.js';
+import { LoadGameSignal } from '../vm/loadGame.js';
 import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
 import { confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setRowPattern, setWindowPattern } from './town/winKit.js';
 
@@ -226,6 +227,8 @@ interface PlayerPhaseUi {
   /** "대기"를 고른 유닛(페이즈 루프가 markActionDone + unitActionDone 처리). */
   pendingWait: number | null;
   endRequested: boolean;
+  /** 「불러오기」에서 고른 슬롯. 입력 대기를 LoadGameSignal 로 끝낸다. */
+  loadSlot: number | null;
   /** tactic-pick/tactic-target 동안 고른 책략 id. */
   tacticId: number | null;
   /** item-pick/item-target 동안 고른 아이템 id. */
@@ -285,6 +288,7 @@ export class PixiRenderer implements SceneRenderer {
   private townButtons = new Map<string, Container>();
   private freeRoamSession: FreeRoamSession | null = null;
   private freeRoamResolve: (() => void) | null = null;
+  private freeRoamReject: ((signal: LoadGameSignal) => void) | null = null;
   private talkBusy = false;
   private exeBytes: Uint8Array | null | undefined; // undefined=아직 안 읽음, null=없음(폴백)
   private buttonTextureCache = new Map<number, Texture | null>();
@@ -328,8 +332,6 @@ export class PixiRenderer implements SceneRenderer {
   /** 메뉴·툴바에서 연 창이 떠 있다. */
   private hudWindowOpen = false;
   /** 마지막 아이템 획득 유닛(아이템 획득 양피지 띠 자리, D30). */
-  /** main.ts 가 이어 주는 저장 패널 열기(파일 > 불러오기). */
-  onOpenSavePanel: ((mode: 'save' | 'load') => void) | null = null;
 
   constructor(app: Application, files: GameFiles, state: GameState) {
     this.app = app;
@@ -1582,7 +1584,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /**
    * 메뉴·툴바 명령 실행. 기능이 분명한 것만 연결하고 나머지는 안내만 한다:
-   * - 저장: 「데이터 보존」 창(saveDialog.ts). 불러오기: 저장 패널(saveUI.ts)을 연다(원작 대화상자 337 대신).
+   * - 저장: 「데이터 보존」 창(saveDialog.ts). 불러오기: 「데이터 불러오기」 창(337). 파일 가져오기·내보내기는 캔버스 밖 저장 패널(saveUI.ts)이 맡는다.
    * - 게임 종료: 확인 뒤 타이틀(새로고침).
    */
   runCommand(cmd: CmdId): void {
@@ -1593,7 +1595,7 @@ export class PixiRenderer implements SceneRenderer {
         void this.runHudWindow(() => this.openSaveWindow());
         return;
       case Cmd.Load:
-        this.onOpenSavePanel?.('load');
+        void this.runHudWindow(() => this.openLoadWindow());
         return;
       case Cmd.Quit:
         void this.runHudWindow(async () => {
@@ -1975,8 +1977,9 @@ export class PixiRenderer implements SceneRenderer {
   /** 자유 행동 섹션 진입: 출진 다이얼로그가 session.sortie()를 끝낼 때까지 resolve하지 않는다. */
   async enterFreeRoam(session: FreeRoamSession): Promise<void> {
     this.freeRoamSession = session;
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       this.freeRoamResolve = resolve;
+      this.freeRoamReject = reject;
     });
   }
 
@@ -4131,7 +4134,7 @@ export class PixiRenderer implements SceneRenderer {
     }
     if (!this.battleViewVisible) this.showBattleView(); // SCENE_SETUP 모드 3 없이 시작한 전투(대체 경로)
     const token = (this.battlePhaseToken += 1);
-    const ui: PlayerPhaseUi = { mode: 'busy', slot: null, range: null, origin: null, pendingWait: null, endRequested: false, tacticId: null, itemId: null, actionCells: null };
+    const ui: PlayerPhaseUi = { mode: 'busy', slot: null, range: null, origin: null, pendingWait: null, endRequested: false, loadSlot: null, tacticId: null, itemId: null, actionCells: null };
     this.bp = ui;
     try {
       // 턴 배너는 executor.runBattleSection 이 트리거 검사 전에 battleTurnBanner 로 띄운다(D13).
@@ -4166,6 +4169,11 @@ export class PixiRenderer implements SceneRenderer {
           // 환경설정(KANKYOU)에 이를 바꾸는 항목은 없다. 예전에는 확인 없이 바로 끝냈다.
           if (session.remainingCommandableAllies().length === 0) this.openBattleConfirm();
           continue;
+        }
+        if (ui.loadSlot !== null) {
+          this.endBattle('lose');
+          this.clearForLoad();
+          throw new LoadGameSignal(ui.loadSlot);
         }
         if (ui.endRequested) break;
         await sleep(50);
@@ -4831,6 +4839,34 @@ export class PixiRenderer implements SceneRenderer {
       return bmp ? rgbaTexture(bmp.rgba, bmp.width, bmp.height) : null;
     });
     return this.messageIconTex;
+  }
+
+  /**
+   * 게임 중 「불러오기」(`0x41c979`): 창 337 에서 고르고 「예」면 화면을 어둡게 하고(`0x41c9c2`) 하던 장면을 버린다. 마을은 버튼판을 걷고(`0x41c9bd`
+   * `0x41c64e`), 전투는 모드를 5 로 바꿔 전투 루프를 끝낸다(`0x41c9da`).
+   */
+  private async openLoadWindow(): Promise<void> {
+    const dlg = openLoadDialog(this.app.stage, () => this.saveStore?.rows() ?? [], await this.messageIcon());
+    this.loadDialogPick = dlg.pick;
+    const slot = await dlg.answer;
+    this.loadDialogPick = null;
+    if (slot === null || (!this.bp && !this.freeRoamSession)) return;
+    const battle = this.bp;
+    if (!battle) await this.setTownPanel(false, 0, [], []);
+    await this.fadeOut();
+    this.playBgm(255);
+    if (battle) battle.loadSlot = slot; // 입력 대기 루프가 화면을 걷고 끝난다
+    else {
+      this.freeRoamSession = null;
+      this.clearForLoad();
+      this.freeRoamReject?.(new LoadGameSignal(slot));
+    }
+  }
+
+  private clearForLoad(): void {
+    this.clearActors();
+    this.clearSceneForLogo();
+    this.restoreSceneAfterLogo();
   }
 
   private async openSaveWindow(): Promise<void> {
