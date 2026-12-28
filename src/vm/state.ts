@@ -5,6 +5,7 @@ import type { BattleGrid } from '../data/battleMap.js';
 import type { BattleSnapshot } from './battleSnapshot.js';
 import type { TownSnapshot } from './townSnapshot.js';
 import { autoEquipFor, initialEquipExp, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
+import { canPersonClassEquip } from '../town/items.js';
 import { joinGrowth } from '../battle/stats.js';
 import { SystemRecord } from './systemRecord.js';
 import type { Class, Item, MoveRow, Person, Shop, Tactic } from '../data/master.js';
@@ -354,17 +355,21 @@ export class GameState {
    * 보조구 +0x33, 분석 노트 3.3 [확인]) — 예: R_00 (조조, 25) = 의천검(23), R_48 (관우, 27, 보조 11) = 청룡언월도·적토마.
    * 레벨 0 = 장수 레벨로 자동(고유 min(Lv/4+1,9), 일반 Lv≥36?3:(Lv%12>>2)+1, items.ts scriptEquipLevel) [확인].
    * 결과는 town/inventory.ts 와 같은 규약(-1 = 미장착)으로 personEquip 에 통째로 쓴다(마스터 기본 장비에서 출발).
-   * [미확인/단순화] 원작은 세 칸 모두 "무기 인자"로 해제 여부를 판단하는 버그가 있다고 추정되나(노트 9.0) 재현하지 않았다.
+   * 원작 버그 [확인]: 방어구·보조구 칸의 "해제" 판단도 무기 인자 == 1 로 한다(`0x418927`·`0x41897f`) — 무기 인자가 1 이면 0 이 아닌
+   * 방어구·보조구 인자는 모두 해제가 되고, 아니면 방어구·보조구 인자 1 은 해제가 아니라 장착 시도(없는 번호라 무시)다.
+   * 장착은 그 장수의 병과가 찰 수 있을 때만(`0x4081dc` → Person_CanEquip `0x407cf7`), 아니면 아무것도 바뀌지 않는다(보물도감도).
    */
   applyPersonEquip(personId: number, weaponId: number, weaponLevel: number, armorId: number, armorLevel: number, accessoryId: number): void {
     const given: number[] = [];
     const norm = (v: number) => (v === 0xffff ? 0 : v);
     const next: PersonEquip = { ...this.currentEquip(personId) };
     const lvOf = this.personLevel(personId);
+    const classId = this.personProgress.get(personId)?.classId ?? this.persons[personId]?.classId ?? 0;
+    const unequip = norm(weaponId) === 1;
     const apply = (slot: 0 | 1 | 2, raw: number, rawLevel: number) => {
       const v = norm(raw);
       if (v === 0) return;
-      if (v === 1) {
+      if (unequip) {
         if (slot === 0) Object.assign(next, { weaponId: EQUIP_NONE, weaponLevel: 0, weaponExp: 0 });
         else if (slot === 1) Object.assign(next, { armorId: EQUIP_NONE, armorLevel: 0, armorExp: 0 });
         else next.accessoryId = EQUIP_NONE;
@@ -373,6 +378,7 @@ export class GameState {
       const id = scriptEquipToItemId(slot, v);
       const item = id === null ? undefined : this.items[id];
       if (id === null || (this.items.length > 0 && (!item || itemCategory(item.type) !== slot))) return;
+      if (item && this.classes.length > 0 && !canPersonClassEquip(this.classes, classId, item)) return;
       given.push(id);
       const level = item ? scriptEquipLevel(item, lvOf, norm(rawLevel)) : Math.max(1, norm(rawLevel));
       if (slot === 0) Object.assign(next, { weaponId: id, weaponLevel: level, weaponExp: initialEquipExp(item, level) });

@@ -91,9 +91,9 @@ describe('경험치(0x44b25a·0x44ba60)', () => {
 });
 
 describe('화면 계획(duelPlan.ts)', () => {
-  it('배치: 틀 624×384, 장수 x 176/368', () => {
-    expect(DUEL_BOX).toEqual({ x0: 8, y0: 64, x1: 632, y1: 448 });
-    expect(DUEL_FIGHTER_X).toEqual([176, 368]);
+  it('배치: 틀 624×384, 장수 x 168/360(맵 창 (0,56)~(624,440) 과 겹친다)', () => {
+    expect(DUEL_BOX).toEqual({ x0: 0, y0: 56, x1: 624, y1: 440 });
+    expect(DUEL_FIGHTER_X).toEqual([168, 360]);
   });
 
   it('등장: 하얀색 15→0 16장 + 5틱, 옆모습(왼쪽 편은 반전)', () => {
@@ -107,13 +107,13 @@ describe('화면 계획(duelPlan.ts)', () => {
   it('자세 2(달리기) 96px, 3(걷기) 32px, 4(물러남) −32px, 1(뒤돌기) 방향 반대', () => {
     const st = initialStage([9, 9]); // 병과 9 = 기병 계열(3) → 이동음 SE24
     const run = planAct(st, 0, 2);
-    expect(st.f[0].x).toBe(176 + 96);
+    expect(st.f[0].x).toBe(168 + 96);
     expect(run.map((f) => f.se)).toEqual([[24], [24], [24], [24]]);
     expect(run.map((f) => f.ms)).toEqual([50, 50, 50, 0]);
     planAct(st, 1, 3);
-    expect(st.f[1].x).toBe(368 - 32);
+    expect(st.f[1].x).toBe(360 - 32);
     planAct(st, 1, 4);
-    expect(st.f[1].x).toBe(368);
+    expect(st.f[1].x).toBe(360);
     planAct(st, 1, 1);
     expect(st.f[1].facing).toBe(1);
     expect(st.f[1].img).toEqual({ file: 'mov', frame: 8, flip: true });
@@ -151,16 +151,16 @@ describe('화면 계획(duelPlan.ts)', () => {
   it('공방 0x65 k4: 공격자가 192px 건너편으로, 상대는 같은 쪽을 봄 / k2: 상대 96px 밀림 / 0x66 k0: 둘 다 32px', () => {
     const st = initialStage([3, 3]);
     planClash(st, 1, 2, 4, 0);
-    expect(st.f[1].x).toBe(368 - 192);
+    expect(st.f[1].x).toBe(360 - 192);
     expect(st.f[0].facing).toBe(3);
     const st2 = initialStage([3, 3]);
     const fr = planClash(st2, 0, 2, 2, 1);
-    expect(st2.f[1].x).toBe(368 + 96);
+    expect(st2.f[1].x).toBe(360 + 96);
     expect(fr.filter((f) => f.se?.includes(33)).length).toBe(2); // 기 모으기: 앞 자세 두 장마다 SE33
     expect(fr.filter((f) => f.se?.includes(31)).length).toBe(2);
     const st3 = initialStage([3, 3]);
     const fr3 = planClash(st3, 1, 3, 0, 0);
-    expect([st3.f[0].x, st3.f[1].x]).toEqual([176 - 32, 368 - 32]);
+    expect([st3.f[0].x, st3.f[1].x]).toEqual([168 - 32, 360 - 32]);
     expect(fr3.filter((f) => f.se?.includes(36)).length).toBe(2);
     // 궁병(계열 2 = 병과 6~8): 앞 자세 1틱씩 + SE37
     const st4 = initialStage([6, 6]);
@@ -172,8 +172,8 @@ describe('화면 계획(duelPlan.ts)', () => {
     const st = initialStage([0, 0]);
     planResult(st, 1);
     expect([st.f[0].grey, st.f[1].grey]).toEqual([true, false]);
-    expect(drawX(0, { file: 'atk', frame: 8, flip: false })).toBe(8);
-    expect(drawX(600, { file: 'mov', frame: 8, flip: false })).toBe(632 - 96 - 1);
+    expect(drawX(0, { file: 'atk', frame: 8, flip: false })).toBe(0);
+    expect(drawX(600, { file: 'mov', frame: 8, flip: false })).toBe(624 - 96 - 1);
     expect(balloonPages('a\nb\nc\nd')).toEqual([['a', 'b', 'c'], ['d']]);
     expect(balloonPages('a\nb\nc\n')).toEqual([['a', 'b', 'c']]);
   });

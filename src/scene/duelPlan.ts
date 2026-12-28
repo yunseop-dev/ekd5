@@ -10,8 +10,8 @@ import { familyOf, isMountedFamily } from '../battle/family.js';
 
 export const DUEL_TICK = 50;
 
-/** 일기토 틀(`0x44b778`): 가로 = 뷰 가운데 ± 312, 세로 = 뷰 가운데 ± 192(624×384). */
-export const DUEL_BOX = { x0: 8, y0: 64, x1: 632, y1: 448 } as const;
+/** 일기토 틀(`0x44b778`): x = 뷰 폭/2 − 312, y = 뷰 높이/2 − 136, 624×384 — 맵 창(624×384, 위 56)과 꼭 겹친다. */
+export const DUEL_BOX = { x0: 0, y0: 56, x1: 624, y1: 440 } as const;
 /** 장수 그림 윗변 y(+0x80 = 틀 가운데 − 48). 96px 그림이 틀 세로 가운데에 온다. */
 export const DUEL_FIGHTER_Y = DUEL_BOX.y0 + (DUEL_BOX.y1 - DUEL_BOX.y0) / 2 - 48;
 /** 장수 그림 시작 x(+0x24/+0x50 = 틀 가운데 − 144 / + 48). 사이 96px. */

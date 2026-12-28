@@ -7,6 +7,8 @@
 //    이 자리를 덮어쓴다 `0x40b3f0`), 그림자 0x18·0x1a·0x1c, 밝은 줄 0x13.
 //  - 대사창(`0x42fd9f`)·화자 없는 가운데 창(`0x42fca9`)·자막(`0x431bb3`)은 종류 0, 선택지(`0x4303f5`)는 종류 1.
 
+import { BATTLE_VIEW_H, BATTLE_VIEW_W } from './battleView.js';
+
 /** 1틱 = 50 ms(`0x480fa5`). */
 export const TICK_MS = 50;
 
@@ -37,7 +39,7 @@ export function windowEdgeColors(kind: 0 | 1): { shadow: [number, number, number
 }
 
 /** 글자 색(팔레트 번호): 이름 파랑 0x3a(`0x42fdf4`), 본문 검정 0x1f, 가운데 창 본문 남색 0xac(`0x430182`), 흰 글상자 0x12. */
-export const DIALOG_COLORS = { name: 0x3a, body: 0x1f, centerBody: 0xac, panel: 0x12, highlight: 0x3a } as const;
+export const DIALOG_COLORS = { name: 0x3a, body: 0x1f, centerBody: 0xac, panel: 0x12, highlight: 0x3a, picked: 0x28 } as const;
 
 /**
  * 대사창 좌우 전역(마을 `0x496b68`·마지막 화자 `0x4bc29c`, 말풍선 `0x496b64`·`0x4bc298`). side 초기 1, 마지막 화자 초기 0,
@@ -67,8 +69,8 @@ export function townDialogWindowY(actorY: number, townPanelVisible: boolean): nu
 
 /**
  * 화면 위 양피지 띠(`0x431a4d`): 높이 48, 폭 = 32px 칸 수. 글자 바이트 수(CP949: 한글 2, ASCII 1)의 절반 올림이 n 일 때
- * n 짝수면 max(n/2+1, 2)칸·글자 x+16, 홀수면 max(n/2+2, 2)칸·글자 x+24. 글자 y+16. 가로는 화면 가운데(320),
- * y 는 마을 160 · 전투 144(뷰 높이/2 − 48).
+ * n 짝수면 max(n/2+1, 2)칸·글자 x+16, 홀수면 max(n/2+2, 2)칸·글자 x+24. 글자 y+16. 가운데 x 는 마을 320 · 전투 312(뷰 폭/2),
+ * y 는 마을 160 · 전투 144(뷰 높이/2 − 48, 툴바를 포함한 창 좌표 — 양평관 영상 3224 s 실측).
  */
 export function stripBannerLayout(text: string, battle: boolean): { x: number; y: number; w: number; h: number; textX: number; textY: number } {
   let bytes = 0;
@@ -76,7 +78,7 @@ export function stripBannerLayout(text: string, battle: boolean): { x: number; y
   const n = Math.ceil(bytes / 2);
   const odd = n % 2 === 1;
   const cells = Math.max(Math.floor(n / 2) + (odd ? 2 : 1), 2);
-  return { x: 320 - cells * 16, y: battle ? 144 : 160, w: cells * 32, h: 48, textX: odd ? 24 : 16, textY: 16 };
+  return { x: (battle ? BATTLE_VIEW_W / 2 : 320) - cells * 16, y: battle ? BATTLE_VIEW_H / 2 - 48 : 160, w: cells * 32, h: 48, textX: odd ? 24 : 16, textY: 16 };
 }
 
 /**
@@ -118,6 +120,11 @@ export const CHOICE_INNER = {
   barW: 0x120,
   barH: 0x12,
 } as const;
+
+/** 선택지 한 줄: 번호와 글 사이에 빈칸이 없다(양평관 영상 438 s 실측 — 「1.전부대로 돌입한다.」). */
+export function choiceLineText(index: number, line: string): string {
+  return `${index + 1}.${line}`;
+}
 
 /**
  * 선택지 창 위치(`0x4303a3`): x = 뷰 폭/2 − 216, y = 뷰 높이/2 − 48. 뷰 = 맵(마을·전투) 화면 영역.

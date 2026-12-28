@@ -41,6 +41,8 @@ import {
   poseFrames,
 } from '../data/town.js';
 import {
+  BATTLE_CLIENT_H,
+  BATTLE_CLIENT_W,
   BATTLE_VIEW_H,
   BATTLE_VIEW_W,
   BATTLE_VIEW_X,
@@ -77,7 +79,7 @@ import { DuelView } from './duelView.js';
 import { isArcherClass, walkSe, walkTicks } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
 import { DialogSkin } from './dialogWindows.js';
-import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, choiceWindowPos, dialogInnerLayout, SpeakerSide, stripBannerLayout, talkIconPlacement, townDialogWindowY } from './dialogLayout.js';
+import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, choiceLineText, choiceWindowPos, dialogInnerLayout, SpeakerSide, stripBannerLayout, talkIconPlacement, townDialogWindowY } from './dialogLayout.js';
 import { displayName } from './displayName.js';
 import { MapOverlay, shadowText } from './mapOverlay.js';
 import { conditionsPlan, startBannerPlan, turnBannerPlan } from './turnBanner.js';
@@ -85,7 +87,7 @@ import { SAVE_PROMPT_TEXT, VictoryScreenLog, victoryPlan } from './victoryScreen
 import { BATTLE_TITLE_LOGO, BATTLE_TITLE_MS, BATTLE_TITLE_Y, battleTitleText, chapterScreenPlan } from './battleTitleCard.js';
 import { cursorCss, extractGroupCursor } from './waitCursor.js';
 import { currentWeatherKind, hasLearnedTactic, learnedTacticIds, type WeatherChange } from '../battle/weather.js';
-import { targetAreaOf } from '../vm/battleMiscOps.js';
+import { type TargetArea, targetAreaCenter, targetAreaOf } from '../vm/battleMiscOps.js';
 import { paginateDialogBody } from '../vm/dialog.js';
 import { audioSettings } from './audioSettings.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
@@ -94,7 +96,7 @@ import { presentClassUp, presentLevelUps } from '../vm/levelUpFx.js';
 import { itemUseMeff, presentItemUse } from '../vm/itemUseFx.js';
 import { attackDisplayStart, presentAttackExp, presentGrowth, presentStrikeResult, withDisplayState } from '../vm/resultFx.js';
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
-import { applyCanvasClip, visibleCanvasHeight } from './hud/canvasClip.js';
+import { applyCanvasClip, visibleCanvasSize } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered, strikeFrames } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
@@ -349,6 +351,7 @@ export class PixiRenderer implements SceneRenderer {
       clickSeq: () => this.clickSeq,
       palette: () => (this.battlePal.length ? this.battlePal : this.windowPalette()),
       view: () => ({ x: BATTLE_VIEW_X, y: BATTLE_VIEW_Y, w: BATTLE_VIEW_W, h: BATTLE_VIEW_H }),
+      client: () => ({ x: 0, y: 0, w: BATTLE_CLIENT_W, h: BATTLE_CLIENT_H }),
       timeScale: () => devTimeScale,
       lootStrip: (name) => this.lootStripView(name),
     });
@@ -1227,7 +1230,7 @@ export class PixiRenderer implements SceneRenderer {
   /**
    * CHOICE(0x12, `0x43037f`): 회색 무늬 창(종류 1, 432×96)을 뷰 가운데(choiceWindowPos)에 그리고 → 얼굴 15단계 페이드인 →
    * 흰 글상자·모서리·안쪽 꼬리 → 줄마다 타자 효과 + 10틱(`0x4306f7`). 마우스를 올린 줄은 파란 띠(0x3a) + 흰 글자(`0x430998`,
-   * 288×18), 클릭으로 확정(D05, 영상 575·1801 s). 위치는 화자를 따라가지 않는다(D06 — 영상 95·575·1711 s 모두 같은 자리).
+   * 288×18), 누르면 그 띠가 빨강(0x28)으로 바뀌고 2틱 뒤 확정(`0x4308fa`~`0x430971`)(D05, 영상 575·1801 s). 위치는 화자를 따라가지 않는다(D06 — 영상 95·575·1711 s 모두 같은 자리).
    */
   async showChoice(lines: string[], speakerId: number, viaScript = true): Promise<number> {
     // 전투 모드(SCENE_SETUP 3) 선택지는 전장 지도를 띄운 채 고르게 하고, 원래 닫혀 있었으면 고른 뒤 닫는다(`0x4142e2~0x41436c`,
@@ -1245,7 +1248,7 @@ export class PixiRenderer implements SceneRenderer {
     this.choiceLabels = [];
     this.choiceBars = [];
     const pal = this.windowPalette();
-    const pos = choiceWindowPos(CANVAS_W, this.battleViewVisible ? BATTLE_VIEW_H : CANVAS_H - 40);
+    const pos = this.battleViewVisible ? choiceWindowPos(BATTLE_VIEW_W, BATTLE_VIEW_H) : choiceWindowPos(CANVAS_W, CANVAS_H - 40);
     this.choiceBox.position.set(pos.x, pos.y);
     this.resetFrame(this.choiceFrame);
     this.choiceFrame.addChild(this.dialogSkin.frame(pal, 1, 432, 96));
@@ -1277,7 +1280,7 @@ export class PixiRenderer implements SceneRenderer {
         this.choiceBox.addChild(bar, label);
         this.choiceBars.push(bar);
         this.choiceLabels.push(label);
-        await this.typeInto(label, `${i + 1}. ${line}`);
+        await this.typeInto(label, choiceLineText(i, line));
         await sleep(10 * TYPE_MS);
       }
       this.choiceLabels.forEach((label, i) => {
@@ -1296,7 +1299,17 @@ export class PixiRenderer implements SceneRenderer {
         });
         label.on('pointerdown', () => resolveChoice(i));
       });
-      return await result;
+      const picked = await result;
+      const bar = this.choiceBars[picked];
+      const label = this.choiceLabels[picked];
+      if (bar && label) {
+        label.setFill(white);
+        bar.clear().rect(CHOICE_INNER.lineX, CHOICE_INNER.lineY + picked * CHOICE_INNER.lineStep - 1, CHOICE_INNER.barW, CHOICE_INNER.barH).fill({ color: rgbOf(pal, DIALOG_COLORS.picked, 0xff0000) });
+        bar.visible = true;
+      }
+      for (const l of this.choiceLabels) l.eventMode = 'none';
+      await sleep(2 * TYPE_MS);
+      return picked;
     } finally {
       this.choiceBox.visible = false;
       this.closeModal();
@@ -1556,23 +1569,23 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
-   * 원작 창처럼 마을·CG 는 배경(y 40~440), 전투는 맵(y 56~456) 아래를 잘라 검은 띠를 없앤다(D-T4, hud/canvasClip.ts). 떠 있는 winKit 창(화면 전체
+   * 원작 창처럼 마을·CG 는 배경(y 40~440) 아래, 전투는 맵(624×384) 오른쪽·아래를 잘라 검은 띠를 없앤다(D-T4, hud/canvasClip.ts). 떠 있는 winKit 창(화면 전체
    * 덮개 + 창 틀 두 자식)이 그보다 아래로 내려가면 그 끝까지 보인다.
    */
   private updateCanvasClip(): void {
-    const bottoms: number[] = [];
+    const ends: { right: number; bottom: number }[] = [];
     for (const c of this.app.stage.children) {
       if (!c.visible || !(c instanceof Container) || c.children.length !== 2) continue;
       const [veil, frame] = c.children;
       if (!(veil instanceof Graphics) || !(frame instanceof Container) || frame instanceof Graphics) continue;
       const vb = veil.getLocalBounds();
       if (vb.width < CANVAS_W || vb.height < CANVAS_H) continue;
-      bottoms.push(frame.y + frame.height);
+      ends.push({ right: frame.x + frame.width, bottom: frame.y + frame.height });
     }
-    // 행동 메뉴·확인 상자도 원작에서는 최상위 창이라 게임 창 아래로 넘칠 수 있다.
-    for (const c of [this.battleMenu, this.battleConfirm]) if (this.battleViewVisible && c.visible) bottoms.push(c.y + c.height);
-    const battle = this.battleViewVisible || this.titleCardBox !== null;
-    applyCanvasClip(this.app.canvas as HTMLCanvasElement, visibleCanvasHeight(battle, bottoms, CANVAS_H), CANVAS_H);
+    // 행동 메뉴·확인 상자도 원작에서는 최상위 창이라 게임 창 밖으로 넘칠 수 있다.
+    for (const c of [this.battleMenu, this.battleConfirm]) if (this.battleViewVisible && c.visible) ends.push({ right: c.x + c.width, bottom: c.y + c.height });
+    const mode = this.titleCardBox !== null ? 'title' : this.battleViewVisible ? 'battle' : 'town';
+    applyCanvasClip(this.app.canvas as HTMLCanvasElement, visibleCanvasSize(mode, ends, CANVAS_W, CANVAS_H), CANVAS_W, CANVAS_H);
   }
 
   private windowHost(): WindowHost {
@@ -1666,6 +1679,9 @@ export class PixiRenderer implements SceneRenderer {
         // 이상이면 「현재는 표시할 수 없습니다.」(`0x49897c`). 0x1a 의 큰 글자 화면을 다시 띄우지 않는다.
         void this.runHudWindow(async () => {
           await messageBox(this.app.stage, { title: '승리조건', text: conditionsMenuText(this.conditionsText), buttons: ['OK'], icon: await this.messageIcon(), align: 'left' }).answer;
+          // 상자를 닫으면 목표 지역이 정해져 있고 계속 표시(B+8)인 전투만 다시 세 번 깜빡인다(`0x44beed` → `0x45c0c7(0)`).
+          const area = this.battleSession ? targetAreaOf(this.battleSession) : null;
+          if (area?.persistent) await this.battleTargetArea(area);
         });
         return;
       }
@@ -2257,8 +2273,11 @@ export class PixiRenderer implements SceneRenderer {
   private readonly unitCover = new UnitCover(() => this.battleArt.markBytes());
   /** 일기토 화면(op 0x68·0x60~0x66·0x5f, duelView.ts). */
   private readonly duelView: DuelView;
-  /** 날씨 그림(WEATHER.E5)·목표 지역(0x5b) 표시(weatherView.ts). */
+  /** 날씨 그림(WEATHER.E5, weatherView.ts). 그림은 전투 시작과 battleWeatherChanged 에서만 바꾼다. */
   private readonly weatherView = new WeatherView();
+  private weatherSession: BattleSession | null = null;
+  /** 목표 지역(0x5b) 깜빡임. */
+  private readonly targetAreaGfx = new Graphics();
   /** 맵 위 색조 + 큰 글자 연출(턴 배너·작전개시·승리 조건·작전 종료, mapOverlay.ts). */
   private readonly mapOverlay: MapOverlay;
   private battleScrollToken = 0;
@@ -2280,7 +2299,7 @@ export class PixiRenderer implements SceneRenderer {
       this.gateView.layer,
       this.battleFx.objectLayer,
       this.battleRangeGfx,
-      this.weatherView.areaGfx,
+      this.targetAreaGfx,
       this.battleUnitLayer,
       this.unitPresence.layer,
       this.battleFx.overlayLayer,
@@ -2580,9 +2599,11 @@ export class PixiRenderer implements SceneRenderer {
     this.gateView.sync(s);
     this.battleFx.syncMapObjects(s, tick);
     this.battleFx.syncHighlight(s, tick);
-    this.weatherView.setKind(currentWeatherKind(s.setup));
+    if (this.weatherSession !== s) {
+      this.weatherSession = s;
+      this.weatherView.start(currentWeatherKind(s.setup));
+    }
     this.weatherView.tick(deltaMs);
-    this.weatherView.drawArea(targetAreaOf(s), CELL_PX, tick);
     for (const u of s.units) {
       let v = this.battleUnitVisuals.get(u.slot);
       const onMap = u.status === UnitStatus.OnMap && u.personId !== NO_PERSON;
@@ -3865,7 +3886,6 @@ export class PixiRenderer implements SceneRenderer {
         for (const t of result.targets) this.battleFx.clearOverride(t.slot);
         this.clearTacticNumbers();
       }
-      await this.playTacticResult(result);
       await presentTacticCaster(s, result, this, nameOf);
     });
     // 결함 3: 책략 자세·대상 쪽 UNIT_ANIM 덮어쓰기가 남지 않게 끝에서 한 번 지운다(s00-re 가 순서를 바꿔도 최소 변경으로 머지되게).
@@ -4008,14 +4028,6 @@ export class PixiRenderer implements SceneRenderer {
     // 맞은 자세(SPC 3)·휘두른 자세(ATK)가 다음 공격/행동까지 그대로 남지 않게(결함 3): 공격자·대상 모두 여기서 지운다.
     this.battleFx.clearOverride(result.attackerSlot);
     this.battleFx.clearOverride(result.targetSlot);
-  }
-
-  /** 책략 연출 뒤 정리: 날씨가 바뀌었으면 안내. HP 0 유닛은 행동 끝(controls.unitActionDone)의 공용 퇴장 연출이 지운다. */
-  private async playTacticResult(result: TacticCastResult): Promise<void> {
-    const s = this.battleSession;
-    if (!s) return;
-    if (result.weatherChangedTo === null) return;
-    this.weatherView.setKind(currentWeatherKind(s.setup));
   }
 
   /** 레벨업 표시(Person_LevelUp `0x407758`, 표시 1): fromLevel 다음 레벨부터 지금 레벨까지 레벨마다 돌기·SE 0x0b·띠·책략 습득 띠(vm/levelUpFx.ts). */
@@ -4605,24 +4617,12 @@ export class PixiRenderer implements SceneRenderer {
         await this.showTacticPose(step.slot, 5);
         return;
       case 'caption': {
-        // 책략 이름 자막(`0x431c4c`, Caption_ShowCentered): 전투 화면 가운데 위(W/2, H/2−48). 최소 20틱, 그 뒤 1초가 지나거나 클릭하면 닫힌다.
-        this.initCaption();
-        const y = BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - 48;
-        this.captionText.text = step.text;
-        this.captionText.position.set(CANVAS_W / 2, y);
-        this.captionBg.clear().rect(CANVAS_W / 2 - 120, y - 24, 240, 48).fill({ color: 0x000000, alpha: 0.7 });
-        this.captionBg.visible = true;
-        this.captionText.visible = true;
-        try {
-          await sleep(step.minMs / devTimeScale);
-          const seq = this.clickSeq;
-          const until = performance.now() + 1000 / devTimeScale;
-          while (this.clickSeq === seq && performance.now() < until) await sleep(16);
-        } finally {
-          this.captionBg.visible = false;
-          this.captionText.visible = false;
-          this.captionText.position.set(CANVAS_W / 2, 160);
-        }
+        // 책략 이름(`0x4242c3` → `0x431c4c(2, 이름)` → `0x431a4d`): 아이템 획득·레벨업과 같은 양피지 띠(1초 또는 클릭). 띠가 클릭으로
+        // 먼저 닫혀도 SE 39 부터 최소 20틱(minMs)은 채운다.
+        const from = performance.now();
+        await this.showStripBanner(step.text);
+        const left = step.minMs - (performance.now() - from) * devTimeScale;
+        if (left > 0) await sleep(left);
         return;
       }
       case 'restore':
@@ -4827,7 +4827,7 @@ export class PixiRenderer implements SceneRenderer {
       await this.showCaptionText(`보상금 ${gold}`);
       return;
     }
-    await this.mapOverlay.play(victoryPlan(gold, loot, final, BATTLE_VIEW_W, BATTLE_VIEW_H));
+    await this.mapOverlay.play(victoryPlan(gold, loot, final, BATTLE_VIEW_W, BATTLE_CLIENT_H));
   }
 
   private lootMark: Uint8Array | null | undefined;
@@ -5052,11 +5052,38 @@ export class PixiRenderer implements SceneRenderer {
     };
   }
 
-  /** 턴 시작 날씨 변화(0x44c102). 원작 MEFF[종류+0x34] 연출(날씨 창 가운데)은 생략하고 안내 + 짧은 대기로 대신한다. */
+  /** 날씨 그림 바꾸기(`0x44c102`): 날씨 창 가운데 (108, 25) 에 MEFF.E5[종류 + 0x34] 를 재생한 뒤 새 그림으로(weatherView.ts change). */
   async battleWeatherChanged(change: WeatherChange): Promise<void> {
-    if (!this.battleViewVisible) return;
-    this.weatherView.setKind(change.toKind);
-    await this.wait(600);
+    await this.weatherView.change(change.toKind, async (layer) => {
+      if (this.battleViewVisible) await this.battleFx.playMeffIn(layer, change.toKind + 0x34, 108, 25);
+    });
+  }
+
+  /**
+   * 목표 지역 보이기(0x5b·「승리조건」 뒤, `0x45c0c7`): 지역이 보이게 화면을 옮기고(`0x45701f`) 빨간 체크무늬(색 0x28, `0x453c0a`)를
+   * 10틱 켜고 10틱 끄기를 세 번. 효과음·건너뛰기 없고, 끝나면 아무것도 남지 않는다(영상 양평관 471.1~474.1 s).
+   */
+  async battleTargetArea(area: TargetArea): Promise<void> {
+    const at = targetAreaCenter(area);
+    if (!at || !this.battleViewVisible) return;
+    await this.battleScrollTo(at.x, at.y);
+    const tex = this.battleArt.checker(rangeColorIndex('attack'));
+    const g = this.targetAreaGfx;
+    try {
+      for (let n = 0; n < 3; n++) {
+        for (let y = area.y1; y <= area.y2; y++)
+          for (let x = area.x1; x <= area.x2; x++) {
+            g.rect(x * CELL_PX, y * CELL_PX, CELL_PX, CELL_PX);
+            if (tex) g.fill({ texture: tex });
+            else g.fill({ color: 0xff0000, alpha: 0.5 });
+          }
+        await sleep(10 * TYPE_MS);
+        g.clear();
+        await sleep(10 * TYPE_MS);
+      }
+    } finally {
+      g.clear();
+    }
   }
 
   async duel(cmd: DuelCommand): Promise<void> {

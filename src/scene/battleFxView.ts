@@ -275,6 +275,11 @@ export class BattleFxView {
 
   /** MEFF.E5[id] 를 칸 (x, y) 가운데에 재생. */
   async playMeff(id: number, x: number, y: number): Promise<void> {
+    await this.playMeffIn(this.fxLayer, id, x * CELL_PX + CELL_PX / 2, y * CELL_PX + CELL_PX / 2);
+  }
+
+  /** MEFF.E5[id] 를 layer 의 (cx, cy) 가운데에 재생(날씨 창 연출 `0x401d04(1, (108, 25))` 도 이 길로 온다). */
+  async playMeffIn(layer: Container, id: number, cx: number, cy: number): Promise<void> {
     await this.ensureLoaded();
     const e = this.meff?.[id];
     if (!e) {
@@ -288,7 +293,7 @@ export class BattleFxView {
       this.hooks.log(`MEFF.E5[${id}] 해석 실패: ${String(err)}`);
       return;
     }
-    await this.playFx(anim, `meff${id}`, x, y, true);
+    await this.playFx(layer, anim, `meff${id}`, cx, cy, true);
   }
 
   /** MCALL{n}.E5 를 읽어 둔다(같은 번호면 다시 읽지 않는다). */
@@ -314,7 +319,7 @@ export class BattleFxView {
       this.hooks.log('소환 연출(0x6b 109): 읽어 둔 MCALL 이 없음');
       return;
     }
-    await this.playFx(this.summon.anim, `mcall:${this.summon.n}`, x, y, false);
+    await this.playFx(this.fxLayer, this.summon.anim, `mcall:${this.summon.n}`, x * CELL_PX + CELL_PX / 2, y * CELL_PX + CELL_PX / 2, false);
   }
 
   /**
@@ -322,11 +327,11 @@ export class BattleFxView {
    * skippable(MEFF 만, 소환 MCALL 은 아님 — `0x403374` 는 입력을 보지 않는다): 재생이 시작된 뒤 클릭이 한 번이라도
    * 있으면(`0x4021bc` 가 매 스텝 `0x42eb2b` 로 입력을 본다) 그 뒤 남은 스텝은 대기 없이 돈다(스텝 자체는 그대로 돈다).
    */
-  private async playFx(anim: FxAnim, key: string, x: number, y: number, skippable: boolean): Promise<void> {
+  private async playFx(layer: Container, anim: FxAnim, key: string, centerX: number, centerY: number, skippable: boolean): Promise<void> {
     const sprite = new Sprite();
-    this.fxLayer.addChild(sprite);
-    const cx = x * CELL_PX + CELL_PX / 2 - Math.floor(anim.w / 2);
-    const cy = y * CELL_PX + CELL_PX / 2 - Math.floor(anim.h / 2);
+    layer.addChild(sprite);
+    const cx = centerX - Math.floor(anim.w / 2);
+    const cy = centerY - Math.floor(anim.h / 2);
     const ms = fxStepMs(anim);
     const startSeq = skippable ? this.hooks.clickSeq() : null;
     try {

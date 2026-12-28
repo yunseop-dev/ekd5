@@ -116,4 +116,23 @@ describe('presentTactic 호출 순서', () => {
     expect(t).not.toContain('playSe(39,1)');
     expect(t[0]).toBe('battleSummonLoad(6)');
   });
+
+  it('날씨 책략(58~60, `0x426297`): 바뀌면 SE 0x86 → 30틱 → 날씨 창 연출(그림 종류가 바뀔 때만), 그대로면 MEFF 45', async () => {
+    const run = async (o: Partial<TacticCastResult>): Promise<string[]> => {
+      const r = new FakeRenderer();
+      Object.assign(r, { battleWeatherChanged: async (c: { toKind: number }) => void r.calls.push({ method: 'weather', args: [c.toKind] }) });
+      await presentTactic(session(), { ...cast(58, []), ...o }, '날씨', r);
+      return trace(r);
+    };
+    const weather = { fromStage: 3, toStage: 0, fromKind: 2, toKind: 0, kindChanged: true };
+    const changed = await run({ weatherChangedTo: 0, weather });
+    expect(changed.slice(changed.indexOf('playSe(134,1)'), -1)).toEqual(['playSe(134,1)', 'wait(1500)', 'weather(0)']);
+    expect(changed.some((c) => c.startsWith('battleEffect(45'))).toBe(false);
+    const same = await run({ weatherChangedTo: 1, weather: { ...weather, kindChanged: false } });
+    expect(same).toContain('playSe(134,1)');
+    expect(same).not.toContain('weather(0)');
+    const failed = await run({});
+    expect(failed).toContain('battleEffect(45,2,5)');
+    expect(failed).not.toContain('playSe(134,1)');
+  });
 });

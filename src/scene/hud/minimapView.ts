@@ -11,6 +11,7 @@
 import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
 import { MINIMAP_CELL, MINIMAP_SCALE, MINIMAP_TITLE_H, minimapDefaultPos, minimapDots, minimapSize, minimapViewport } from './minimap.js';
 import type { BattleUnit } from '../../battle/types.js';
+import { BATTLE_CLIENT_W } from '../battleView.js';
 
 const FACE = 0xc0c0c0;
 const FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
@@ -227,7 +228,7 @@ export class MinimapView {
 
   /**
    * 끄는 동안 사각형 자리(`0x462e82`): 한 칸(6 px) 단위(idiv 버림), 지도 밖이면 가장자리에 붙인다 — 오른쪽(포함) ≤ 지도 오른쪽
-   * (`0x462e2b`: 원점 + 맵 px × 6 / 48 − 1). 그래서 끌어서 갈 수 있는 스크롤 상한은 (맵 px − 640, 맵 px − 400)이다. 화면 맞춤
+   * (`0x462e2b`: 원점 + 맵 px × 6 / 48 − 1). 그래서 끌어서 갈 수 있는 스크롤 상한은 (맵 px − 624, 맵 px − 384)이다. 화면 맞춤
    * 상한(W − 13, H − 8 칸, `0x45701f`)보다 16 px 작고 칸 단위가 아니다(놓을 때 `0x463117` 이 그 값 그대로 스크롤에 쓴다).
    */
   private dragTo(m: { x: number; y: number }): void {
@@ -247,7 +248,7 @@ export class MinimapView {
   /** true = 끌기 중이라 이동을 먹었다. */
   pointerMove(x: number, y: number): boolean {
     if (this.drag) {
-      const nx = Math.max(-this.size.w, Math.min(640 - 20, x - this.drag.dx));
+      const nx = Math.max(-this.size.w, Math.min(BATTLE_CLIENT_W - 20, x - this.drag.dx));
       const ny = Math.max(0, Math.min(480 - 20, y - this.drag.dy));
       this.container.position.set(nx, ny);
       return true;

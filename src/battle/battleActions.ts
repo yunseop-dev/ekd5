@@ -9,7 +9,7 @@ import { addItemExpToUnit, applyAutoBean, attackCommand, type AttackResult, type
 import { computeCombatStats } from './combatStats.js';
 import { tacticExpFor, buffStatIndex, buffTierTransition, canCast as canCastTactic, clearsAllAilments, debuffStatIndex, HP_DAMAGE_TACTIC_IDS, MP_DAMAGE_TACTIC_ID, RECALL_TACTIC_ID, allStatIndices, allStatUpIndices, formationKind, meditation, mpCost, statusAilmentFor, tacticArmorExpFor, tacticDamage, tacticFactionAllows, tacticFiltersByFaction, tacticHeal, tacticHitChance, tacticMpRestore, tacticTargetCells, tacticWeaponExpFor, tacticWeatherChange, terrainAllowsTarget, weatherKindOf } from './tactics.js';
 import { addExp, canClassUp, classUp, EXP_ELIGIBLE_MAX_ID, MAX_LEVEL } from './exp.js';
-import { weatherChange } from './weather.js';
+import { type WeatherChange, weatherChange } from './weather.js';
 import { healAmount, isBattleUsableItem, resolveConsumable } from './items.js';
 import { rebaseGrowth } from './stats.js';
 import type { Rng } from './rng.js';
@@ -65,6 +65,8 @@ export interface TacticCastResult {
   casterLevelUps: number;
   /** 58~60(호우·맑음·흐림) 성공 시 새 날씨 단계. */
   weatherChangedTo: number | null;
+  /** weatherChangedTo 가 있을 때 그 변화(그림 종류가 바뀌었는지 — 연출 `0x44c102`). */
+  weather?: WeatherChange;
   mpPaid: number;
   caster?: TacticCasterResult;
 }
@@ -144,7 +146,7 @@ export function resolveTacticCast(
     const next = tacticWeatherChange(tacticId, session.setup.climate);
     // 날씨 책략(`0x4262c8`)은 목표 단계가 지금과 다를 때만 Weather_Change(목표)를 부르고, 그 안에서 난수를 한 번 쓴다(weather.ts).
     if (next !== null && next !== session.setup.weatherStage) {
-      weatherChange(session.setup, session.rng, next);
+      result.weather = weatherChange(session.setup, session.rng, next);
       result.weatherChangedTo = next;
     }
     // 날씨 처리기는 바뀌었든 아니든(`0x4262cd`·`0x42627b` 둘 다 `0x426323` 으로 간다) Exp_Tactic(진영 2) = 20 × expMult/10 을 준다.

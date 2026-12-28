@@ -23,13 +23,16 @@ export interface TargetArea {
   y1: number;
   x2: number;
   y2: number;
-  /** B+8: 태그 38 인자가 0xFFFF/0 이면 1(계속 깜빡임), 그 밖이면 0(한 번만 보여 줌) [추정: 0x45c0c7 인자 의미]. */
+  /**
+   * B+8: 태그 38 인자가 0xFFFF/0 이면 1, 그 밖이면 0. 1 이어도 화면에 늘 떠 있는 것은 아니다 — 「승리조건」(`0x44be6c`)을 볼 때
+   * `0x45c0c7(0)` 이 이 값을 보고 다시 세 번 깜빡여 줄 뿐이다.
+   */
   persistent: boolean;
 }
 
 const targetAreas = new WeakMap<BattleSession, TargetArea>();
 
-/** 지금 표시 중인 목표 지역(없으면 null). 좌표는 맵 크기 − 1 로 자르고 x1≤x2·y1≤y2 로 정렬한 값. */
+/** 대본이 정해 둔 목표 지역(없으면 null). 좌표는 맵 크기 − 1 로 자른 값(원작처럼 정렬하지 않는다). */
 export function targetAreaOf(s: BattleSession): TargetArea | null {
   return targetAreas.get(s) ?? null;
 }
@@ -53,26 +56,31 @@ export function setTurnLimit(s: BattleSession, mode: number, n: number): boolean
   return true;
 }
 
-/** SHOW_TARGET_AREA(0x5b, `0x4190c1`): (x1, y1, x2, y2, 플래그 tag38). */
+/** SHOW_TARGET_AREA(0x5b, `0x4190c1`): (x1, y1, x2, y2, 플래그 tag38). 좌표는 `0x45c0c7` 이 맵 크기 − 1 로 자른다. 깜빡임은 renderer.battleTargetArea. */
 export function showTargetArea(s: BattleSession, x1: number, y1: number, x2: number, y2: number, flagArg: number): TargetArea {
   const flagV = flagArg === NONE ? 0 : flagArg;
   const w = s.grid?.w ?? 0xff;
   const h = s.grid?.h ?? 0xff;
   const cx = (v: number) => Math.min(v & 0xff, w - 1);
   const cy = (v: number) => Math.min(v & 0xff, h - 1);
-  const ax = cx(x1), bx = cx(x2), ay = cy(y1), by = cy(y2);
-  const area: TargetArea = {
-    x1: Math.min(ax, bx),
-    y1: Math.min(ay, by),
-    x2: Math.max(ax, bx),
-    y2: Math.max(ay, by),
-    persistent: flagV === 0,
-  };
+  const area: TargetArea = { x1: cx(x1), y1: cy(y1), x2: cx(x2), y2: cy(y2), persistent: flagV === 0 };
   targetAreas.set(s, area);
   return area;
 }
 
-/** CLEAR_TARGET_AREA(0x6a, `0x419200`): B+8 = 0 → 표시 지움. */
+/**
+ * 목표 지역을 보일 때 화면 가운데(`0x45701f`)에 둘 칸(`0x45c0c7`): 폭(x2 − x1)이 2 이하면 왼쪽 위 칸, 아니면 가운데(올림).
+ * 두 끝이 뒤집혔으면(x1 > x2 또는 y1 > y2) 원작은 아무것도 하지 않는다 — null.
+ */
+export function targetAreaCenter(a: TargetArea): { x: number; y: number } | null {
+  const w = a.x2 - a.x1;
+  const h = a.y2 - a.y1;
+  if (w < 0 || h < 0) return null;
+  const mid = (from: number, d: number): number => (d > 2 ? from + Math.ceil(d / 2) : from);
+  return { x: mid(a.x1, w), y: mid(a.y1, h) };
+}
+
+/** CLEAR_TARGET_AREA(0x6a, `0x419200`): B+8 = 0 → 「승리조건」 뒤에도 더 보이지 않는다. */
 export function clearTargetArea(s: BattleSession): void {
   targetAreas.delete(s);
 }
@@ -198,13 +206,12 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
     case 0x5b: {
       if (!s) return true;
       const area = showTargetArea(s, a(0), a(1), a(2), a(3), a(4));
-      r.battleTargetArea?.(area);
+      await r.battleTargetArea?.(area);
       return true;
     }
     case 0x6a:
       if (!s) return true;
       clearTargetArea(s);
-      r.battleTargetArea?.(null);
       return true;
     case 0x5d:
       if (!s) return true;

@@ -1,6 +1,6 @@
 // 대사창·말풍선·선택지 배치와 이름 표시 규칙(순수). 근거: dialogLayout.ts / displayName.ts 주석의 EXE 주소, 영상 frame.
 import { describe, expect, it } from 'vitest';
-import { MARK_WINDOW, battleBalloonLayout, choiceWindowPos, dialogInnerLayout, talkIconPlacement, windowEdgeColors } from '../../src/scene/dialogLayout.js';
+import { MARK_WINDOW, battleBalloonLayout, choiceLineText, choiceWindowPos, dialogInnerLayout, talkIconPlacement, windowEdgeColors } from '../../src/scene/dialogLayout.js';
 import { displayName } from '../../src/scene/displayName.js';
 
 describe('displayName — `0x407b47` 숫자 지우기(D08)', () => {
@@ -18,9 +18,9 @@ describe('displayName — `0x407b47` 숫자 지우기(D08)', () => {
 });
 
 describe('battleBalloonLayout — 전투 말풍선(`0x42efde`, D02)', () => {
-  // 맵 뷰 640×400 → 13열 8행(가운데 6, 4).
-  const W = 640;
-  const H = 400;
+  // 맵 뷰 624×384 → 13열 8행(가운데 6, 4).
+  const W = 624;
+  const H = 384;
 
   it('영상 165 s: 황건적(뷰 칸 6,4)은 아래쪽 절반 → 창이 유닛 위, 꼬리가 아래를 가리킨다', () => {
     // 원작 화면(뷰 원점 0,56 더함): 창 (96, 136)–(544, 232), 꼬리 (304, 232).
@@ -70,8 +70,11 @@ describe('choiceWindowPos — 선택지 창(`0x4303a3`, D06)', () => {
   it('마을(뷰 640×440): (104, 172) — 영상 95 s·1711 s 와 같은 자리', () => {
     expect(choiceWindowPos(640, 440)).toEqual({ x: 104, y: 172 });
   });
-  it('전투(뷰 640×400): (104, 152) — 영상 575 s', () => {
-    expect(choiceWindowPos(640, 400)).toEqual({ x: 104, y: 152 });
+  it('전투(뷰 624×384): (96, 144) — 양평관 영상 438 s 실측', () => {
+    expect(choiceWindowPos(624, 384)).toEqual({ x: 96, y: 144 });
+  });
+  it('번호와 글 사이에 빈칸이 없다', () => {
+    expect(choiceLineText(0, '전부대로 돌입한다.')).toBe('1.전부대로 돌입한다.');
   });
 });
 

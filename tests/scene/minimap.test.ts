@@ -11,8 +11,8 @@ describe('전장 지도', () => {
   it('크기 = 칸 수 × 6', () => {
     expect(minimapSize(20, 30)).toEqual({ w: 120, h: 180 });
   });
-  it('흰 사각형 = 스크롤/8, 맵 뷰 640×400 → 80×50', () => {
-    expect(minimapViewport({ x: 192, y: 96 })).toEqual({ x: 24, y: 12, w: 80, h: 50 });
+  it('흰 사각형 = 스크롤/8, 맵 뷰 624×384 → 78×48', () => {
+    expect(minimapViewport({ x: 192, y: 96 })).toEqual({ x: 24, y: 12, w: 78, h: 48 });
   });
   it('유닛 점: 맵 위 유닛만, 아군 빨강·우군 주황·적군 파랑, 5×5(`0x44c67b`)', () => {
     const dots = minimapDots([
@@ -31,7 +31,7 @@ describe('전장 지도', () => {
   it('처음 자리 = 클라이언트 맨 위·오른쪽 끝(0x44c9cf: (뷰 너비, 0) 을 작업 영역 안으로 당김)', () => {
     const p = minimapDefaultPos(20, 20, 0, 56);
     expect(p.y).toBe(0);
-    expect(p.x + 120 + 6).toBe(640);
+    expect(p.x + 120 + 6).toBe(624);
   });
 });
 
@@ -140,7 +140,7 @@ describe('MinimapView 열기·불러오기', () => {
 
   it('흰 사각형 밖을 누르면 아무 일도 없다 — 누른 곳으로 화면이 가지 않는다(0x462c71)', () => {
     const { m, st, at } = dragHost();
-    // 흰 사각형 = (12, 6)~(92, 56)
+    // 흰 사각형 = (12, 6)~(90, 54)
     expect(m.pointerDown(...at(120, 100))).toBe(true); // 창이 클릭을 먹어 맵으로 새지 않는다
     m.pointerMove(...at(130, 110));
     m.pointerUp();
@@ -159,9 +159,9 @@ describe('MinimapView 열기·불러오기', () => {
   it('끌어도 지도 밖으로는 안 나가고, 포인터가 지도 밖으로 나가면 끌기를 그만둔다', () => {
     const { m, st, at } = dragHost();
     m.pointerDown(...at(20, 10));
-    m.pointerMove(...at(143, 119)); // 오른쪽 아래 끝까지 — 사각형은 (144−80, 120−50) 에서 멈춘다
+    m.pointerMove(...at(143, 119)); // 오른쪽 아래 끝까지 — 사각형은 (144−78, 120−48) 에서 멈춘다
     m.pointerUp();
-    expect(st.sets).toEqual([{ x: 64 * 8, y: 70 * 8 }]);
+    expect(st.sets).toEqual([{ x: 66 * 8, y: 72 * 8 }]);
     const b = dragHost();
     b.m.pointerDown(...b.at(20, 10));
     b.m.pointerMove(...b.at(40, 20));
@@ -172,29 +172,29 @@ describe('MinimapView 열기·불러오기', () => {
 
   it('사각형 오른쪽·아래 끝은 x + w − 1 까지(0x462c71), 지도 오른쪽 끝(크기 − 1)을 넘으면 끌기를 그만둔다(0x463060)', () => {
     const a = dragHost();
-    a.m.pointerDown(...a.at(92, 30)); // 사각형 = 12..91 — 92 는 밖
+    a.m.pointerDown(...a.at(90, 30)); // 사각형 = 12..89 — 90 은 밖
     a.m.pointerMove(...a.at(110, 40));
     a.m.pointerUp();
     expect(a.st.sets).toEqual([]);
     const b = dragHost();
-    b.m.pointerDown(...b.at(91, 55)); // 오른쪽 아래 끝 칸(포함)
+    b.m.pointerDown(...b.at(89, 53)); // 오른쪽 아래 끝 칸(포함)
     b.m.pointerMove(...b.at(103, 61));
     b.m.pointerMove(...b.at(144, 61)); // 지도 너비 144 = 밖(0..143)
     b.m.pointerUp();
     expect(b.st.sets).toEqual([]);
   });
 
-  it('끌어서 갈 수 있는 스크롤 상한 = (맵 px − 640, 맵 px − 400) — 화면 맞춤 상한(W − 13, H − 8 칸)보다 16 px 작다(0x462e82)', () => {
+  it('끌어서 갈 수 있는 스크롤 상한 = (맵 px − 624, 맵 px − 384) = 화면 맞춤 상한(W − 13, H − 8 칸)(0x462e82)', () => {
     const { m, st, at } = dragHost();
     m.pointerDown(...at(20, 10));
     m.pointerMove(...at(143, 119));
     m.pointerUp();
-    expect(st.sets).toEqual([{ x: 24 * 48 - 640, y: 20 * 48 - 400 }]);
-    expect(24 * 48 - 640).toBe((24 - 13) * 48 - 16);
+    expect(st.sets).toEqual([{ x: 24 * 48 - 624, y: 20 * 48 - 384 }]);
+    expect(24 * 48 - 624).toBe((24 - 13) * 48);
   });
 
   it('흰 사각형 왼쪽 위 = 스크롤 × 6 / 48 버림(0x44c7ab)', () => {
-    expect(minimapViewport({ x: 15, y: 7 })).toEqual({ x: 1, y: 0, w: 80, h: 50 });
+    expect(minimapViewport({ x: 15, y: 7 })).toEqual({ x: 1, y: 0, w: 78, h: 48 });
   });
 
   it('아군 차례 입력 중이 아니면(전투 상태 +0x520 = 0) 지도를 끌 수 없다', () => {

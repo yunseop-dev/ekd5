@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { BattleSession } from '../../src/battle/session.js';
 import { Ailment, type DeployRecord, Faction, UnitStatus, emptyDeployRecord } from '../../src/battle/types.js';
 import { type Arg, type Instruction, section, sections } from '../../src/data/eex.js';
-import { execBattleMiscOp, targetAreaOf } from '../../src/vm/battleMiscOps.js';
+import { execBattleMiscOp, targetAreaCenter, targetAreaOf } from '../../src/vm/battleMiscOps.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
@@ -80,14 +80,38 @@ describe.skipIf(!hasDataDir)('전 S 파일 쓰임 전수(헤드리스)', () => {
 });
 
 describe('0x5b SHOW_TARGET_AREA / 0x6a CLEAR_TARGET_AREA', () => {
-  it('S_03 (0,4)-(0,9) 플래그 생략 → 계속 표시, 맵 밖 좌표는 폭−1/높이−1 로 자르고 정렬한다, 0x6a 로 지운다', async () => {
+  it('S_03 (0,4)-(0,9) 플래그 생략 → 계속 표시, 맵 밖 좌표는 폭−1/높이−1 로 자른다(정렬 안 함), 0x6a 로 지운다', async () => {
     const { state, s, r } = setup(20, 20);
     await execBattleMiscOp(0x5b, [t(4, 0), t(4, 4), t(4, 0), t(4, 9), t(38, 0xffff)], state, r);
     expect(targetAreaOf(s)).toEqual({ x1: 0, y1: 4, x2: 0, y2: 9, persistent: true });
     await execBattleMiscOp(0x5b, [t(4, 30), t(4, 9), t(4, 2), t(4, 1), t(38, 1)], state, r);
-    expect(targetAreaOf(s)).toEqual({ x1: 2, y1: 1, x2: 19, y2: 9, persistent: false });
+    expect(targetAreaOf(s)).toEqual({ x1: 19, y1: 9, x2: 2, y2: 1, persistent: false });
     await execBattleMiscOp(0x6a, [], state, r);
     expect(targetAreaOf(s)).toBeNull();
+  });
+
+  it('대본은 깜빡임이 끝날 때까지 기다린다(`0x45c0c7`) — 플래그가 1 이어도 깜빡인다, 0x6a 는 화면을 건드리지 않는다', async () => {
+    const { state, r } = setup(24, 20);
+    const log: string[] = [];
+    Object.assign(r, {
+      battleTargetArea: async (a: { x1: number }) => {
+        log.push(`start ${a.x1}`);
+        await new Promise((done) => setTimeout(done, 5));
+        log.push('end');
+      },
+    });
+    await execBattleMiscOp(0x5b, [t(4, 11), t(4, 3), t(4, 12), t(4, 7), t(38, 1)], state, r);
+    log.push('next');
+    await execBattleMiscOp(0x6a, [], state, r);
+    expect(log).toEqual(['start 11', 'end', 'next']);
+  });
+
+  it('화면 가운데 칸: 폭·높이가 2 이하면 왼쪽 위, 넘으면 가운데(올림). 뒤집힌 좌표는 아무것도 하지 않는다', () => {
+    const area = (x1: number, y1: number, x2: number, y2: number) => ({ x1, y1, x2, y2, persistent: true });
+    expect(targetAreaCenter(area(5, 6, 7, 8))).toEqual({ x: 5, y: 6 });
+    expect(targetAreaCenter(area(5, 6, 8, 10))).toEqual({ x: 7, y: 8 });
+    expect(targetAreaCenter(area(9, 1, 2, 5))).toBeNull();
+    expect(targetAreaCenter(area(1, 9, 2, 5))).toBeNull();
   });
 });
 
