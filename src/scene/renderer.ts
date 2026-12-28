@@ -102,7 +102,7 @@ export interface TownViewState {
  * - strikeRaise: 물리 공격 0~7단계(`0x404849`) — 2틱 뒤 ATK 방향 첫 장 + 휘두름 소리 se, 6틱
  * - strikeHold: 필살이 아닌 8단계(`0x404e64`) — critWindup 과 같은 준비 그림으로 8틱
  * - strikeSwing: 8~16단계 — 4틱 뒤 ATK 방향 4장(1·1·1·2틱). 마지막 장은 그대로 남는다
- * - critWindup: 필살 준비 `0x404c91` — 공격 준비 그림(ATK 방향 첫 장, 궁병·궁기병은 둘째 장)을 6틱 동안 점점 하얗게
+ * - critWindup: 필살 준비 `0x404c91` — 공격 준비 그림(ATK 방향 첫 장, 궁병·궁기병은 둘째 장)을 1틱 보인 뒤 6번 밝혀(5번째까지 1틱씩, 마지막 8틱) 하얗게
  * - reveal: 칸이 화면 밖이면 화면을 옮긴다(`0x456ef0`)
  */
 export type UnitFxStep =
