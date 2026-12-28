@@ -768,6 +768,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
           await withdrawTurnLimitWithFx(state, renderer);
           session.result = BattleResult.Lose;
           state.battleOutcome = 'lose';
+          renderer.endBattle('lose'); // `0x450fe6` 결과 3 → 루프 끝 정리 `0x450c43` 은 다른 끝과 같다(`0x451085`)
           throw new BattleDefeatSignal();
         }
         // 턴 시작 날씨 변화(0x45100b: 결과 0·턴 > 0 → Weather_Change(0xFF), Rand_Below(8) 1회). battle/weather.ts.
