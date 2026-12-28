@@ -2,6 +2,7 @@
 // 여기는 순수 함수만 둔다(사용자 보고 9: 아군/우군/적군 어느 쪽을 클릭해도 장수열전·능력치·장비·이동 범위가
 // 보여야 한다). 근거: ekd5-battle-notes-map.md 10.3(튜토리얼이 이미 보여 준 정보 창·이동 범위 시연),
 // ekd5-analysis.md 3.5(IMSG.E5 구간표).
+import { displayName } from './displayName.js';
 import { computeCombatStats } from '../battle/combatStats.js';
 import { Faction, type BattleUnit } from '../battle/types.js';
 import type { BattleSession } from '../battle/session.js';
@@ -44,7 +45,7 @@ export interface UnitInfoPanel {
 export function buildUnitInfo(unit: BattleUnit, session: BattleSession, state: GameState): UnitInfoPanel {
   const stats = computeCombatStats(unit, session.getClasses(), session.getItems());
   return {
-    name: state.personName(unit.personId),
+    name: displayName(state.personName(unit.personId)), // `0x47a957`
     side: unitInfoSide(unit.faction),
     classId: unit.classId,
     level: unit.level,

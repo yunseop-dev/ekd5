@@ -547,7 +547,12 @@ export class PixiRenderer implements SceneRenderer {
     // 얼굴은 화면에 직접 그려진 것이라 사라진다 — 여기서는 스프라이트 레이어라 같은 효과를 내려면 직접 지워야 한다.
     for (const slot of this.mapFaceSlots.values()) slot.sprite.destroy();
     this.mapFaceSlots.clear();
-    if (mode !== 3) this.hideBattleView(); // 戦後処理(모드 0 등)로 넘어가면 전투 화면을 걷는다.
+    if (mode !== 3) {
+      this.hideBattleView(); // 戦後処理(모드 0 등)로 넘어가면 전투 화면을 걷는다.
+      // 장면 모드 루프 `0x42e7e3` 은 전투(3)가 아닌 장면에 들어갈 때마다 장소 칸을 빈 글로 다시 찍는다(`0x42e854` → `0x478a72`).
+      // 다음 PLACE_CAPTION(0x17)이 올 때까지 빈칸이다. 장 제목 칸은 그대로 남는다.
+      this.townLabelRight = '';
+    }
     if (mode === 0) {
       const v = norm(vals[0]);
       this.drawBackground(`cg:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, v), screenPalette(this.pmpaletEntries![v]!));
@@ -1177,6 +1182,8 @@ export class PixiRenderer implements SceneRenderer {
    */
   async chapterScreen(chapter: number, subtitle: string): Promise<void> {
     this.openModal();
+    this.townLabelLeft = ''; // `0x40bd69`: 마을 띠의 장 제목·장소를 비우고 시작한다
+    this.townLabelRight = ''; // `0x40bd6e`
     this.initChapterScreen();
     this.chapterScreenBox.visible = true;
     const pal = this.curPalette.length ? this.curPalette : DEFAULT_PAL;
@@ -3135,7 +3142,7 @@ export class PixiRenderer implements SceneRenderer {
     const u = s.units[ui.slot]!;
     const { w, h } = this.battleMenuSize;
     const p = cellToStage(u.x, u.y, this.battleScroll);
-    const at = battleMenuPosition(p, w, h, { x: BATTLE_VIEW_X, y: BATTLE_VIEW_Y, w: BATTLE_VIEW_W, h: BATTLE_VIEW_H }, CANVAS_H, CELL_PX);
+    const at = battleMenuPosition(p, w, h, { w: BATTLE_VIEW_W, h: BATTLE_VIEW_H }, CELL_PX);
     this.battleMenu.position.set(at.x, at.y);
     this.rebuildBattleHits();
   }

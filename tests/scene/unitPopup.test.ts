@@ -34,6 +34,12 @@ describe('popupContent', () => {
     expect(c.footRight).toBe('평지 100%');
     expect([c.hp, c.maxHp]).toEqual([s.units[0]!.hp, s.units[0]!.maxHp]);
   });
+  it('이름의 숫자는 지우고 보인다(`0x445260` → `0x407b47`): 「나무인형12」가 레벨 칸(x 80)과 겹치지 않는다', () => {
+    const s = session00();
+    const c = popupContent(s, s.units[35]!, '나무인형12');
+    expect(c.name).toBe('나무인형');
+    expect(8 + textWidth(c.name)).toBeLessThanOrEqual(80);
+  });
   it('적군: 아래 줄 왼쪽은 편 이름(영상 497s 「적군 요새 120%」)', () => {
     const s = session00();
     const c = popupContent(s, s.units[35]!, '황건적');

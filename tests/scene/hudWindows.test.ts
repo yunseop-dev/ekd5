@@ -122,6 +122,8 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
     expect(generalCells(r!)[4]).toBe(`  7/${foe.maxHp}`);
     expect(generalColors(r!).slice(4, 9)).toEqual([0x800000, undefined, 0x800000, 0x0000ff, undefined]);
     expect(battleGeneralRows(session, s, true).map((x) => x.id)).toContain(sou.personId);
+    s.personName = () => '보병12';
+    expect(battleGeneralRows(session, s, false)[0]!.name).toBe('보병'); // 이름의 숫자는 지운다(`0x47c9b0` → `0x407b47`)
   });
 
   it('열 너비 맞추기(`0x4660a3`): 비례해서 나누고 나머지는 첫 열', () => {

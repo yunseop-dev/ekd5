@@ -1,10 +1,10 @@
 // 엔딩 스태프롤 화면 그리기(자리·순서는 endingPlan.ts). pixiRenderer.showEnding 이 원작 순서대로 부른다.
-import { CanvasSource, Container, Sprite, TextStyle, Texture } from 'pixi.js';
+import { Container, Sprite, TextStyle } from 'pixi.js';
 import { greyRgba } from '../data/fxBlend.js';
 import { type RGB, toRGBA } from '../data/gfx.js';
+import { BIG_FONT, bigTextSprite } from './bigText.js';
 import { HybridText, type FontData } from './bitmapFont.js';
 import { VANISH_LEVELS, dissolve, rgbaTexture } from './dissolve.js';
-import { BIG_FONT } from './mapOverlay.js';
 import {
   BIG_TEXT_COLOR,
   type BigText,
@@ -22,36 +22,6 @@ import {
 import { TICK_MS } from './dialogLayout.js';
 
 const num = (c: RGB | undefined): number => (c ? (c[0] << 16) | (c[1] << 8) | c[2] : 0);
-const css = (c: RGB | undefined): string => `#${num(c).toString(16).padStart(6, '0')}`;
-
-/**
- * 굴림체는 고정폭(반각 h/2, 전각 h)이라 글자마다 칸에 맞춰 찍는다. 굴림체가 없는 컴퓨터에서 대신 쓰이는 비례 글꼴은
- * 칸보다 넓은 글자만 가로로 줄인다.
- */
-function bigTextSprite(t: BigText, pal: RGB[]): Sprite {
-  const cells = [...t.text].map((ch) => ({ ch, w: ch.charCodeAt(0) < 0x80 ? t.h / 2 : t.h }));
-  const canvas = document.createElement('canvas');
-  canvas.width = cells.reduce((n, c) => n + c.w, 0) + 4;
-  canvas.height = t.h + 8;
-  const ctx = canvas.getContext('2d')!;
-  ctx.font = `bold ${t.h}px ${BIG_FONT.map((f) => (f === 'sans-serif' ? f : `"${f}"`)).join(', ')}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  for (const [d, color] of [...t.shadows, [0, BIG_TEXT_COLOR] as const]) {
-    ctx.fillStyle = css(pal[color]);
-    let x = d;
-    for (const c of cells) {
-      const w = ctx.measureText(c.ch).width;
-      ctx.save();
-      ctx.translate(x + c.w / 2, d + t.h * 0.86);
-      if (w > c.w) ctx.scale(c.w / w, 1);
-      ctx.fillText(c.ch, 0, 0);
-      ctx.restore();
-      x += c.w;
-    }
-  }
-  return Object.assign(new Sprite(new Texture({ source: new CanvasSource({ resource: canvas }) })), { x: t.x, y: t.y });
-}
 
 /** 64×80 얼굴. grey = 회색(`0x432e2a`), secret = 색 0x1f 한 가지(`0x4341bd`). */
 function faceSprite(indexed: Uint8Array, pal: RGB[], look: FaceLook): Sprite {
@@ -77,11 +47,14 @@ export class EndingView {
   }
 
   addBig(t: BigText): void {
-    this.staff.addChild(bigTextSprite(t, this.pal));
+    const sprite = bigTextSprite(t.text, t.h, [...t.shadows, [0, BIG_TEXT_COLOR]], this.pal);
+    sprite.position.set(t.x, t.y);
+    this.staff.addChild(sprite);
   }
 
   clear(): void {
-    for (const box of [this.staff, this.card]) for (const c of box.removeChildren()) c.destroy({ children: true, texture: true, textureSource: true });
+    for (const c of this.staff.removeChildren()) c.destroy();
+    for (const c of this.card.removeChildren()) c.destroy({ children: true, texture: true, textureSource: true });
   }
 
   private small(t: SmallText): HybridText {
