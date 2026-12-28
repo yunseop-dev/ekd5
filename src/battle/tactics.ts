@@ -5,13 +5,13 @@ import type { Class, Item, MoveRow, Tactic } from '../data/master.js';
 import { effectAreaCells } from './attackRange.js';
 import { type CombatStats, computeCombatStats } from './combatStats.js';
 import { addExp, tacticArmorExp, tacticExp, tacticWeaponExp } from './exp.js';
-import { familyOf } from './family.js';
+import { familyOf, isMageFamily } from './family.js';
 import { type Equipment, equipEffectValue } from './items.js';
 import type { Rng } from './rng.js';
 import type { BattleSession } from './session.js';
 import { hitLadder } from './combat.js';
 import { objectParticle, subjectParticle } from '../vm/josa.js';
-import { Ailment, type BattleUnit, NO_PERSON, UnitStatus, isAllySide } from './types.js';
+import { AI_PLAYER, Ailment, type BattleUnit, Faction, NO_PERSON, UnitStatus, isAllySide } from './types.js';
 import { type TargetPick, noPickCandidateMessage, pickTargetCell } from './targetPick.js';
 
 const sat = (a: number, b: number): number => (a < b ? 0 : a - b);
@@ -190,7 +190,31 @@ const HIT_MULT_1_2 = new Set([32]);
 const HIT_FIXED_100 = new Set([38, 39, 40, 41, 42, 43, 44, 45, 48, 53, 55, 57, 67]);
 
 /**
- * Calc_TacticHitChance(0x43d84f): 혼란 대상이면(해일·현혹 제외) 100. a=SPI+MOR, 사다리는 물리와 공식 공유.
+ * 대상 검사(`0x422aba`) 가운데 「써도 소용없는 대상」 갈래(지형은 terrainAllowsTarget). 회귀를 자기에게 쓰는 것은 누구든 안 되고, 나머지는
+ * 시전자가 사람 조작이 아닐 때(+0x0E ≠ 7)만 본다. 참이면 명중률이 혼란 100% 보다 먼저 0 이 된다(`0x43d91e`~`0x43d92d`) —
+ * AI 는 고를 때뿐 아니라 범위 안의 다른 대상에게 적용할 때도 이미 걸린 상태이상·이미 바뀐 능력 단계에는 듣지 않는다.
+ * 하강은 단계가 정확히 2 일 때, 상승은 4 이상일 때 막힌다(`0x422cdc`·`0x422ea2`). 48 강행은 검사가 없다.
+ */
+export function tacticWasted(id: number, caster: BattleUnit, target: BattleUnit, ai = caster.aiMode !== AI_PLAYER): boolean {
+  if (id === RECALL_TACTIC_ID && target.slot === caster.slot) return true;
+  if (!ai) return false;
+  if (id === 20) return caster.hp >= caster.maxHp;
+  if (id === MP_DAMAGE_TACTIC_ID) return caster.mp >= caster.maxMp;
+  const ail = statusAilmentFor(id);
+  if (ail !== null) return (target.ailments & ail) !== 0; // 31~37
+  if (id >= 39 && id <= 43) return target.hp >= target.maxHp;
+  if (id === 44 || id === 45) return target.mp >= target.maxMp;
+  if (id === 46 || id === 47) return (target.ailments & 0x1e) === 0;
+  if (id === RECALL_TACTIC_ID) return !(target.actionDone || target.moveDone) || target.faction === Faction.Player;
+  const isMage = isMageFamily(familyOf(target.classId));
+  const down = debuffStatIndex(id, isMage);
+  if (down !== null) return target.buffs[down] === 2;
+  const up = id === 61 ? (isMage ? 2 : 0) : id === 48 ? null : buffStatIndex(id, isMage);
+  return up !== null && (target.buffs[up] ?? 3) >= 4;
+}
+
+/**
+ * Calc_TacticHitChance(0x43d84f): 소용없는 대상(tacticWasted)이면 0, 혼란 대상이면(해일·현혹 제외) 100. a=SPI+MOR, 사다리는 물리와 공식 공유.
  * id별 배수/고정값 표를 그 뒤에 적용한다. swapToAlly = 원래 적 대상인 책략을 아군에게 쓰는 경우(각성류 판정용,
  * 어느 조건을 "swap"이라 부르는지는 노트에 구체적 설명이 없어 추정했다 — 아래 46/47 주석 참고).
  */
@@ -201,7 +225,9 @@ export function tacticHitChance(
   casterStats: CombatStats,
   targetStats: CombatStats,
   swapToAlly: boolean,
+  enemyLeader: number | null = null,
 ): number {
+  if (tacticWasted(id, caster, target)) return 0;
   const confused = (target.ailments & Ailment.Confusion) !== 0;
   if (confused && id !== 9 && id !== 21) return 100;
   const a = casterStats.spi + casterStats.mor;
@@ -215,7 +241,8 @@ export function tacticHitChance(
   if (reduce2 !== null) p = sat(p, reduce2);
 
   if (id === 9 || id === 21) {
-    const isTargetKeyLeader = target.personId === 0; // 조조 또는 적 총대장(호출부가 isEnemyLeader 로 보정)
+    // 유닛 0번(조조 자리, `0x43dbaf` `0x440520`)과 적 총대장(`0x43dbc0` `[0x49d708+0x3d06]`)은 쓸려 가지 않는다.
+    const isTargetKeyLeader = target.slot === 0 || (enemyLeader !== null && target.personId === enemyLeader);
     if (isTargetKeyLeader) p = 0;
     else p = id === 9 ? Math.floor(p / 3) : Math.floor(p / 2);
   } else if (HIT_FIXED_100.has(id)) {
@@ -268,9 +295,10 @@ export function tacticDamage(
   rng: Rng,
   random: boolean,
   swapToAlly: boolean,
+  enemyLeader: number | null = null,
 ): TacticDamageResult {
   if (random) {
-    const chance = tacticHitChance(id, caster, target, casterStats, targetStats, swapToAlly);
+    const chance = tacticHitChance(id, caster, target, casterStats, targetStats, swapToAlly, enemyLeader);
     if (!rng.percent(chance)) return { hit: false, value: 0 };
   }
   if (id === 9 || id === 21) return { hit: true, value: target.hp }; // 해일·현혹: 명중하면 즉사(HP 전부)
@@ -540,11 +568,12 @@ export function immediateTacticTargets(session: BattleSession, caster: BattleUni
   return hit.length > 0 ? hit : [caster];
 }
 
-/** 시전 한 번이 영향을 줄 칸: 바로 시전하는 책략은 immediateTacticTargets, 그 밖은 고른 칸(center) 둘레의 효과 범위. */
+/** 시전 한 번이 영향을 줄 칸: 바로 시전하는 책략은 immediateTacticTargets, 청룡(64)은 시전자 둘레(`0x427588`), 그 밖은 고른 칸(center) 둘레의 효과 범위. */
 export function tacticTargetCells(session: BattleSession, casterSlot: number, id: number, center: { x: number; y: number }): { x: number; y: number }[] {
   const g = session.grid;
   const tactic = session.getTactics()[id];
   if (!tacticFiltersByFaction(id)) return immediateTacticTargets(session, session.units[casterSlot]!, id).map((u) => ({ x: u.x, y: u.y }));
+  if (id === 64) center = session.units[casterSlot]!;
   return g && tactic ? effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h, session.units[casterSlot]!) : [{ x: center.x, y: center.y }];
 }
 

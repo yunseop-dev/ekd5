@@ -213,11 +213,11 @@ describe.skipIf(!hasDataDir)('엔진 충실도(실제 DATA.E5)', () => {
     foe.hp = 3;
     runTurnStart(session, 'ally');
     expect(foe.hp).toBe(3);
-    // 운 자질이 낮은 황건적은 독이 남을 수 있다 — HP 3 ≤ 피해 → HP−1 = 2, 그다음 1 아래로는 안 내려간다.
+    // 운 자질이 낮은 황건적은 독이 남을 수 있다 — HP 3 ≤ 피해면 피해가 HP−1 이라 1 이 남고, 1 아래로는 안 내려간다(`0x44ffb8`).
     const luckBackup = foe.aptitudes[4];
     foe.aptitudes[4] = 0; // 해제 확률 0
     runTurnStart(session, 'enemy');
-    expect(foe.hp).toBe(2);
+    expect(foe.hp).toBe(1);
     foe.hp = 1;
     runTurnStart(session, 'enemy');
     expect(foe.hp).toBe(1);

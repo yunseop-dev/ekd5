@@ -2,7 +2,7 @@
 // 묶는다. 이 파일은 (combat.resolveAttack 과 마찬가지로) session 의 상태를 직접 바꾼다 — ai.ts 의
 // "상태를 바꾸지 않는다"는 설계와 달리, 여기는 "실행기" 자리다.
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
-import type { Item } from '../data/master.js';
+import type { Item, Tactic } from '../data/master.js';
 import { familyOf, isMageFamily } from './family.js';
 import { aiActionOrder, arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
 import { addItemExpToUnit, applyAutoBean, attackCommand, type AttackResult, type EquipLevelUp, type GrowthSnapshot, growthSnapshot, type ItemExpChange } from './combat.js';
@@ -84,6 +84,29 @@ function emptyEffect(slot: number): TacticTargetEffect {
   return { slot, hit: false, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false, beanHeal: 0 };
 }
 
+/** 청룡이 내리치는 횟수(`0x4276bc` cmp 5). */
+const AZURE_DRAGON_STRIKES = 5;
+
+/**
+ * 청룡(64, `0x427536`): 고른 대상은 취소할지만 정하고(`0x42756e`), 맞는 것은 **시전자 둘레** 효과 범위 안의 적이다(`0x427588` → `0x4279e1`).
+ * 그 목록에서 `Rand_Below(목록 수)` 로 하나씩 뽑아 다섯 번 친다(같은 유닛이 여러 번 맞을 수 있다). 이미 HP 0 인 것이 뽑히면 횟수에
+ * 넣지 않고 마지막 것으로 자리를 메워 목록에서 뺀다(`0x427711`). 목록이 비면 거기서 끝난다. 부르는 쪽이 한 번 뽑을 때마다 피해를 적용해야 한다.
+ */
+function* azureDragonStrikes(session: BattleSession, caster: BattleUnit, tactic: Tactic, cells: readonly { x: number; y: number }[], rng: Rng): Generator<{ x: number; y: number }> {
+  const pool = cells.flatMap((c) => session.unitAt(c.x, c.y) ?? []).filter((u) => tacticFactionAllows(tactic, caster, u));
+  for (let n = 0; n < AZURE_DRAGON_STRIKES && pool.length > 0; ) {
+    const i = rng.below(pool.length);
+    const u = pool[i]!;
+    if (u.hp === 0) {
+      pool[i] = pool[pool.length - 1]!;
+      pool.pop();
+      continue;
+    }
+    n++;
+    yield { x: u.x, y: u.y };
+  }
+}
+
 /**
  * 책략 하나를 실행한다(Tactic_Execute 0x427cbf 근사). targetCells(이미 효과 범위를 펼친 칸 목록, tactics.tacticAreaCells)마다
  * 그 칸의 유닛을 찾아 id 에 맞는 효과를 적용하고, **맨 끝에** 시전자의 MP 소비·흡수·경험치를 쓴다(`0x4255a5`) — 그래서 자기에게
@@ -125,7 +148,7 @@ export function resolveTacticCast(
       const before = growthSnapshot(caster);
       result.casterExpGained = bestExp;
       result.casterLevelUps = addExp(caster, bestExp);
-      if (result.casterLevelUps > 0) session.refreshMaxHpMp(caster);
+      if (result.casterLevelUps > 0) session.refreshMaxHpMp(caster, false);
       growth = { before, after: growthSnapshot(caster) };
     }
     const weaponBefore = caster.equip.weaponExp;
@@ -163,7 +186,7 @@ export function resolveTacticCast(
     bestWeaponExp = Math.max(bestWeaponExp, tacticWeaponExpFor(caster, target, casterStats));
   };
 
-  for (const cell of targetCells) {
+  for (const cell of tacticId === 64 ? azureDragonStrikes(session, caster, tactic, targetCells, rng) : targetCells) {
     const target = session.unitAt(cell.x, cell.y);
     if (!target) continue;
     // 대상 진영(책략 0x0C): 공격 책략은 시전자와 다른 편, 지원 책략은 같은 편에만 효과가 난다. 원작은 효과 범위의
@@ -200,7 +223,7 @@ export function resolveTacticCast(
       eff.heal = h;
     };
     const damage = (id: number): boolean => {
-      const dmg = tacticDamage(id, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+      const dmg = tacticDamage(id, caster, target, casterStats, targetStats, rng, true, swapToAlly, session.setup.enemyLeader);
       eff.hit = dmg.hit;
       if (!dmg.hit) return false;
       target.hp = Math.max(0, target.hp - dmg.value);
@@ -228,7 +251,8 @@ export function resolveTacticCast(
         target.ailments |= ail;
         eff.ailmentApplied = ail;
       } else if (kind === 0x6f) shiftStats(allStatIndices(targetIsMage), false);
-      else if (kind === 0xaf) shiftStats([...allStatIndices(targetIsMage), 5], true);
+      // 이동 단계(48 강행)는 현무만 올린다(팔진도는 `0x424cbd`~`0x424d2a` 의 넷뿐).
+      else if (kind === 0xaf) shiftStats([...allStatIndices(targetIsMage), ...(tacticId === 66 ? [5] : [])], true);
       else heal();
       // `0x423593` 은 값을 부호 없는 수로 HP 와 비교하므로, 팔진도가 뽑은 회복(음수)도 「쓰러뜨림」 식으로 계산된다. 현무는 이 갈래가 아니다.
       gainExp(target, eff.killed || (tacticId === 38 && eff.heal > 0) ? 'hpDamageKill' : 'other');
@@ -243,7 +267,7 @@ export function resolveTacticCast(
     } else if (HEAL_HP_IDS.has(tacticId)) {
       heal();
       // 백호(`0x426bab`): 회복 뒤 명중 판정(`0x43d5c0`)이 성공하면 상태이상을 모두 푼다(`0x4234bd(67)`).
-      if (tacticId === 67 && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly))) {
+      if (tacticId === 67 && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader))) {
         target.ailments = 0;
         eff.ailmentsCleared = true;
       }
@@ -256,7 +280,7 @@ export function resolveTacticCast(
       gainExp(target, 'other');
     } else if (HP_DAMAGE_TACTIC_IDS.has(tacticId) || tacticId === MP_DAMAGE_TACTIC_ID) {
       if (tacticId === MP_DAMAGE_TACTIC_ID) {
-        const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+        const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly, session.setup.enemyLeader);
         eff.hit = dmg.hit;
         if (dmg.hit) {
           target.mp = Math.max(0, target.mp - dmg.value);
@@ -267,7 +291,7 @@ export function resolveTacticCast(
         // 33~36 은 상태이상 처리기 `0x425be1` 을 탄다: 상태이상 명중(`0x425cd5` → `0x43d5c0`)을 먼저 굴리고, 피해(`0x425d4b` → `0x43e0ba`)가
         // 같은 확률을 **다시** 굴린다. 넷 다 나올 수 있다(둘 다·상태이상만·피해만·둘 다 빗나감).
         const kind = STATUS_WITH_DAMAGE_KINDS[tacticId];
-        const statusHit = kind !== undefined && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly));
+        const statusHit = kind !== undefined && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader));
         damage(tacticId);
         if (kind !== undefined) {
           eff.kind = statusHit ? kind : 0;
@@ -281,7 +305,7 @@ export function resolveTacticCast(
         gainExp(target, eff.killed ? 'hpDamageKill' : 'hpDamageNonKill');
       }
     } else if (STATUS_ONLY_IDS.has(tacticId)) {
-      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
         const ail = statusAilmentFor(tacticId);
@@ -292,7 +316,7 @@ export function resolveTacticCast(
       }
       gainExp(target, 'other');
     } else if (CLEAR_AILMENT_IDS.has(tacticId) && clearsAllAilments(tacticId)) {
-      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
         target.ailments = 0;
@@ -306,7 +330,7 @@ export function resolveTacticCast(
       gainExp(target, 'other');
     } else if (tacticId === RECALL_TACTIC_ID) {
       // 회귀: 명중 100%(HIT_FIXED_100). 결과를 쓸 때 대상의 행동·이동 완료를 지운다 — 이미 행동한 유닛이 다시 움직인다.
-      eff.hit = rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly));
+      eff.hit = rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader));
       if (eff.hit) {
         target.actionDone = false;
         target.moveDone = false;
@@ -314,7 +338,7 @@ export function resolveTacticCast(
       gainExp(target, 'other');
     } else {
       // 능력 증감(23~30 하강, 48~56 상승). 0.5.
-      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
         const down = debuffStatIndex(tacticId, targetIsMage);
@@ -397,7 +421,8 @@ export function itemUseEffective(item: Item, target: Pick<BattleUnit, 'classId' 
 }
 
 /**
- * 능력 열매(`0x41f687`~`0x41f8fd`): 자질 +power(상한 50), 지금 능력치 +power(상한 255), 그 능력 단계 한 번 상승(`0x441aef(k, 1)`).
+ * 능력 열매(`0x41f687`~`0x41f8fd`): 자질 +n(상한 50), 지금 능력치 +n(상한 255), 그 능력 단계 한 번 상승(`0x441aef(k, 1)`).
+ * n = 아이템 위력(+0x15) ÷ 2 다(`0x41f5e7` `0x420320` → `sar eax,1`) — 위력 2 인 열매가 자질 1 을 올린다.
  * 자질은 능력치에 이미 들어 있으므로(능력치 = 자질 + 누적 성장) 상한에 걸려 덜 오른 만큼만 성장에 더한다.
  */
 function raiseAptitude(session: BattleSession, u: BattleUnit, k: number, power: number): void {
@@ -445,10 +470,15 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
     target.ailments &= ~eff.clearAilments & 0xff;
     res.clearedAilments = eff.clearAilments;
   }
-  if (eff.grantExp && target.personId <= EXP_ELIGIBLE_MAX_ID) {
-    res.grantedExp = eff.grantExp;
-    res.levelUps = addExp(target, eff.grantExp);
-    if (res.levelUps > 0) session.refreshMaxHpMp(target);
+  if (eff.grantExp) {
+    if (target.personId <= EXP_ELIGIBLE_MAX_ID) {
+      res.grantedExp = eff.grantExp;
+      res.levelUps = addExp(target, eff.grantExp);
+      if (res.levelUps > 0) session.refreshMaxHpMp(target, false);
+    }
+    // 레벨 상승 도구(`0x41f929`~`0x41fa26`)는 레벨이 올랐든 아니든 끝에 HP·MP 를 최대치로 쓴다(`0x41f9f8` → `0x44182e`·`0x44186f`).
+    target.hp = target.maxHp;
+    target.mp = target.maxMp;
   }
   if (eff.classUp && canClassUp(target.classId, target.level)) {
     const classes = session.getClasses();
@@ -475,7 +505,7 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
       });
     }
   }
-  if (eff.statAptitudeIndex !== undefined) raiseAptitude(session, target, eff.statAptitudeIndex, item.power);
+  if (eff.statAptitudeIndex !== undefined) raiseAptitude(session, target, eff.statAptitudeIndex, item.power >> 1);
   return res;
 }
 
