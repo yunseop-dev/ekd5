@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseImsg } from '../../src/data/imsg.js';
 import { personBiography } from '../../src/scene/unitInfoView.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
-import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition, resultExpValues } from '../../src/scene/battleUi/unitPopup.js';
+import { NAME_EDGES, barLength, popupContent, popupLayout, resultExpValues, resultFrames } from '../../src/scene/battleUi/unitPopup.js';
 import { popupFrameLines } from '../../src/scene/battleUi/unitPopupView.js';
 import { battleRecordText, generalInfoData, partyInfoData, statusText } from '../../src/scene/battleUi/generalInfo.js';
 import { tacticEffectName } from '../../src/scene/battleUi/menus.js';
@@ -24,11 +24,11 @@ describe('팝업 바탕 테두리(`0x455bf7`)', () => {
 });
 
 describe('popupContent', () => {
-  it('아군: 빨간 이름, 「군웅 Lv 1」, 아래 줄 「Exp n」 + 「평지 100%」', () => {
+  it('아군: 이름 테두리 0x2a, 「군웅 Lv 1」, 아래 줄 「Exp n」 + 「평지 100%」', () => {
     const s = session00();
     const c = popupContent(s, s.units[0]!, '조조');
     expect(c.kind).toBe('info');
-    expect(c.nameColor).toBe(NAME_COLORS.player);
+    expect([c.nameInk, c.nameEdge]).toEqual([0x12, NAME_EDGES.player]);
     expect(c.headline).toBe('군웅 Lv 1');
     expect(c.footLeft).toBe('Exp 0');
     expect(c.footRight).toBe('평지 100%');
@@ -38,7 +38,7 @@ describe('popupContent', () => {
     const s = session00();
     const c = popupContent(s, s.units[35]!, '황건적');
     expect(c.footLeft).toBe('적군');
-    expect(c.nameColor).toBe(NAME_COLORS.enemy);
+    expect(c.nameEdge).toBe(NAME_EDGES.enemy);
     expect(c.headline).toBe('황건적 Lv 1');
   });
   it('공격 미리보기: 종류 attack', () => {
@@ -67,30 +67,62 @@ describe('결과 창 경험치 숫자(`0x452016`)', () => {
   });
 });
 
-describe('barSegments / popupPosition', () => {
-  it('HP 막대: 남는 HP 만큼 초록, 예상 피해만큼 빨강', () => {
-    expect(barSegments(90, 90, 136, 63)).toEqual({ fill: 95, damage: 41, heal: 0 });
-    expect(barSegments(45, 90, 136)).toEqual({ fill: 68, damage: 0, heal: 0 });
-    expect(barSegments(5, 0, 136)).toEqual({ fill: 0, damage: 0, heal: 0 });
+describe('팝업 줄 배치(`0x44261e`·`0x452016`·`0x452964`)', () => {
+  const at = (l: ReturnType<typeof popupLayout>) => l.texts.map((t) => [t.text, t.x, t.y, t.color, ...(t.edge === undefined ? [] : [t.edge])]);
+  const s = session00();
+  const sou = { ...s.units[0]!, level: 3, exp: 6, hp: 106, maxHp: 117, mp: 33, maxMp: 33 };
+  it('막대 길이는 백분율을 먼저 버린다(`0x4530fc`)', () => {
+    expect([barLength(106, 117), barLength(117, 117), barLength(1, 200), barLength(5, 0)]).toEqual([115, 128, 0, 0]);
   });
-  const view = { x: 0, y: 56, w: 624, h: 384 };
-  it('기본은 유닛 왼쪽·아래 끝 맞춤(영상 547s·497s·761s)', () => {
-    const p = popupPosition({ x: 335, y: 341 }, POPUP_H, view);
-    expect(p.x).toBe(335 - POPUP_W - 2);
-    expect(p.y).toBe(341 + 48 - POPUP_H);
+  it('정보 창 4×2칸', () => {
+    const l = popupLayout(popupContent(s, sou, '조조'));
+    expect(at(l)).toEqual([
+      ['조조', 8, 4, 0x12, 0x2a],
+      ['군웅 Lv 3', 80, 4, 0x12],
+      [' 106 / 117', 72, 24, 0x12, 0x1f],
+      ['  33 /  33', 72, 48, 0x12, 0x1f],
+      ['Exp', 16, 75, 0x12],
+      ['  6', 56, 75, 0x12],
+      ['평지', 96, 75, 0x53],
+      [' 100%', 128, 75, 0x12],
+    ]);
+    expect(l.icons).toEqual([{ name: 'heart', x: 16, y: 24 }, { name: 'feather', x: 16, y: 48 }]);
+    expect(l.bars).toEqual([{ x: 48, y: 32, segs: [{ tile: 'hp', len: 115 }] }, { x: 48, y: 56, segs: [{ tile: 'mp', len: 128 }] }]);
   });
-  it('왼쪽에 자리가 없으면 오른쪽', () => {
-    expect(popupPosition({ x: 40, y: 200 }, POPUP_H, view).x).toBe(40 + 48 + 2);
+  it('행동을 마친 아군은 이름이 회색 0x18', () => {
+    expect(popupContent(s, { ...sou, actionDone: true }, '조조').nameInk).toBe(0x18);
+    expect(popupContent(s, { ...s.units[35]!, actionDone: true }, '황건적').nameInk).toBe(0x12);
   });
-  it('공격 미리보기는 공격자 반대쪽·위 끝 맞춤(영상 277s)', () => {
-    const p = popupPosition({ x: 335, y: 197 }, POPUP_H, view, { awayFromX: 287, topAlign: true });
-    expect(p.x).toBe(335 + 48 + 2);
-    expect(p.y).toBe(197);
+  it('공격 미리보기 줄: 손해 0x24 · 명중 0x43, 잃을 만큼은 MARK 0x00 무늬(영상 949s 「손해 24 명중 81%」)', () => {
+    const l = popupLayout(popupContent(s, sou, '조조', { preview: { damage: 24, hitRate: 81, hpAfter: 82 } }));
+    expect(at(l).slice(-4)).toEqual([['손해', 16, 75, 0x24], [' 24', 56, 75, 0x12], ['명중', 104, 75, 0x43], [' 81%', 144, 75, 0x12]]);
+    expect(l.bars[0]!.segs).toEqual([{ tile: 'harm', len: 115 }, { tile: 'hp', len: 89 }]);
   });
-  it('맵 뷰 밖으로 나가지 않는다', () => {
-    const p = popupPosition({ x: 600, y: 60 }, POPUP_H, view);
-    expect(p.y).toBeGreaterThanOrEqual(56);
-    expect(p.x + POPUP_W).toBeLessThanOrEqual(624);
+  it('회복 미리보기: 값은 이름 끝 + 한 칸, 늘어날 만큼은 MARK 0x100 무늬', () => {
+    const l = popupLayout(popupContent(s, sou, '조조', { preview: { damage: 0, hitRate: 100, hpAfter: 117, foot: { left: 'HP회복', leftColor: 0x35, value: '11', right: '효과', rate: '100%' } } }));
+    expect(at(l).slice(-4)).toEqual([['HP회복', 16, 75, 0x35], [' 11', 72, 75, 0x12], ['효과', 104, 75, 0x43], ['100%', 144, 75, 0x12]]);
+    expect(l.bars[0]!.segs).toEqual([{ tile: 'heal', len: 128 }, { tile: 'hp', len: 115 }]);
+  });
+  it('적 결과 창은 「장보 Lv 5 도사」 순서에 아래 줄이 없고, 아군 결과 창은 경험치 세 줄이 붙는다', () => {
+    const foe = popupLayout(popupContent(s, { ...s.units[35]!, level: 5 }, '황건적', { kind: 'result' }));
+    expect(at(foe).map((t) => t.slice(0, 3))).toEqual([['황건적', 8, 8], ['Lv 5', 80, 8], ['황건적', 120, 8], [expect.any(String), 72, 40], [expect.any(String), 72, 64]]);
+    const me = popupLayout(popupContent(s, sou, '조조', { exp: { exp: 0xff, weapon: 2, armor: null } }));
+    expect(at(me).slice(-2)).toEqual([['    MAX   ', 72, 88, 0x12, 0x1f], ['  2', 48, 120, 0x12]]);
+    expect(me.bars[2]).toEqual({ x: 48, y: 96, segs: [{ tile: 'exp', len: 128 }] });
+  });
+});
+
+describe('결과 창 시간표(`0x452613`~`0x452946`·`0x452d74`~`0x452e79`)', () => {
+  const run = (...a: Parameters<typeof resultFrames>) => resultFrames(...a).map((f) => [f.hpStep, f.equipStep, f.ticks]);
+  it('우군·적: 옛 값 1틱 → 다섯 단계 → 8틱(범위 공격 4틱)', () => {
+    expect(run(false, { bars: true, equip: false }, true)).toEqual([[null, null, 1], [4, null, 1], [3, null, 1], [2, null, 1], [1, null, 1], [0, null, 8]]);
+    expect(run(false, { bars: true, equip: true }, false).at(-1)).toEqual([0, null, 4]);
+  });
+  it('아군: 다섯 단계 뒤 4틱, 장비 네 단계. 바뀌지 않은 묶음은 건너뛴다', () => {
+    const all = run(true, { bars: true, equip: true }, true);
+    expect(all.map((f) => f[2])).toEqual([1, 1, 1, 1, 1, 5, 1, 1, 1, 8]);
+    expect(run(true, { bars: false, equip: true }, true)).toEqual([[null, null, 1], [null, 3, 1], [null, 2, 1], [null, 1, 1], [null, 0, 8]]);
+    expect(run(true, { bars: true, equip: false }, true).at(-1)).toEqual([0, null, 12]);
   });
 });
 

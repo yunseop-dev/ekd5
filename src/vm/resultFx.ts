@@ -60,7 +60,7 @@ export async function presentAutoBean(r: SceneRenderer, s: BattleSession, slot: 
   await r.battleScrollTo(u.x, u.y);
   await presentItemUse(r, s, slot, slot, AUTO_BEAN_ITEM, null);
   u.hp = Math.min(u.maxHp, u.hp + heal);
-  await r.battleResultPopup?.(slot, heal, 0, { exp: 0, weaponExp: 0, armorExp: 0 });
+  await r.battleResultPopup?.(slot, heal, 0, { exp: 0, weaponExp: 0, armorExp: 0 }, true, slot);
   await r.battleUnitFx?.({ kind: 'itemUseEnd', userSlot: slot, targetSlot: slot });
 }
 
@@ -68,13 +68,13 @@ export async function presentAutoBean(r: SceneRenderer, s: BattleSession, slot: 
  * 타격 하나의 대상 하나 결과(`0x405be9`, 범위 공격이면 대상 순서대로 부른다): 결과 창(콩 회복 전 HP) → HP/MP 쓰기 → 방어구 경험치(`0x4086c6(1, …)`, 레벨이 오르면 표시) → 자동 콩.
  * hold = 결과 창을 닫기 전 8틱(false = 4틱, 효과 범위가 있는 공격 `0x405bef` → `0x452e79`).
  */
-export async function presentStrikeResult(r: SceneRenderer, s: BattleSession, nameOf: NameOf, strike: StrikeResult, hold = true): Promise<void> {
+export async function presentStrikeResult(r: SceneRenderer, s: BattleSession, nameOf: NameOf, strike: StrikeResult, hold = true, attackerSlot: number | null = null): Promise<void> {
   const targetSlot = strike.targetSlot;
   const u = s.units[targetSlot];
   if (!u) return;
   u.hp = strike.targetHpAfter;
   u.mp = strike.targetMpAfter;
-  await r.battleResultPopup?.(targetSlot, -strike.damage, -strike.mpDamage, { exp: 0, weaponExp: 0, armorExp: strike.armorExp }, hold);
+  await r.battleResultPopup?.(targetSlot, -strike.damage, -strike.mpDamage, { exp: 0, weaponExp: 0, armorExp: strike.armorExp }, hold, attackerSlot);
   if (strike.armorItemExp) u.equip.armorExp = strike.armorItemExp.after;
   await presentEquip(r, s, nameOf, u, 'armor', strike.armorLevelUp);
   await presentAutoBean(r, s, targetSlot, strike.beanHeal);
@@ -91,7 +91,7 @@ export async function presentEquip(r: SceneRenderer, s: BattleSession, nameOf: N
 export async function presentAttackExp(r: SceneRenderer, s: BattleSession, nameOf: NameOf, result: AttackResult): Promise<void> {
   const u = s.units[result.attackerSlot];
   if (!u || u.faction !== Faction.Player) return;
-  await r.battleResultPopup?.(u.slot, 0, 0, { exp: result.attackerExp, weaponExp: result.weaponExp, armorExp: 0 });
+  await r.battleResultPopup?.(u.slot, 0, 0, { exp: result.attackerExp, weaponExp: result.weaponExp, armorExp: 0 }, true, result.targetSlot);
   await presentGrowth(r, s, nameOf, u, result.attackerGrowth);
   if (result.weaponItemExp) u.equip.weaponExp = result.weaponItemExp.after;
   await presentEquip(r, s, nameOf, u, 'weapon', result.weaponLevelUp);

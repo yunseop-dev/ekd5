@@ -147,7 +147,7 @@ export function screenColors(pal: readonly RGB[]): ScreenColors {
 }
 
 /** 점마다 4비트 (B, R, G) 를 바꿔 큐브로 팔레트 색에 맞춘 새 그림. */
-function mapColors(rgba: Uint8Array, pal: readonly RGB[], f: (c: number, sum: number) => number): Uint8Array {
+function mapColors(rgba: Uint8Array, pal: readonly RGB[], f: (c: number, sum: number, k: 0 | 1 | 2) => number): Uint8Array {
   const { cube } = screenColors(pal);
   const out = new Uint8Array(rgba.length);
   for (let i = 0; i + 3 < rgba.length; i += 4) {
@@ -156,7 +156,7 @@ function mapColors(rgba: Uint8Array, pal: readonly RGB[], f: (c: number, sum: nu
     const r = rgba[i]! >> 4;
     const g = rgba[i + 1]! >> 4;
     const sum = b + r + g;
-    const at = cube[(f(b, sum) << 8) | (f(r, sum) << 4) | f(g, sum)]!;
+    const at = cube[(f(b, sum, 0) << 8) | (f(r, sum, 1) << 4) | f(g, sum, 2)]!;
     if (at === 0) continue;
     const c = pal[at]!;
     out[i] = c[0];
@@ -172,6 +172,12 @@ export const brightenRgba = (rgba: Uint8Array, n: number, pal: readonly RGB[]): 
 
 /** 어둡게 `0x432a30`: 성분마다 −n(0 에서 멈춤). */
 export const dimRgba = (rgba: Uint8Array, n: number, pal: readonly RGB[]): Uint8Array => mapColors(rgba, pal, (c) => Math.max(0, c - n));
+
+/** 색조 `0x432aee(빨강, 초록, 파랑)`: 인자 v > 7 이면 +(2v − 14), 0 이면 −15, 그 밖은 −(7 − v)·2. */
+export function tintRgba(rgba: Uint8Array, r: number, g: number, b: number, pal: readonly RGB[]): Uint8Array {
+  const add = [b, r, g].map((v) => (v > 7 ? 2 * v - 14 : v === 0 ? -15 : -(7 - v) * 2));
+  return mapColors(rgba, pal, (c, _, k) => Math.max(0, Math.min(15, c + add[k]!)));
+}
 
 /** 회색 `0x432e2a`: 세 성분을 모두 합 / 3(버림)으로. */
 export const greyRgba = (rgba: Uint8Array, pal: readonly RGB[]): Uint8Array => mapColors(rgba, pal, (_, sum) => Math.trunc(sum / 3));

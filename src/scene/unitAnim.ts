@@ -28,18 +28,6 @@ export interface UnitAnimPlan {
 const TICK = 50;
 
 /**
- * 물리 공격 그림(`0x404849`, 27단계 × 1틱)의 공격자 쪽 세 토막. raise = 2~7단계(앞 2틱은 평소 모습), hold = 8단계의 8틱(필살이면 대신
- * 하얗게 6틱), swing = 8~11단계 4틱 + 12~16단계 휘두름. 준비 그림은 궁병·궁기병(`0x442203`)만 둘째 장(+0x1000)이다.
- */
-export function strikeFrames(part: 'raise' | 'hold' | 'swing', dir: Direction, archer: boolean, se?: number): UnitAnimFrame[] {
-  const atk = (i: number, ticks: number): UnitAnimFrame => ({ file: 'atk', ...atkFrame(dir, i), ms: ticks * TICK });
-  const ready = archer ? 1 : 0;
-  if (part === 'raise') return [{ ...atk(0, 6), se }];
-  if (part === 'hold') return [atk(ready, 8)];
-  return [atk(ready, 4), atk(0, 1), atk(1, 1), atk(2, 1), atk(3, 2)];
-}
-
-/**
  * UNIT_ANIM(0x50) 연출 번호 → 프레임 순서. 원작 표(`0x45b10d`, 13칸):
  *  0 평소 모습으로 되돌림 · 1 SPC 4(만세) · 2 SPC 방향(막기) · 3 SPC 3(맞음) · 4 MOV 9(지침) · 5 ATK 방향 첫 장(무기 듦)
  *  6 ATK 방향 4장 1틱씩(휘두름, SE07) · 7 ATK 4장 2틱씩 × 2회(SE07 매회) 뒤 되돌림

@@ -4,7 +4,7 @@ import { RANGE_COLOR, checkerRgba, rangeColorIndex } from '../../src/scene/battl
 import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, terrainPopupContent, terrainPopupPosition } from '../../src/scene/battleUi/terrainPopup.js';
 import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from '../../src/scene/battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../src/scene/battleUi/itemList.js';
-import { POPUP_H, POPUP_W, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
+import { popupCell } from '../../src/scene/battleUi/unitPopup.js';
 import type { Item } from '../../src/data/master.js';
 
 const view = { x: 0, y: 56, w: 624, h: 384 };
@@ -60,12 +60,19 @@ describe('terrainPopup (지형 창 0x45774d)', () => {
   });
 });
 
-describe('unit popup 자리(절반 규칙)', () => {
-  it('왼쪽 절반 칸은 왼쪽에 자리가 있어도 오른쪽(영상 S_01 154s·156s)', () => {
-    expect(popupPosition({ x: 239, y: 300 }, POPUP_H, view).x).toBe(239 + 48 + 2);
+describe('유닛 팝업 자리(`0x451c2b`)', () => {
+  it('6칸 앞이면 오른쪽, 아니면 왼쪽에 딱 붙고 4줄 앞이면 위 끝, 아니면 아래 끝을 맞춘다', () => {
+    expect(popupCell({ x: 4, y: 3 }, 2, null)).toEqual({ x: 5, y: 3 });
+    expect(popupCell({ x: 5, y: 4 }, 2, null)).toEqual({ x: 6, y: 3 });
+    expect(popupCell({ x: 6, y: 6 }, 2, null)).toEqual({ x: 2, y: 5 });
+    expect(popupCell({ x: 12, y: 7 }, 3, null)).toEqual({ x: 8, y: 5 });
   });
-  it('오른쪽 절반 칸은 왼쪽(영상 S_01 172s 하후돈)', () => {
-    expect(popupPosition({ x: 526, y: 216 }, POPUP_H, view).x).toBe(526 - POPUP_W - 2);
+  it('맞은편 유닛을 덮으면 반대쪽으로, 자리가 없으면 한 칸씩 내리거나 올린다', () => {
+    expect(popupCell({ x: 7, y: 5 }, 2, { x: 6, y: 5 })).toEqual({ x: 8, y: 4 }); // 13 − 7 > 4
+    expect(popupCell({ x: 5, y: 5 }, 2, { x: 6, y: 5 })).toEqual({ x: 1, y: 4 }); // 5 ≥ 4
+    expect(popupCell({ x: 2, y: 2 }, 2, { x: 3, y: 2 })).toEqual({ x: 3, y: 3 });
+    expect(popupCell({ x: 10, y: 5 }, 2, { x: 9, y: 5 })).toEqual({ x: 6, y: 3 });
+    expect(popupCell({ x: 7, y: 5 }, 2, { x: 7, y: 6 })).toEqual({ x: 3, y: 4 }); // 덮지 않으면 그대로
   });
 });
 

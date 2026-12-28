@@ -6,7 +6,7 @@ import { computeCombatStats } from '../../src/battle/combatStats.js';
 import { runAiPhase } from '../../src/battle/battleActions.js';
 import { Ailment } from '../../src/battle/types.js';
 import { attackPreview, itemPreview, tacticPreview } from '../../src/scene/battleUi/preview.js';
-import { barSegments } from '../../src/scene/battleUi/unitPopup.js';
+import { popupContent, popupLayout } from '../../src/scene/battleUi/unitPopup.js';
 import { itemUseReject, resolveItemUse } from '../../src/battle/battleActions.js';
 import { hasDataDir } from '../helpers.js';
 import { setup } from '../battle/resultSetup.js';
@@ -140,8 +140,11 @@ describe.skipIf(!hasDataDir)('책략·도구 대상 미리보기(`0x44261e` 갈�
   });
 
   it('막대: 회복은 지금 HP 뒤로 늘어날 부분을 따로 칠한다', () => {
-    expect(barSegments(50, 100, 100, 80)).toEqual({ fill: 50, damage: 0, heal: 30 });
-    expect(barSegments(50, 100, 100, 20)).toEqual({ fill: 20, damage: 30, heal: 0 });
+    const s = session00();
+    const u = { ...s.units[0]!, hp: 50, maxHp: 100 };
+    const segs = (hpAfter: number) => popupLayout(popupContent(s, u, '', { preview: { damage: 0, hitRate: 0, hpAfter } })).bars[0]!.segs;
+    expect(segs(80)).toEqual([{ tile: 'heal', len: 102 }, { tile: 'hp', len: 64 }]);
+    expect(segs(20)).toEqual([{ tile: 'harm', len: 64 }, { tile: 'hp', len: 25 }]);
   });
 
   it('Item_CanUse(`0x41ea39`) 문구. 레벨 50 유닛에게 레벨 상승 도구를 쓰면 막고 아이템을 잃지 않는다', () => {

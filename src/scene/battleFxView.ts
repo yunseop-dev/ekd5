@@ -7,9 +7,11 @@ import { type Direction, UnitStatus } from '../battle/types.js';
 import type { GameFiles } from '../data/fs.js';
 import { type RGB, toRGBA } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
-import { encodeFxStep, fxIsPlainCopy, screenColors } from '../data/fxBlend.js';
+import { brightenRgba, encodeFxStep, fxIsPlainCopy, screenColors, tintRgba } from '../data/fxBlend.js';
 import { type FxAnim, fxSoundAt, fxStepMs, parseFxAnim } from '../data/meff.js';
 import { CELL_PX } from './battleView.js';
+import { rgbaTexture, textureRgba } from './dissolve.js';
+import type { ToneOp } from './strikePlan.js';
 import { blendFilter, encodedTexture } from './fxBlendFilter.js';
 import { type UnitAnimFrame, mapObjectMarkOffset, statusIcon, unitAnimPlan } from './unitAnim.js';
 
@@ -135,19 +137,26 @@ export class BattleFxView {
     return this.cached(`${file}:${setIdx}:${frame}`, () => makeTexture(set.subarray(frame * size * size, (frame + 1) * size * size), this.pal, size, size));
   }
 
-  /** UNIT_SPC / UNIT_ATK 프레임 텍스처(등장·퇴장·필살 준비 그림 unitPresenceView.ts 용). 못 읽었으면 null. */
+  /** UNIT_SPC 프레임 텍스처(등장·퇴장 그림 unitPresenceView.ts 용). 못 읽었으면 null. */
   spcTexture(setIdx: number, frame: number): Texture | null {
     return this.unitTexture('spc', setIdx, frame);
   }
 
-  atkTexture(setIdx: number, frame: number): Texture | null {
-    return this.unitTexture('atk', setIdx, frame);
+  /**
+   * 공격 27단계(strikePlan.ts)의 그림 한 장을 덮어쓴다. (dx, dy) = 칸에서 밀린 거리, tone = 차례로 거는 색 셈. 지형 가림은 그 뒤다(`0x45335c`).
+   */
+  setStrikePose(slot: number, setIdx: number, file: 'spc' | 'atk', frame: number, flip: boolean, unitKey: string, dx: number, dy: number, tone: readonly ToneOp[]): void {
+    const o = this.frameOverride({ file, frame, flip, ms: 0 }, setIdx, () => Texture.EMPTY);
+    this.overrides.set(slot, { ...o, dx: o.dx + dx, dy: o.dy + dy, texture: this.toned(o.texture, `${file}:${setIdx}:${frame}`, tone), key: unitKey });
   }
 
-  /** 덮어쓴 모습을 (dx, dy) 만큼 옮긴다(공격 반응: 맞은 대상이 공격자 반대쪽으로 밀림 `0x4040e5`). */
-  nudgeOverride(slot: number, dx: number, dy: number): void {
-    const o = this.overrides.get(slot);
-    if (o) this.overrides.set(slot, { ...o, dx: o.dx + dx, dy: o.dy + dy });
+  private toned(base: Texture, key: string, tone: readonly ToneOp[]): Texture {
+    const rgba = tone.length ? textureRgba(base) : null;
+    if (!rgba) return base;
+    return this.cached(`${key}|${tone.join(',')}`, () => {
+      const out = tone.reduce<Uint8Array>((c, op) => (op === 'yellow' ? tintRgba(c, 15, 15, 4, this.pal) : brightenRgba(c, op, this.pal)), rgba);
+      return rgbaTexture(out, base.source.width, base.source.height);
+    });
   }
 
   // ---- 매 프레임 ----
