@@ -1,4 +1,4 @@
-// 전투 연출 opcode(0x4f·0x50·0x21·0x4d·0x6b·0x5c, 전투 중 0x31). 근거: ekd5-battle-notes-map.md 「전투 연출 op」.
+// 전투 연출 opcode(0x1f·0x4f·0x50·0x21·0x4d·0x6b·0x5c, 전투 중 0x31). 근거: ekd5-battle-notes-map.md 「전투 연출 op」.
 // 모델(BattleSession: 방향·상태이상·HP·지형/맵 오브젝트)은 여기서 바꾸고, 화면은 SceneRenderer 의 전투 연출 메서드와
 // wait/playSe 로 원작 순서·대기 시간(1틱 = 50 ms)을 따라 부른다. battleOps.ts(배치·등장·퇴장)와 나눠 둔 것은
 // 이쪽 op 들이 비동기(대기·효과 재생)이기 때문이다.
@@ -87,11 +87,17 @@ async function applyUnitChange(s: BattleSession, u: BattleUnit, k: number, value
  */
 export async function execBattleFxOp(op: number, args: Arg[], state: GameState, r: SceneRenderer): Promise<boolean> {
   const a = (i: number) => val(args[i]);
-  const handled = [0x21, 0x31, 0x4d, 0x4f, 0x50, 0x5c, 0x6b];
+  const handled = [0x1f, 0x21, 0x31, 0x4d, 0x4f, 0x50, 0x5c, 0x6b];
   if (!handled.includes(op)) return false;
   const s = state.battle;
   if (!s) return true;
   switch (op) {
+    case 0x1f:
+      // 이름 표의 SCREEN_SHAKE 는 쓰임에서 붙인 이름이고, 핸들러 `0x416656` 은 (x tag4, y tag4)를 `0x45701f` 에 넘겨 그 칸을 화면
+      // 가운데로 옮기기만 한다. 흔들림 폭·횟수·소리·자체 대기는 없다 — S_57 「揺れる」 블록이 x 11 과 13 을 WAIT 와 번갈아 불러
+      // 화면이 두 칸(96px)씩 좌우로 흔들려 보인다. 옮기기가 끝난 뒤 다음 명령으로 간다.
+      if (a(0) !== NONE && a(1) !== NONE) await r.battleScrollTo(a(0) & 0xff, a(1) & 0xff);
+      return true;
     case 0x4f: {
       // UNIT_FACE(장수 A, 장수 B, 방향 tag43, 등돌림 s4, 화면맞춤 s5, 대기 s6) — `0x418375` → `0x459408`.
       // B 가 0xFFFF 면 A 를 그 방향(런타임 방향 0 위 1 오른쪽 2 아래 3 왼쪽, 변환 없이 +0xf 에 씀)으로, 아니면 A 가 B 를

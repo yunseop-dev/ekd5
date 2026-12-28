@@ -246,7 +246,7 @@ describe('전투 조건(합성 세션)', () => {
     expect(renderer.calls.filter((c) => c.method === 'placeCaption').map((c) => c.args[0])).toEqual(['패배']);
   });
 
-  it('runBattleSection: 아무도 안 움직이면 제한 턴(3) 뒤 아군 퇴각 → 패배 본문 → BattleDefeatSignal', async () => {
+  it('runBattleSection: 아무도 안 움직이면 제한 턴(3) 뒤 조조 퇴각 → 패배 본문 없이 BattleDefeatSignal(`0x450f0b`·`0x42e8fe`)', async () => {
     const state = new GameState();
     const s = synthSession();
     state.battle = s;
@@ -258,8 +258,9 @@ describe('전투 조건(합성 세션)', () => {
     triggers[0]!.body = [I(0x16, [[5, '패배했다']]), I(0x0e, []), [2, 0, []]];
     await expect(runBattleSection(triggers, { state, renderer }, s)).rejects.toBeInstanceOf(BattleDefeatSignal);
     expect(phases).toEqual(['T1', 'T2', 'T3']);
-    expect(renderer.dialogTexts).toContain('패배했다');
+    expect(renderer.dialogTexts).not.toContain('패배했다');
     expect(s.unitOfPerson(0)!.status).toBe(UnitStatus.Retreated);
+    expect(s.unitOfPerson(32)!.status).toBe(UnitStatus.OnMap);
     expect(s.result).toBe(BattleResult.Lose);
     expect(renderer.calls.filter((c) => c.method === 'runBattleAiPhase').map((c) => c.args[0])).toEqual(['ally', 'enemy', 'ally', 'enemy', 'ally', 'enemy']);
   });

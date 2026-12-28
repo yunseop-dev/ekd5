@@ -16,7 +16,7 @@ import { resumeTown } from './townSnapshot.js';
 import { presentBattleItemGet } from './itemGetFx.js';
 import { storeItem } from './storeItem.js';
 import { itemGetCaption } from './josa.js';
-import { execUnitPresenceOp, withdrawZeroHpWithFx } from './unitPresence.js';
+import { execUnitPresenceOp, withdrawTurnLimitWithFx, withdrawZeroHpWithFx } from './unitPresence.js';
 import { rememberActor } from './unitRefs.js';
 import { resolvePersonMoveTarget } from './personMove.js';
 import { scriptMoveUnit } from '../battle/scriptMove.js';
@@ -543,6 +543,10 @@ async function execInstr(instr: Instruction, ctx: ExecCtx, depth: number): Promi
       // 주석 참고). evalCond의 0x12 케이스와 같은 효과를 낸다.
       await showChoiceAndStore(instr, state, renderer);
       break;
+    case 0x02:
+      // LABEL 이 본문에 홀로 놓인 경우(S_04·S_09·S_12·S_24·S_54 전투 준비 섹션): 핸들러 `0x4143ac` 는 글을 읽고 1(계속)만
+      // 돌려준다. 동작 없음.
+      break;
     case 0x13:
     case 0x05:
     case 0x37:
@@ -758,11 +762,10 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
     while (!ended()) {
       if (!skipTurnStart) {
         if (session.turn >= session.setup.turnLimit) {
-          // 제한 턴 초과(0x450f45): 메시지 → 아군 슬롯 0~34 퇴각 → 결과 3.
-          // 추정: 원작은 트리거 검사 없이 결과만 정하지만, 패배 본문(내레이션 + GAME_OVER)을 보여 주려고 한 번 검사한다.
+          // 제한 턴 초과(`0x450f4d`~`0x450fe9`): 메시지 → 조조만(없으면 슬롯 0) HP 0 과 같은 방식으로 퇴각(퇴각수 +1) → 결과 3.
+          // 트리거를 보지 않고 루프를 나가므로(`0x42e8fe`) 대본의 패배 본문 없이 게임 오버로 간다.
           await renderer.showMessage('전투를 오래 끌었으므로 퇴각하겠습니다.');
-          session.forceRetreatAllies();
-          await check();
+          await withdrawTurnLimitWithFx(state, renderer);
           session.result = BattleResult.Lose;
           state.battleOutcome = 'lose';
           throw new BattleDefeatSignal();

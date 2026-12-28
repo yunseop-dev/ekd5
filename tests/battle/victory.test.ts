@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Faction, NO_PERSON, UnitStatus } from '../../src/battle/types.js';
-import { countUnits, forceRetreatAllies, isDefeat, isTurnLimitExceeded, isVictory } from '../../src/battle/victory.js';
+import { countUnits, isDefeat, isTurnLimitExceeded, isVictory, turnLimitRetreatSlots } from '../../src/battle/victory.js';
 
 interface U {
   slot: number;
@@ -51,14 +51,17 @@ describe('isDefeat', () => {
 });
 
 describe('제한 턴', () => {
-  it('turn(0부터) ≥ limit 이면 초과, 아군측 슬롯 0~34 만 퇴각', () => {
+  it('turn(0부터) ≥ limit 이면 초과', () => {
     expect(isTurnLimitExceeded(19, 20)).toBe(false);
     expect(isTurnLimitExceeded(20, 20)).toBe(true);
-    const before = [u(0, 0, 0, 2), u(20, 9, 1, 1), u(34, 8, 1, 4), u(35, 100, 2, 2)];
-    const after = forceRetreatAllies(before);
-    expect(after.map((x) => x.status)).toEqual([3, 3, 4, 2]);
-    expect(before[0]!.status).toBe(2); // 입력 불변
-    expect(isDefeat(after, 0)).toBe(true);
+  });
+
+  it('조조만 퇴각하고(0x450f91), 조조가 없으면 맵 위의 슬롯 0(0x450fbe)', () => {
+    expect(turnLimitRetreatSlots([u(0, 0, 0, 2), u(1, 2, 0, 2), u(20, 9, 1, 2), u(35, 100, 2, 2)])).toEqual([0]);
+    expect(turnLimitRetreatSlots([u(0, 3, 0, 2), u(20, 0, 1, 2)])).toEqual([20]);
+    expect(turnLimitRetreatSlots([u(0, 3, 0, 2), u(1, 2, 0, 2)])).toEqual([0]);
+    expect(turnLimitRetreatSlots([u(0, 0, 0, 3), u(1, 2, 0, 2)])).toEqual([]); // 조조가 이미 퇴각
+    expect(turnLimitRetreatSlots([u(0, 3, 0, 1), u(1, 2, 0, 2)])).toEqual([]); // 슬롯 0 이 숨김
   });
 });
 
