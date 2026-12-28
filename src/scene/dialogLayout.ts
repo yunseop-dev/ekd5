@@ -134,6 +134,14 @@ export function choiceWindowPos(viewW: number, viewH: number): { x: number; y: n
   return { x: Math.floor(viewW / 2) - 0xd8, y: Math.floor(viewH / 2) - 0x30 };
 }
 
+/**
+ * 화자 없는 가운데 창(352×144) 위치(`0x42fc15`~`0x42fc31`): x = 뷰 폭/2 − 0xa8, y = (뷰 높이 − 0x5a)/2 − 0x10.
+ * 창 폭의 절반은 176 이지만 원작이 빼는 값은 168 이라 창이 8px 오른쪽에 놓인다.
+ */
+export function centerDialogPos(viewW: number, viewH: number): { x: number; y: number } {
+  return { x: Math.floor(viewW / 2) - 0xa8, y: Math.floor((viewH - 0x5a) / 2) - 0x10 };
+}
+
 /** 바깥 꼬리 종류(`0x42f534` 점프 표 0x42fa45): 0 위를 가리킴(창이 유닛 아래), 1 오른쪽, 2 아래(창이 유닛 위), 3 왼쪽. */
 export type BalloonTailKind = 0 | 1 | 2 | 3;
 

@@ -1,12 +1,15 @@
-// 그 밖의 전투 op(0x5a·0x5b·0x5d·0x6a·0x51·0x55·0x58). 근거: ekd5-battle-notes-map.md 9장 「날씨·기타 op」.
+// 그 밖의 전투 op(0x5a·0x5b·0x5d·0x6a·0x51·0x52·0x55·0x58). 근거: ekd5-battle-notes-map.md 9장 「날씨·기타 op」.
 // 모델은 BattleSession(공유 파일)을 고치지 않으려고 여기 WeakMap(목표 지역)과 기존 세션 API 로만 바꾼다.
 import type { BattleSession } from '../battle/session.js';
 import { DIR_OFFSETS, GATE_KIND_MIN, UnitStatus, scriptDirToRuntime, type BattleUnit } from '../battle/types.js';
+import { partyGrowth, rebaseGrowth } from '../battle/stats.js';
 import type { Arg } from '../data/eex.js';
 import { BATTLE_START_TEXT } from '../scene/turnBanner.js';
 import { getSettings } from '../scene/hud/gameSettings.js';
 import type { SceneRenderer } from '../scene/renderer.js';
-import type { GameState } from './state.js';
+import { canPersonClassEquip } from '../town/items.js';
+import type { GameState, PersonEquip } from './state.js';
+import { resolveUnitRef } from './unitRefs.js';
 import { reappearFx } from './unitPresence.js';
 
 const NONE = 0xffff;
@@ -104,6 +107,51 @@ export function refreshUnitsAfterBattle(s: BattleSession): number {
 }
 
 /**
+ * 병과 바꾸기(0x52, 디스패처 표 `0x4134ff`[0x52] → `0x413379` → `0x41712c`): (장수 tag2, 병과 tag3). 마을에서도 돈다.
+ * - 전투 중이면 0x400~0x402 를 `0x45800b` 로 푼다. 장수 번호 ≥ 0x200 이면 아무 일도 없다.
+ * - 장수 +0x2b = 병과(`0x40e440`) → 장비 3칸(`0x40e480`)을 새 병과로 검사(Person_CanEquip `0x407cf7`)해 못 쓰면 벗긴다
+ *   (`0x4081b4` → `0x408168`: 그 칸 3바이트를 0xFF 로 채울 뿐 창고 `0x40dd7e` 를 부르지 않는다 — 벗긴 장비는 사라진다).
+ * - 전투 중이면 유닛 그림을 새로 읽고(`0x441f8d`) 그 칸을 다시 그린다(`0x441e2a`). 현재 HP·MP 는 건드리지 않는다.
+ * 능력치 성장은 장수 구조체에 쌓인 값이라 그대로고, 이후 레벨만 새 병과 성장이다. EEX 데이터에는 이 op 이 한 번도 나오지 않는다.
+ * 병과를 쓴(`0x40e440`) 뒤 장비를 검사하는 곳은 이 핸들러뿐이고, 인수(`0x41fcd4`)·이야기 단계 병과(`0x444a93`~)는 장비를 벗기지 않는다.
+ */
+export function changePersonClass(state: GameState, ref: number, classId: number): boolean {
+  const s = state.battle;
+  const person = s ? resolveUnitRef(s, ref) : ref;
+  if (person === null || person >= 0x200 || !state.classes[classId]) return false;
+  const usable = (id: number | null): boolean => {
+    const item = id === null || id < 0 ? undefined : state.items[id];
+    return item === undefined || canPersonClassEquip(state.classes, classId, item);
+  };
+  const master = state.persons[person];
+  const isParty = person === 0 || state.partyMembers.has(person);
+  if (isParty && master && state.classes[master.classId]) {
+    const cur = state.personProgress.get(person) ?? { level: state.personLevel(person), exp: 0 };
+    state.personProgress.set(person, { ...cur, classId, growth: partyGrowth(master, state.classes, cur.level, cur.growth) });
+  }
+  if (isParty) {
+    const next: PersonEquip = { ...state.currentEquip(person) };
+    if (!usable(next.weaponId)) Object.assign(next, { weaponId: -1, weaponLevel: 0, weaponExp: 0 });
+    if (!usable(next.armorId)) Object.assign(next, { armorId: -1, armorLevel: 0, armorExp: 0 });
+    if (!usable(next.accessoryId)) next.accessoryId = -1;
+    state.personEquip.set(person, next);
+  }
+  for (const u of s?.units ?? []) {
+    if (u.personId !== person || u.status === UnitStatus.Empty) continue;
+    if (state.classes[u.classId]) rebaseGrowth(u, state.classes);
+    u.classId = classId;
+    if (!usable(u.equip.weaponId)) Object.assign(u.equip, { weaponId: null, weaponLevel: 1, weaponExp: 0 });
+    if (!usable(u.equip.armorId)) Object.assign(u.equip, { armorId: null, armorLevel: 1, armorExp: 0 });
+    if (!usable(u.equip.accessoryId)) u.equip.accessoryId = null;
+    const { hp, mp } = u;
+    s!.refreshMaxHpMp(u);
+    u.hp = hp;
+    u.mp = mp;
+  }
+  return true;
+}
+
+/**
  * 퇴각 유닛 재등장(0x55, NAME 표의 BATTLE_UNIT_55, `0x417d2c` → `0x45b181`): (모드 tag64, 장수, 슬롯, x, y, 방향 tag43).
  * 모드 0(0xFFFF 포함) = 장수로, 1 = 출진 슬롯(< 15)으로 찾는다. 대상이 퇴각(상태 3)일 때만: 새로 생성하듯(`0x4448a1`)
  * HP·MP 최대, 능력 단계 3, 상태이상 0, 행동 비트 0, (x, y)(차 있으면 가장 가까운 빈칸)·방향을 놓고 맵 위로 올린다.
@@ -183,7 +231,7 @@ async function gateSe(r: SceneRenderer, se: number, ms: number): Promise<void> {
  */
 export async function execBattleMiscOp(op: number, args: Arg[], state: GameState, r: SceneRenderer): Promise<boolean> {
   const a = (i: number) => val(args[i]);
-  const handled = [0x1b, 0x51, 0x55, 0x58, 0x5a, 0x5b, 0x5d, 0x6a];
+  const handled = [0x1b, 0x51, 0x52, 0x55, 0x58, 0x5a, 0x5b, 0x5d, 0x6a];
   if (!handled.includes(op)) return false;
   const s = state.battle;
   switch (op) {
@@ -220,6 +268,9 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
     case 0x51:
       if (!s) return true;
       refreshUnitsAfterBattle(s);
+      return true;
+    case 0x52:
+      changePersonClass(state, a(0), a(1));
       return true;
     case 0x55: {
       if (!s) return true;

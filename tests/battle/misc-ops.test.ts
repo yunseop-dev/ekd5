@@ -5,7 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { BattleSession } from '../../src/battle/session.js';
 import { Ailment, type DeployRecord, Faction, UnitStatus, emptyDeployRecord } from '../../src/battle/types.js';
 import { type Arg, type Instruction, section, sections } from '../../src/data/eex.js';
-import { execBattleMiscOp, targetAreaCenter, targetAreaOf } from '../../src/vm/battleMiscOps.js';
+import { parseMaster } from '../../src/data/master.js';
+import { canPersonClassEquip } from '../../src/town/items.js';
+import { changePersonClass, execBattleMiscOp, targetAreaCenter, targetAreaOf } from '../../src/vm/battleMiscOps.js';
+import { personEquipToEquipState } from '../../src/vm/battleOps.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
@@ -194,5 +197,68 @@ describe('0x58 MAP_OBJECT2', () => {
     expect(r.calls).toEqual([]); // 조용히: 화면맞춤·SE 없음
     await execBattleMiscOp(0x58, [t(66, 2), t(67, 0), t(68, 27), t(4, 4), t(4, 4), t(38, 0), t(38, 0)], state, r);
     expect(r.calls.map((c) => [c.method, ...c.args])).toContainEqual(['playSe', 19, 1]);
+  });
+});
+
+describe.skipIf(!hasDataDir)('0x52 병과 바꾸기(`0x41712c`) — 못 쓰게 된 장비는 사라진다', () => {
+  const load = () => {
+    const buf = readFileSync(`${DATA_DIR}/DATA.E5`);
+    const m = parseMaster(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+    const state = new GameState();
+    state.loadPersons(m.persons);
+    state.loadItems(m.items);
+    state.loadBattleData(m.classes, m.moveTable, []);
+    // 하후돈(1): 기병 → 궁병(6). 창(5)은 못 쓰고 갑옷(40)은 쓴다. 보조구 71 은 계열 제한에 따른다.
+    state.partyMembers.add(1);
+    state.personProgress.set(1, { level: 20, exp: 5, classId: 10 });
+    state.personEquip.set(1, { weaponId: 5, weaponLevel: 2, weaponExp: 7, armorId: 40, armorLevel: 2, armorExp: 3, accessoryId: 71 });
+    return { state, r: new FakeRenderer(), m };
+  };
+
+  it('마을: 창은 벗겨지고 갑옷은 남는다. 창고에 들어가지 않고 성장은 고정된다', async () => {
+    const { state, r, m } = load();
+    expect(canPersonClassEquip(m.classes, 6, m.items[5]!)).toBe(false);
+    const keepAcc = canPersonClassEquip(m.classes, 6, m.items[71]!);
+    await execBattleMiscOp(0x52, [t(2, 1), t(3, 6)], state, r);
+    const e = state.currentEquip(1);
+    expect([e.weaponId, e.armorId, e.armorLevel, e.accessoryId]).toEqual([-1, 40, 2, keepAcc ? 71 : -1]);
+    expect(state.itemBag.size).toBe(0);
+    const p = state.personProgress.get(1)!;
+    expect([p.classId, p.level, p.exp]).toEqual([6, 20, 5]);
+    expect(p.growth).toHaveLength(7);
+  });
+
+  it('쓸 수 있는 장비는 그대로, 장수 번호 0x200 이상은 무시', async () => {
+    const { state, r } = load();
+    const before = state.currentEquip(1);
+    await execBattleMiscOp(0x52, [t(2, 1), t(3, 11)], state, r);
+    expect(state.currentEquip(1)).toEqual(before);
+    expect(changePersonClass(state, 0x200, 6)).toBe(false);
+  });
+
+  it('전투 중: 유닛 병과·장비도 바뀌고 현재 HP 는 그대로', async () => {
+    const { state, r, m } = load();
+    const records = Array.from({ length: 115 }, emptyDeployRecord);
+    records[0] = rec(1, 5, 5, Faction.Player);
+    const s = BattleSession.create({
+      records,
+      setup: { turnLimit: 20, levelOffsetTag: 52, enemyLeader: null, allyLeader: 0, climate: 0, weatherStage: 1 },
+      mapIndex: 0,
+      grid: { w: 24, h: 40, terrain: new Uint8Array(24 * 40).fill(3) },
+      persons: m.persons,
+      classes: m.classes,
+      moveTable: m.moveTable,
+      items: m.items,
+      progress: state.personProgress,
+      playerEquip: new Map([[1, personEquipToEquipState(state.currentEquip(1))]]),
+      partyMembers: state.partyMembers,
+    });
+    state.battle = s;
+    const u = s.units[0]!;
+    u.hp = 50;
+    expect(u.equip.weaponId).toBe(5);
+    await execBattleMiscOp(0x52, [t(2, 1), t(3, 6)], state, r);
+    expect([u.classId, u.equip.weaponId, u.equip.armorId, u.hp]).toEqual([6, null, 40, 50]);
+    expect(state.currentEquip(1).weaponId).toBe(-1);
   });
 });

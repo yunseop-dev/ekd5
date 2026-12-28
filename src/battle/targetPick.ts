@@ -23,7 +23,9 @@ export function pickModeTargetsAllies(mode: PickMode): boolean {
 }
 
 /**
- * 후보가 하나도 없으면(`0x438726` 결과 0xff) 원작은 범위를 그리지 않고 문구만 띄운 뒤 0xff 를 돌려준다(`0x457461`~`0x457487`).
+ * 후보가 하나도 없으면(`0x438726` 결과 0xff, `0x457416`) 0xff 를 돌려주는데, 그 검사(`0x45745f`)는 범위 표시(`0x45743a` → `0x4559bc`)와
+ * 다시 그리기(`0x457442` → `0x455af3`) **뒤**에 있다. 즉 원작은 범위를 그린 채 문구(`0x457461`~`0x457487`)를 띄우고, 끝에서 범위를
+ * 지운다(`0x457698` `0x4559bc(…, 0xff, 0)`). 그리는 순서는 pixiRenderer.ts showTargetPickMessage 가 맡는다.
  * 후보 = 사정 범위 안 유닛 가운데 HP > 0 이고 편(`0x406a90`)이 모드에 맞는 것. 후보가 있으면 null.
  */
 export function noPickCandidateMessage(allies: boolean, picker: BattleUnit, unitsInRange: readonly BattleUnit[]): string | null {

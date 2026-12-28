@@ -116,7 +116,7 @@ export function tacticPicksAllies(tactic: Tactic): boolean {
 }
 
 /**
- * 후보가 하나도 없으면(`0x438726` 결과 0xff) 원작은 범위를 그리지 않고 문구만 띄운 뒤 0xff 를 돌려준다(`0x457461`~`0x457487`)
+ * 후보가 하나도 없으면(`0x438726` 결과 0xff) 범위를 그린 채(`0x45743a`) 문구를 띄우고 0xff 를 돌려준다(`0x457461`~`0x457487`, targetPick.ts)
  * → 처리기는 시전하지 않고 책략 창으로 돌아간다. 후보가 있으면 null.
  */
 export function tacticNoCandidateMessage(tactic: Tactic, caster: BattleUnit, unitsInRange: readonly BattleUnit[]): string | null {
