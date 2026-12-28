@@ -68,7 +68,13 @@ export class BattleArt {
     if (this.mark === undefined) this.mark = await this.tryRead('MARK.E5');
     await this.loadIcons();
     if (pal !== this.pal) {
-      for (const t of this.cache.values()) t?.destroy(true);
+      // 범위 무늬·커서처럼 Graphics 의 채움 그림으로 쓴 텍스처는 Pixi 가 모듈 전역 묶음 캐시(getTextureBatchBindGroup)에 계속 물고 있어
+      // source 까지 destroy 하면 「textureSource / textureSampler was destroyed while still bound to a shader」 경고가 난다.
+      // 그래서 GPU 메모리만 내리고(unload) source 객체는 캐시에 남긴다(48×48 이하 몇 장이라 양은 작다).
+      for (const t of this.cache.values()) {
+        t?.source.unload();
+        t?.destroy();
+      }
       this.cache.clear();
       this.pal = pal;
     }
