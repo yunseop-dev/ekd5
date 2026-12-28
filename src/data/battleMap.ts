@@ -2,7 +2,7 @@
 // 포맷은 ekd5-battle-notes-map.md 0.1. 격자는 정사각(48×48 px 칸), 이웃은 상하좌우 4방향.
 // 조립 힌트: 전투 화면은 loadHexzmap()[k] 로 w·h·지형을 얻고, 같은 k 의 HM 파일(hmFileName(k))을
 // getTile()/expandBattleMap() 으로, 팔레트는 loadSpalet()[k], 미니맵은 loadSmlmap(..)[k] 로 꺼낸다.
-import type { RGB } from './gfx.js';
+import { screenPalette, type RGB } from './gfx.js';
 import { load } from './ls12.js';
 
 /** 전투 수(S_00~S_57). HEXZMAP/SPALET/SMLMAP 엔트리 수와 같다. */
@@ -82,19 +82,9 @@ export function expandBattleMap(hmData: Uint8Array, w: number, h: number): Uint8
   return out;
 }
 
-/** 팔레트 엔트리(738B=246색 또는 768B=256색, B,R,G 순서) → RGB 256색. gfx.ts palette() 와 같은 재배열. */
-export function parsePaletteEntry(p: Uint8Array): RGB[] {
-  const n = Math.min(256, Math.floor(p.length / 3));
-  const out: RGB[] = [];
-  for (let i = 0; i < n; i++) out.push([p[i * 3 + 1]!, p[i * 3 + 2]!, p[i * 3]!]);
-  // 추정: 원작은 246색 파일이면 나머지 10색을 이전 팔레트 그대로 둔다(노트 [추정]). 이전 상태가 없으니 검정으로 채운다.
-  while (out.length < 256) out.push([0, 0, 0]);
-  return out;
-}
-
-/** SPALET.E5 원본 바이트 → 전투 58개의 팔레트(각 256색). */
+/** SPALET.E5 원본 바이트 → 전투 58개의 화면 팔레트(738B=246색 또는 768B=256색, 모자란 번호는 검정). */
 export function loadSpalet(data: Uint8Array): RGB[][] {
-  return load(data).map(parsePaletteEntry);
+  return load(data).map(screenPalette);
 }
 
 /**

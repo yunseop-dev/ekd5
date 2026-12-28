@@ -1,7 +1,7 @@
 // 전투 화면(PixiRenderer 전투 부분)이 쓰는 순수 계산: 화면 좌표·스크롤·스프라이트 프레임·배너 문구·팔레트.
 // Pixi 의존 없음(테스트 가능). 근거: ekd5-battle-notes-map.md 0.1(화면)·0.6/3.1(배너·턴 표시)·0.8/4(스프라이트).
 import { type BattleUnit, type Direction, UnitStatus } from '../battle/types.js';
-import type { RGB } from '../data/gfx.js';
+import { screenPalette, type RGB } from '../data/gfx.js';
 import { type FacingFrame, movDoneFrame, movPair, movWalkFrame } from '../battle/facing.js';
 
 /** 맵 뷰 왼쪽 위 (0, 56). `0x44f660` 의 640×400 blit 는 창을 줄이기 전 전투 타이틀 돌 문양이다. */
@@ -202,15 +202,13 @@ export function phaseBanner(kind: 'player' | 'ally' | 'enemy', turn: number, lim
 /**
  * 전투 팔레트: PMPALET[0](기본 256색) 위에 SPALET[k]를 덮어쓴다(246색 파일이면 0~245번만).
  * 추정: 원작은 "나머지 10색은 이전 팔레트 유지"(map 노트 0.1 [추정]) — 이전 팔레트로 PMPALET[0]을 쓴다(렌더 참고 스크립트와 같음).
- * 두 엔트리 모두 3바이트 B,R,G 순서(gfx.ts palette()와 같은 재배열).
+ * 두 엔트리 모두 3바이트 B,R,G 순서이고, 결과는 화면에 나가는 16단계 색이다(gfx.ts screenPalette).
  */
 export function battlePalette(baseEntry: Uint8Array, spaletEntry: Uint8Array): RGB[] {
   const bytes = new Uint8Array(768);
   bytes.set(baseEntry.subarray(0, Math.min(768, baseEntry.length)));
   bytes.set(spaletEntry.subarray(0, Math.min(768, spaletEntry.length)));
-  const out: RGB[] = [];
-  for (let i = 0; i < 256; i++) out.push([bytes[i * 3 + 1]!, bytes[i * 3 + 2]!, bytes[i * 3]!]);
-  return out;
+  return screenPalette(bytes);
 }
 
 /** 스크립트 이동(PERSON_MOVE)용 단순 경로: 가로 먼저, 그다음 세로(양 끝 포함). 추정: 원작 전투 스크립트 이동의 경로 규칙은 미확인. */

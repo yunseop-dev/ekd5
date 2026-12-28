@@ -24,14 +24,32 @@ const SPC_FRAMES = 5;
 const MMAP_W = 640;
 const MMAP_H = 400;
 
-/** PMPALET.E5 원본 바이트 + 인덱스를 받아 256색 팔레트를 돌려준다(부족분은 검정으로 채움). */
-export function palette(pmpaletE5: Uint8Array, idx: number): RGB[] {
-  const p = load(pmpaletE5)[idx]!;
-  const n = Math.floor(p.length / 3);
+/** 팔레트 엔트리(B, R, G 3바이트 × n) → 파일에 적힌 8비트 색 그대로(부족분은 검정). 화면에는 쓰지 않는다 — screenPalette. */
+export function rawPalette(entry: Uint8Array): RGB[] {
+  const n = Math.min(256, Math.floor(entry.length / 3));
   const out: RGB[] = [];
-  for (let i = 0; i < n; i++) out.push([p[i * 3 + 1]!, p[i * 3 + 2]!, p[i * 3]!]);
+  for (let i = 0; i < n; i++) out.push([entry[i * 3 + 1]!, entry[i * 3 + 2]!, entry[i * 3]!]);
   while (out.length < 256) out.push([0, 0, 0]);
   return out;
+}
+
+/** 원작 화면에 나가는 성분: 읽을 때 `>> 4`(`0x420754`), 화면 색 표에 넣을 때 `<< 4`(`0x480cce`, DIB 는 `0x409c91`). 흰색은 0xF0 이다. */
+export const screenLevel = (v: number): number => v & 0xf0;
+
+/** 팔레트 0x12 번(흰색)이 화면에 나가는 색. 원작이 번호로 찍는 흰 글자·선에 쓴다. */
+export const SCREEN_WHITE = 0xf0f0f0;
+
+/**
+ * 팔레트 엔트리 → 원작 화면 색(성분마다 16단계). PMPALET·SPALET·LOGO_P 가 모두 같은 읽기 함수 `0x420600`(모드 0·1·2)을 거친다.
+ * 0~9·246~255 번은 원작에서 Windows 고정 색이지만(`0x480c7e`~`0x480ca8` 가 10~245 로 자름) 그 번호를 그대로 찍는 그림이 없다.
+ */
+export function screenPalette(entry: Uint8Array): RGB[] {
+  return rawPalette(entry).map(([r, g, b]) => [screenLevel(r), screenLevel(g), screenLevel(b)]);
+}
+
+/** PMPALET.E5 원본 바이트 + 인덱스를 받아 256색 화면 팔레트를 돌려준다. */
+export function palette(pmpaletE5: Uint8Array, idx: number): RGB[] {
+  return screenPalette(load(pmpaletE5)[idx]!);
 }
 
 /** FACE.E5 원본 바이트에서 idx 번째 64×80 인덱스 이미지를 꺼낸다. */

@@ -13,7 +13,7 @@ import { MSG_RECALL_SELF, RECALL_TACTIC_ID, TacticEffect, mpCost, tacticCastReje
 import { PickMode, noPickCandidateMessage, pickCellsWithSelf, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
-import { decodeItemIconFromEntries, faceIndexFor, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
+import { decodeItemIconFromEntries, faceIndexFor, screenPalette, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
@@ -161,15 +161,6 @@ export function setDevTimeScale(scale: number): void {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms / devTimeScale));
-}
-
-/** PMPALET.E5 엔트리(이미 Ls12 unpack됨, B,R,G 3바이트×n) -> RGB[256]. gfx.ts palette()와 같은 변환. */
-function paletteFromEntry(entry: Uint8Array): RGB[] {
-  const n = Math.floor(entry.length / 3);
-  const out: RGB[] = [];
-  for (let i = 0; i < n; i++) out.push([entry[i * 3 + 1]!, entry[i * 3 + 2]!, entry[i * 3]!]);
-  while (out.length < 256) out.push([0, 0, 0]);
-  return out;
 }
 
 /** 팔레트 번호 → 0xRRGGBB(없으면 fallback). */
@@ -515,7 +506,7 @@ export class PixiRenderer implements SceneRenderer {
     // faceTexture는 그럴 때 DEFAULT_PAL(전부 검정)로 폴백해 대사창 얼굴이 새까맣게 나왔다(저장·이어하기 병합이
     // 드러낸 결함). 저위 인덱스(얼굴·유닛 색)는 어느 맵 팔레트든 같으므로(ekd5-analysis.md 3.9, 989행과 같은
     // 패턴) PMPALET.E5 0번으로 미리 채워 두면 어떤 진입 경로든 검정 얼굴이 나오지 않는다.
-    this.curPalette = paletteFromEntry(this.pmpaletEntries[0]!);
+    this.curPalette = screenPalette(this.pmpaletEntries[0]!);
     this.pmapEntries = load(await this.files.read('PMAP.E5'));
     this.pmapobjEntries = load(await this.files.read('PMAPOBJ.E5'));
     this.faceEntries = load(await this.files.read('FACE.E5'));
@@ -557,15 +548,15 @@ export class PixiRenderer implements SceneRenderer {
     if (mode !== 3) this.hideBattleView(); // 戦後処理(모드 0 등)로 넘어가면 전투 화면을 걷는다.
     if (mode === 0) {
       const v = norm(vals[0]);
-      this.drawBackground(`cg:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v]!));
+      this.drawBackground(`cg:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, v), screenPalette(this.pmpaletEntries![v]!));
       this.curGrid = null;
     } else if (mode === 1) {
       const v = norm(vals[1]);
-      this.drawBackground(`china:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, 114), paletteFromEntry(this.pmpaletEntries![114]!));
+      this.drawBackground(`china:${v}`, () => decodeLinearBgFromEntries(this.mmapEntries!, 114), screenPalette(this.pmpaletEntries![114]!));
       this.curGrid = null;
     } else if (mode === 2) {
       const v = norm(vals[2]);
-      this.drawBackground(`town:${v}`, () => decodeTownBgFromEntries(this.mmapEntries!, v), paletteFromEntry(this.pmpaletEntries![v + 40]!));
+      this.drawBackground(`town:${v}`, () => decodeTownBgFromEntries(this.mmapEntries!, v), screenPalette(this.pmpaletEntries![v + 40]!));
       this.curGrid = parsePmapFromEntries(this.pmapEntries!, v);
     } else if (this.battleViewSession) {
       // mode === 3: 전투 맵. 세션·그래픽은 바로 앞 beginBattle 이 준비했다(맵 번호 = session.mapIndex = tag21).
@@ -1781,7 +1772,7 @@ export class PixiRenderer implements SceneRenderer {
       const item = this.state.items[itemId];
       const icon = item ? item.icon : itemId;
       const indexed = decodeItemIconFromEntries(this.itemE5Entries, icon);
-      const pal = this.pmpaletEntries ? paletteFromEntry(this.pmpaletEntries[0]!) : DEFAULT_PAL;
+      const pal = this.pmpaletEntries ? screenPalette(this.pmpaletEntries[0]!) : DEFAULT_PAL;
       const tex = indexedToTexture(indexed, pal, 32, 32, 0);
       this.itemIconTextureCache.set(itemId, tex);
       return tex;
@@ -5072,7 +5063,7 @@ export class PixiRenderer implements SceneRenderer {
     if (this.logoEntries !== undefined) return;
     try {
       this.logoEntries = load(await this.files.read('LOGO.E5'));
-      this.logoPalettes = load(await this.files.read('LOGO_P.E5')).map(paletteFromEntry);
+      this.logoPalettes = load(await this.files.read('LOGO_P.E5')).map(screenPalette);
       this.logoPalette = this.logoPalettes[0] ?? null;
     } catch {
       this.logoEntries = null;
