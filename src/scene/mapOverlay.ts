@@ -1,11 +1,9 @@
 // 전투 맵 위 「체크무늬 색조 + 큰 그림자 글자」 연출 엔진(턴 배너·작전개시·승리 조건·작전 종료). 계획은 turnBanner.ts /
 // victoryScreen.ts(순수), 여기는 그리기와 대기만. 원작 근거는 turnBanner.ts 머리 주석.
-import { BufferImageSource, Container, Text, TextStyle, Texture, TilingSprite } from 'pixi.js';
+import { BufferImageSource, Container, Texture, TilingSprite } from 'pixi.js';
 import type { RGB } from '../data/gfx.js';
+import { bigTextSprite, bigTextWidth } from './bigText.js';
 import { CLIENT_H, CLIENT_W, type OverlayStep, type OverlayText, type SweepDir } from './turnBanner.js';
-
-/** 굴림체 Bold(`0x420f64` CreateFontA "굴림체", 굵기 700). 없으면 비슷한 고딕으로. */
-export const BIG_FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
 
 export interface MapOverlayHooks {
   sleep(ms: number): Promise<void>;
@@ -61,19 +59,13 @@ export function textPosition(item: OverlayText, rect: TextRect, offset: number):
 /** 그림자 두 겹 + 본 글자를 담은 컨테이너. align/top 은 OverlayText 규칙(rect 사각형 기준, 기본은 CLIENT_* 전체 화면). */
 export function shadowText(item: OverlayText, pal: RGB[], rect: TextRect = DEFAULT_RECT): Container {
   const c = new Container();
-  const offsets = [2, 1, 0];
-  item.colors.forEach((color, i) => {
-    const t = new Text({
-      text: item.text,
-      // 굴림체는 고정폭(한글 = 글자 높이만큼 폭)이라 비례 글꼴보다 넓다 — 자간으로 근사(영상 249 s 「아군 차례」 폭 ≈ 216px).
-      style: new TextStyle({ fill: hex(pal[color]), fontFamily: BIG_FONT, fontSize: item.size, fontWeight: 'bold', letterSpacing: Math.round(item.size * 0.15) }),
-    });
-    const d = offsets[i]!;
-    const p = textPosition(item, rect, d);
-    if (item.align === 'center') t.anchor.set(0.5);
-    t.position.set(p.x, p.y);
-    c.addChild(t);
-  });
+  const [far, near, ink] = item.colors;
+  const t = bigTextSprite(item.text, item.size, [[2, far], [1, near], [0, ink]], pal);
+  const p = textPosition(item, rect, 0);
+  // 가운데 맞춤(`0x4211e6`): (왼쪽 + 오른쪽 − 글 폭) / 2, (위 + 아래 − 글 높이) / 2.
+  if (item.align === 'center') t.position.set(Math.trunc(p.x - bigTextWidth(item.text, item.size) / 2), Math.trunc(p.y - item.size / 2));
+  else t.position.set(p.x, p.y);
+  c.addChild(t);
   return c;
 }
 
