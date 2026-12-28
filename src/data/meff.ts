@@ -9,9 +9,9 @@
 export interface FxStep {
   frame: number;
   palette: number;
-  /** 마스크 번호(방식 1) 또는 투명 단계(방식 0, 0 = 불투명 … 16). */
+  /** 마스크 번호(방식 1) 또는 투명 단계(방식 0, 0 = 불투명 … 16). 혼합 셈은 fxBlend.ts. */
   b2: number;
-  /** 밝기/가산 단계(0~16). */
+  /** 밝기 단계(0~16): 그림의 밝은 점일수록 배경을 가리고, 어두운 점은 배경에 더해진다. */
   b3: number;
   mode: number;
   dx: number;
@@ -81,18 +81,4 @@ export function fxSoundAt(anim: FxAnim, i: number): boolean {
 /** 단계 시간(ms). 원작은 ms/50 틱(최소 1틱). */
 export function fxStepMs(anim: FxAnim): number {
   return Math.max(1, Math.floor(anim.stepMs / 50)) * 50;
-}
-
-/**
- * 한 단계의 그리기 방식 근사(`0x43230a`/`0x432678` 16단계 색 공간 혼합을 Pixi 혼합 모드로 옮긴 것) [추정]:
- * - 방식 1(마스크): 불투명도 = b3/16(MCALL 이 b3 을 1→16 으로 올리며 나타난다).
- * - 방식 0, b2 = 0: 불투명 그대로.
- * - 방식 0, b3 = 0: 일반 혼합, 불투명도 = 1 − b2/16.
- * - 방식 0, b3 > 0: 밝은 점은 덮고 어두운 점은 배경에 더하는 혼합 → 'screen', 불투명도 ≈ b3/16(최소 0.3).
- */
-export function fxStepBlend(st: FxStep): { alpha: number; blend: 'normal' | 'screen' } {
-  if (st.mode !== 0) return { alpha: Math.min(1, Math.max(0, st.b3 / 16)), blend: 'normal' };
-  if (st.b2 === 0) return { alpha: 1, blend: 'normal' };
-  if (st.b3 === 0) return { alpha: Math.max(0, 1 - st.b2 / 16), blend: 'normal' };
-  return { alpha: Math.min(1, Math.max(0.3, st.b3 / 16)), blend: 'screen' };
 }

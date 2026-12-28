@@ -47,7 +47,8 @@ async function main(): Promise<void> {
   app.appendChild(saveHost);
 
   const pixiApp = new Application();
-  await pixiApp.init({ width: 640, height: 480, backgroundColor: 0x000000, antialias: false });
+  // 효과 혼합 셰이더(scene/fxBlendFilter.ts)가 이미 그린 화면을 읽으므로 WebGL 과 back buffer 를 쓴다.
+  await pixiApp.init({ width: 640, height: 480, backgroundColor: 0x000000, antialias: false, preference: 'webgl', useBackBuffer: true });
   canvasHost.appendChild(pixiApp.canvas as HTMLCanvasElement);
   (pixiApp.canvas as HTMLCanvasElement).style.display = 'block';
   (pixiApp.canvas as HTMLCanvasElement).style.width = '960px';
