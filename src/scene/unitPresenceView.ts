@@ -1,17 +1,20 @@
 // 유닛 등장·퇴장·아이템 획득·필살 준비 그림(Pixi). renderer.ts UnitFxStep 하나를 원작 프레임·틱대로 그린다(map 노트 11절).
 // PixiRenderer 는 이 객체의 layer 를 유닛 층 바로 위에 두고, 매 프레임 hides(slot) 가 참인 유닛의 평소 그림을 숨긴다.
 // 효과음·화면 맞춤·사이 대기는 VM(src/vm/unitPresence.ts·itemGetFx.ts·attackFx.ts)이 부른다.
-import { BufferImageSource, type ColorMatrix, ColorMatrixFilter, Container, Rectangle, Sprite, Texture } from 'pixi.js';
+import { BufferImageSource, Container, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { BattleSession } from '../battle/session.js';
 import { UnitStatus } from '../battle/types.js';
 import { type RGB, toRGBA } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
+import { VANISH_LEVELS, dissolve, whiten } from './dissolve.js';
 import type { UnitFxStep } from './renderer.js';
 import { CELL_PX } from './battleView.js';
 
 const TICK = 50;
 /** 도구 사용 아이콘 그림의 sprites 키(사용자 칸 = 키 + 슬롯, 대상 칸 = 키 + 200 + 슬롯). 아이템 획득 아이콘(1000 + 슬롯)과 겹치지 않게. */
 const ITEM_USE_ICON_KEY = 2000;
+/** 필살 준비에서 밝힌 그림 여섯 장을 보이는 틱 수. */
+export const CRIT_TICKS: readonly number[] = [1, 1, 1, 1, 1, 8];
 
 function indexedToTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number): Texture {
   const rgba = toRGBA(indexed, pal, 0);
@@ -48,43 +51,14 @@ export interface UnitPresenceHooks {
   log(msg: string): void;
 }
 
-/** 0x432970(n) 을 같은 그림에 거듭 적용한 누적 밝기(16 = 흰색)를 0~1 로. levels = 각 틱에 더한 단계. */
-export function whitenFractions(levels: readonly number[]): number[] {
-  let sum = 0;
-  return levels.map((n) => {
-    sum += n;
-    return Math.min(1, sum / 16);
-  });
-}
-
-/** 단계 i 의 밝히기 양 i/2 + 1(`0x443fa5`·`0x404e01`). */
+/** 단계 i 의 밝히기 양 i/2 + 1(`0x443fa5`·`0x404e01`·`0x41fe13`). 원작은 같은 버퍼를 고쳐 쓰므로 앞 결과에 거듭 더한다. */
 export function whitenLevels(count: number): number[] {
   return Array.from({ length: count }, (_, i) => (i >> 1) + 1);
-}
-
-/**
- * `0x432970(n)`: 0 이 아닌 화소의 4비트 색 성분(0~15, 팔레트 `0x4a1ee8`)에 n 을 더하고 15 에서 자른다(`0x482000`). 0~1 로 n/15 를
- * 더하는 행렬. 원작은 그 뒤 가장 가까운 팔레트 색으로 다시 맞추는데(`0x4bc2a0`) 그 단계는 생략한다.
- */
-function addMatrix(n: number): ColorMatrix {
-  const o = n / 15;
-  return [1, 0, 0, 0, o, 0, 1, 0, 0, o, 0, 0, 1, 0, o, 0, 0, 0, 1, 0];
-}
-
-/** 인수 변신 앞 16틱의 누적 더하기 양((i >> 1) + 1 의 합, `0x41fe13`). */
-export function classUpOldLevels(): number[] {
-  let sum = 0;
-  return whitenLevels(16).map((n) => (sum += n));
 }
 
 /** 인수 변신 뒤 16틱의 더하기 양((16 − i) >> 1, `0x41ff1a` — 매 틱 원본 그림에서 다시). */
 export function classUpNewLevels(): number[] {
   return Array.from({ length: 16 }, (_, i) => (16 - i) >> 1);
-}
-
-function whiteMatrix(f: number): ColorMatrix {
-  const k = 1 - f;
-  return [k, 0, 0, 0, f, 0, k, 0, 0, f, 0, 0, k, 0, f, 0, 0, 0, 1, 0];
 }
 
 /** 텍스처의 위쪽 h 줄만(원작 `0x45335c(x, y, 48, h, …)` 가 버퍼 앞에서부터 w·h 바이트를 복사한다). */
@@ -99,6 +73,8 @@ export class UnitPresenceView {
   private readonly sprites = new Map<number, Sprite>();
   private readonly boats = new Map<number, Sprite>();
   private readonly cropped: Texture[] = [];
+  /** 밝히기 연출이 만든 텍스처(그림을 치운 뒤 지운다). */
+  private readonly whitened: Texture[] = [];
   private itemIcons: Uint8Array[] | null = null;
   private itemLoading: Promise<void> | null = null;
   private readonly itemTex = new Map<number, Texture>();
@@ -157,9 +133,9 @@ export class UnitPresenceView {
       case 'critWindup':
         return this.critWindup(step.slot);
       case 'classUpOld':
-        return this.classUpFade(step.slot, step.classId, classUpOldLevels());
+        return this.classUpFade(step.slot, step.classId, whitenLevels(16), true);
       case 'classUpNew':
-        return this.classUpFade(step.slot, step.classId, classUpNewLevels());
+        return this.classUpFade(step.slot, step.classId, classUpNewLevels(), false);
       case 'itemUseFront':
         return this.itemUseFront(step.userSlot, step.itemId);
       case 'itemUseRaise':
@@ -170,15 +146,11 @@ export class UnitPresenceView {
         this.undraw(step.userSlot);
         this.hidden.delete(step.userSlot);
         return;
-      case 'classUpEnd': {
-        const sp = this.sprites.get(step.slot);
-        const fl = sp && Array.isArray(sp.filters) ? [...sp.filters] : [];
-        if (sp) sp.filters = [];
-        for (const f of fl) f.destroy();
+      case 'classUpEnd':
         this.undraw(step.slot);
+        this.flushWhitened();
         this.hidden.delete(step.slot);
         return;
-      }
     }
   }
 
@@ -241,6 +213,11 @@ export class UnitPresenceView {
     const c = topRows(t, h);
     this.cropped.push(c);
     return c;
+  }
+
+  private flushWhitened(): void {
+    for (const t of this.whitened) t.destroy(true);
+    this.whitened.length = 0;
   }
 
   private flushCropped(): void {
@@ -308,19 +285,12 @@ export class UnitPresenceView {
     this.hidden.add(slot);
     const s = this.sprites.get(slot) ?? this.drawUnit(slot, this.hooks.mov(slot, 9), c.x, c.y);
     s.visible = true;
-    const filter = new ColorMatrixFilter();
-    s.filters = [filter];
-    for (const f of whitenFractions(whitenLevels(16))) {
-      filter.matrix = whiteMatrix(f);
-      await this.hooks.sleep(TICK);
-    }
-    for (let i = 0; i < 16; i++) {
-      s.alpha = 1 - i / 16;
-      await this.hooks.sleep(TICK);
-    }
-    s.filters = [];
-    filter.destroy();
+    const pal = this.hooks.palette();
+    const tick = (): Promise<void> => this.hooks.sleep(TICK);
+    this.whitened.push(...(await whiten(s, pal, whitenLevels(16), true, tick)));
+    await dissolve(s, pal, VANISH_LEVELS, tick);
     this.undraw(slot);
+    this.flushWhitened();
   }
 
   /** 인형 등장(`0x459223`~`0x4592f6`): 유닛 그림의 위쪽 4i 줄을 칸 아래쪽에(i = 1..12) 1틱씩 = 땅에서 솟음. */
@@ -420,17 +390,17 @@ export class UnitPresenceView {
       this.hidden.delete(userSlot);
     }
     const targetKey = ITEM_USE_ICON_KEY + 200 + targetSlot;
-    for (let i = 0; i < 16; i++) {
-      if (tc && frame) this.draw(targetKey, frame, tc.x + 8, tc.y).alpha = 1 - i / 16;
-      await this.hooks.sleep(TICK);
-    }
+    const tick = (): Promise<void> => this.hooks.sleep(TICK);
+    if (tc && frame) await dissolve(this.draw(targetKey, frame, tc.x + 8, tc.y), this.hooks.palette(), VANISH_LEVELS, tick);
+    else for (let i = 0; i < VANISH_LEVELS.length; i++) await tick();
+    this.undraw(targetKey);
   }
 
   /**
    * 인수 변신 한 단계(`0x41fa2b`): 칸 배경을 다시 그리고(`0x403a59`) SPC 4(만세, UNIT_SPC +0x2400)를 levels[i] 만큼 밝혀
    * 유닛 칸에 그린 뒤 1틱(`0x4036a0(1)` + `0x42eaa0`). 마지막 그림은 다음 단계·classUpEnd 까지 남는다.
    */
-  private async classUpFade(slot: number, classId: number, levels: readonly number[]): Promise<void> {
+  private async classUpFade(slot: number, classId: number, levels: readonly number[], cumulative: boolean): Promise<void> {
     const c = this.cell(slot);
     const f = this.hooks.spc(slot, 4, classId);
     if (!c || !f) {
@@ -439,33 +409,26 @@ export class UnitPresenceView {
     }
     this.hidden.add(slot);
     const s = this.drawUnit(slot, f, c.x, c.y);
-    const filter = new ColorMatrixFilter();
-    s.filters = [filter];
-    for (const n of levels) {
-      filter.matrix = addMatrix(n);
-      await this.hooks.sleep(TICK);
-    }
+    this.whitened.push(...(await whiten(s, this.hooks.palette(), levels, cumulative, () => this.hooks.sleep(TICK))));
   }
 
-  /** 필살 준비(`0x404d57`~`0x404e5d`): 준비 그림(64×64, 칸 −8)을 6틱 동안 `0x432970(i/2 + 1)` 누적으로 하얗게. */
+  /**
+   * 필살 준비(`0x404c91`): 준비 그림(64×64, 칸 −8)을 그대로 1틱 → 6번 밝히며(`0x432970(i/2 + 1)` 거듭, `0x404de0`~`0x404e5d`) 5번째까지
+   * 1틱씩, 마지막 흰 그림은 `0x404ea6` 의 8틱 동안 남는다.
+   */
   private async critWindup(slot: number): Promise<void> {
     const c = this.cell(slot);
     const f = this.hooks.critWindup(slot);
     if (!c || !f) {
-      await this.hooks.sleep(6 * TICK);
+      await this.hooks.sleep(CRIT_TICKS.reduce((n, t) => n + t, 1) * TICK);
       return;
     }
     this.hidden.add(slot);
     const s = this.drawUnit(slot, f, c.x - 8, c.y - 8);
-    const filter = new ColorMatrixFilter();
-    s.filters = [filter];
-    for (const w of whitenFractions(whitenLevels(6))) {
-      filter.matrix = whiteMatrix(w);
-      await this.hooks.sleep(TICK);
-    }
-    s.filters = [];
-    filter.destroy();
+    await this.hooks.sleep(TICK);
+    this.whitened.push(...(await whiten(s, this.hooks.palette(), whitenLevels(CRIT_TICKS.length), true, (i) => this.hooks.sleep(CRIT_TICKS[i]! * TICK))));
     this.undraw(slot);
+    this.flushWhitened();
     this.hidden.delete(slot);
   }
 }

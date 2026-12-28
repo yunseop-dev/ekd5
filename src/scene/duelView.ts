@@ -3,11 +3,13 @@
 //  틀 624×384(맵 뷰 가운데) — 오른쪽·아래 12px 그림자, 왼쪽·위 8px 테두리. 배경 = LOGO.E5[5](624×384, 전투 팔레트).
 //  왼쪽 위 = 0번 편(적 쪽) 얼굴·이름(파랑), 오른쪽 아래 = 1번 편(아군 쪽) 얼굴·이름(빨강). 가운데 띠에 두 장수(원본 2배).
 //  말풍선 = MARK.E5 흰 모서리 조각(0x197c0/0x19bc0, 꼬리 0x195c0/0x196c0) + 흰 바탕(색 18) + 검은 글자 3줄.
-import { BufferImageSource, Container, Graphics, Sprite, Text, TextStyle, Texture, TilingSprite } from 'pixi.js';
+import { Container, Graphics, Sprite, Text, TextStyle, Texture, TilingSprite } from 'pixi.js';
 import type { DuelCommand, DuelFighterInfo, DuelSide } from '../battle/duel.js';
 import type { GameFiles } from '../data/fs.js';
 import { HybridText, type FontData } from './bitmapFont.js';
-import { type RGB, spriteSet, unitGfx } from '../data/gfx.js';
+import { rgbaTexture } from './dissolve.js';
+import { brightenRgba, greyRgba } from '../data/fxBlend.js';
+import { type RGB, SCREEN_WHITE, spriteSet, toRGBA, unitGfx } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import {
   DUEL_BALLOON,
@@ -60,28 +62,13 @@ export const DUEL_PATTERN_OFFSET = 0x1a8c0;
 
 const rgbHex = (c: RGB | undefined): number => (c ? (c[0] << 16) | (c[1] << 8) | c[2] : 0);
 
-/** 인덱스 그림 → RGBA. flash = 4비트 색 성분에 더하기(`0x432970`), grey = 회색(`0x432e2a`). 0 은 투명(transparent 일 때). */
+/** 인덱스 그림 → 텍스처. flash = 밝히기(`0x432970`), grey = 회색(`0x432e2a`). 0 은 투명(transparent 일 때). */
 function makeTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number, transparent: boolean, flash = 0, grey = false): Texture {
-  const out = new Uint8Array(w * h * 4);
-  for (let i = 0; i < w * h; i++) {
-    const c = indexed[i] ?? 0;
-    let [r, g, b] = pal[c] ?? [0, 0, 0];
-    if (grey) {
-      const y = Math.round(r * 0.3 + g * 0.59 + b * 0.11);
-      r = g = b = y;
-    }
-    if (flash > 0) {
-      const up = (v: number) => Math.min(15, Math.round(v / 17) + flash) * 17;
-      r = up(r);
-      g = up(g);
-      b = up(b);
-    }
-    out[i * 4] = r;
-    out[i * 4 + 1] = g;
-    out[i * 4 + 2] = b;
-    out[i * 4 + 3] = transparent && c === 0 ? 0 : 255;
-  }
-  return new Texture({ source: new BufferImageSource({ resource: out, width: w, height: h, scaleMode: 'nearest' }) });
+  const px = toRGBA(indexed.subarray(0, w * h), pal, transparent ? 0 : undefined);
+  let out: Uint8Array = new Uint8Array(px.buffer, px.byteOffset, px.byteLength);
+  if (grey) out = greyRgba(out, pal);
+  if (flash > 0) out = brightenRgba(out, flash, pal);
+  return rgbaTexture(out, w, h);
 }
 
 interface SideVisual {
@@ -121,7 +108,7 @@ export class DuelView {
     this.files = files;
     this.hooks = hooks;
     const big = (size: number) =>
-      new TextStyle({ fill: 0xffffff, fontFamily, fontSize: size, fontWeight: 'bold', stroke: { color: 0x000000, width: 6 }, dropShadow: { color: 0x999999, distance: 3, blur: 0, angle: Math.PI / 4, alpha: 1 } });
+      new TextStyle({ fill: SCREEN_WHITE, fontFamily, fontSize: size, fontWeight: 'bold', stroke: { color: 0x000000, width: 6 }, dropShadow: { color: 0x909090, distance: 3, blur: 0, angle: Math.PI / 4, alpha: 1 } });
     this.vsText = new Text({ text: 'VS', style: big(64) });
     this.vsText.anchor.set(0.5);
     this.vsText.position.set((DUEL_BOX.x0 + DUEL_BOX.x1) / 2, (DUEL_BOX.y0 + DUEL_BOX.y1) / 2);
@@ -251,7 +238,7 @@ export class DuelView {
       const face = new Sprite(this.faceTexture(info.personId, false) ?? Texture.EMPTY);
       face.position.set(DUEL_FACE[info.side].x, DUEL_FACE[info.side].y);
       face.visible = false;
-      const name = new Text({ text: this.hooks.personName(info.personId), style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16 }) });
+      const name = new Text({ text: this.hooks.personName(info.personId), style: new TextStyle({ fill: SCREEN_WHITE, fontFamily, fontSize: 16 }) });
       name.visible = false;
       const fighter = new Sprite();
       fighter.visible = false;
@@ -307,7 +294,7 @@ export class DuelView {
       fontFamily,
       fontSize: big ? 56 : 16,
       fontWeight: 'bold',
-      stroke: { color: big ? rgbHex(this.pal[0x18]) : 0xffffff, width: big ? 6 : 3 },
+      stroke: { color: big ? rgbHex(this.pal[0x18]) : SCREEN_WHITE, width: big ? 6 : 3 },
     });
     if (big) {
       s.name.anchor.set(side === 0 ? 0 : 1, 0);

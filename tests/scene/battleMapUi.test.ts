@@ -1,7 +1,7 @@
 // 전투 맵 UI(S_01 영상 대조 D-B3·D-B6·D-B8·D-B9) 순수 로직.
 import { describe, expect, it } from 'vitest';
 import { RANGE_COLOR, checkerRgba, rangeColorIndex } from '../../src/scene/battleUi/rangeTint.js';
-import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, greyIconRgba, terrainPopupContent, terrainPopupPosition } from '../../src/scene/battleUi/terrainPopup.js';
+import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, terrainPopupContent, terrainPopupPosition } from '../../src/scene/battleUi/terrainPopup.js';
 import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from '../../src/scene/battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../src/scene/battleUi/itemList.js';
 import { POPUP_H, POPUP_W, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
@@ -57,12 +57,6 @@ describe('terrainPopup (지형 창 0x45774d)', () => {
     expect([18, 19, 20, 21, 22].map(note)).toEqual(Array(5).fill('회복있음'));
     expect([5, 6, 11, 12, 14, 15, 17, 25, 29].map(note)).toEqual(Array(9).fill('이동 불가'));
     expect([0, 4, 7, 10, 13, 16, 23, 24].map(note)).toEqual(Array(8).fill(''));
-  });
-  it('회색 아이콘: 투명 점은 그대로, 색은 회색', () => {
-    const out = greyIconRgba(new Uint8Array([255, 0, 0, 255, 10, 20, 30, 0]));
-    expect(out[0]).toBe(out[1]);
-    expect(out[1]).toBe(out[2]);
-    expect(Array.from(out.subarray(4))).toEqual([10, 20, 30, 0]);
   });
 });
 

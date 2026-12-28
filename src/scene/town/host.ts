@@ -14,6 +14,8 @@ export interface TownScreenHost {
   faceTexture(personId: number): Texture | undefined;
   /** 장수의 전투 유닛 그림(UNIT_MOV 48×48, 아래쪽 정지 자세). */
   unitTexture(personId: number): Promise<Texture | null>;
+  /** unitTexture 그림의 화면 팔레트(출진 창의 어둡게·섞기 셈). */
+  unitPalette(): readonly RGB[];
   /** 전역 팔레트(PMPALET.E5 0번) 색(0xRRGGBB). */
   paletteColor(index: number): number | null;
   /** 출진 창 그림(U_SELECT.E5): 0 빈 칸·1 채워야 할 칸·2 강제 칸, 3 격자 바탕, 4 출진장수 바탕. 없으면 단색으로 그린다. */

@@ -7,7 +7,7 @@ import { BattleSession } from '../../src/battle/session.js';
 import { emptyDeployRecord, Faction } from '../../src/battle/types.js';
 import { parseMaster } from '../../src/data/master.js';
 import type { UnitFxStep } from '../../src/scene/renderer.js';
-import { classUpNewLevels, classUpOldLevels } from '../../src/scene/unitPresenceView.js';
+import { classUpNewLevels, whitenLevels } from '../../src/scene/unitPresenceView.js';
 import { presentClassUp, presentLevelUps } from '../../src/vm/levelUpFx.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
@@ -32,8 +32,8 @@ function recorder(s: BattleSession, slot: number) {
 }
 
 describe('인수 변신 밝기 단계(0x41fa2b)', () => {
-  it('앞 16틱 = (i >> 1) + 1 누적(16 이상은 흰색), 뒤 16틱 = (16 − i) >> 1', () => {
-    expect(classUpOldLevels()).toEqual([1, 2, 4, 6, 9, 12, 16, 20, 25, 30, 36, 42, 49, 56, 64, 72]);
+  it('앞 16틱 = (i >> 1) + 1 을 거듭 더함, 뒤 16틱 = (16 − i) >> 1', () => {
+    expect(whitenLevels(16)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8]);
     expect(classUpNewLevels()).toEqual([8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0]);
   });
 });

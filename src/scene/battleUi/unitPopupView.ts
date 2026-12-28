@@ -1,5 +1,7 @@
-// 반투명(맵이 비치는 어두운 덮개) 유닛 팝업(Pixi). 내용은 unitPopup.ts popupContent. 아이콘은 MARK.E5(하트·깃털·두루마리·칼·갑옷).
-import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+// 밑의 화면을 어둡게 한 유닛 팝업(Pixi). 내용은 unitPopup.ts popupContent. 아이콘은 MARK.E5(하트·깃털·두루마리·칼·갑옷).
+import { Container, type Filter, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+import { type RGB, SCREEN_WHITE } from '../../data/gfx.js';
+import { createDimFilter } from '../fxBlendFilter.js';
 import { POPUP_EXP_H, POPUP_H, POPUP_W, barSegments, type PopupContent } from './unitPopup.js';
 import { PREVIEW_COLORS } from './preview.js';
 
@@ -9,21 +11,54 @@ const BAR_W = 136;
 
 export interface PopupIcons {
   icon(name: 'heart' | 'feather' | 'scroll' | 'sword' | 'armor'): Texture | null;
+  /** 전투 화면 팔레트. */
+  palette(): readonly RGB[];
+}
+
+/** 팝업 바탕 `0x455bf7` 이 화면에서 빼는 밝기(`0x455ca9`). */
+const POPUP_DIM = 4;
+/** 오른쪽·아래 세 줄(안쪽부터)과 왼쪽·위 한 줄의 팔레트 번호(`0x455d1c`·`0x455da2`). */
+const POPUP_SHADE = [0x1d, 0x1e, 0x1f] as const;
+const POPUP_LIGHT = 0x18;
+
+/** 팝업 바탕 테두리 줄 [x, y, w, h, 팔레트 번호]. 그리는 순서대로(`0x455d02` 고리: 단계마다 아래 → 오른쪽 → 첫 단계만 위 → 왼쪽). */
+export function popupFrameLines(w: number, h: number): readonly (readonly [number, number, number, number, number])[] {
+  const out: [number, number, number, number, number][] = [];
+  POPUP_SHADE.forEach((color, i) => {
+    out.push([0, h - 3 + i, w, 1, color], [w - 3 + i, 0, 1, h, color]);
+    if (i === 0) out.push([0, 0, w, 1, POPUP_LIGHT], [0, 0, 1, h, POPUP_LIGHT]);
+  });
+  return out;
 }
 
 /**
- * 팝업 바탕(유닛·지형 팝업 공용, D-B4). 원작 바탕은 정해진 녹색이 아니라 **맵이 비치는 어두운 덮개**다 — S_00(영천)이 녹색으로
- * 보인 것은 밑이 풀밭이어서이고, S_01(사수관) 흙 위에서는 갈색, 같은 S_01 에서도 풀밭 위(408s)는 어두운 녹갈색이다.
- * 영상 표본(S_01 156s 흙 123,114,71 → 81,63,19 / 408s 풀 41,71,31 → 32,36,20)에 맞춘 근사: 0x140000 을 40% 덮는다
- * [근사: 원작 합성 방식(`0x455bf7`·`0x47f3cd(0, 0x12, 0x1f)`)은 미해독]. 적이 아군을 칠 때는 붉은 덮개(영상 S_00 949s).
+ * 팝업 바탕(유닛·지형 팝업 공용, `0x455bf7`). 반투명 색을 덮는 것이 아니라 밑의 화면을 떠서(`0x480506`) `0x432a30(4)` 로 어둡게 바꿔 되붙이고
+ * 테두리 줄을 긋는다. 적이 아군을 칠 때 붉게 보이던 것(영상 S_00 949s)은 밑에 깔린 빨간 범위 무늬가 비친 것이다 — 이 함수에 편 구분은 없다.
  */
-export function drawPopupBg(g: Graphics, w: number, h: number, hostile = false): void {
-  g.rect(0, 0, w, h).fill({ color: hostile ? 0x401008 : 0x140000, alpha: hostile ? 0.72 : 0.4 });
-  g.rect(0.5, 0.5, w - 1, h - 1).stroke({ color: hostile ? 0xa06050 : 0x8a7a5a, width: 1 });
-  g.rect(1.5, 1.5, w - 3, h - 3).stroke({ color: 0x000000, width: 1, alpha: 0.6 });
+export class PopupBg extends Container {
+  private readonly dim = new Graphics();
+  private readonly lines = new Graphics();
+  private readonly filterOf = new WeakMap<readonly RGB[], Filter>();
+
+  constructor() {
+    super();
+    this.addChild(this.dim, this.lines);
+  }
+
+  draw(w: number, h: number, pal: readonly RGB[]): void {
+    let f = this.filterOf.get(pal);
+    if (!f) this.filterOf.set(pal, (f = createDimFilter(pal, POPUP_DIM)));
+    this.dim.clear().rect(0, 0, w, h).fill(0x000000);
+    this.dim.filters = [f];
+    this.lines.clear();
+    for (const [x, y, lw, lh, color] of popupFrameLines(w, h)) {
+      const c = pal[color] ?? [0, 0, 0];
+      this.lines.rect(x, y, lw, lh).fill((c[0] << 16) | (c[1] << 8) | c[2]);
+    }
+  }
 }
 
-function txt(size = 14, color = 0xffffff): Text {
+function txt(size = 14, color = SCREEN_WHITE): Text {
   const t = new Text({ text: '', style: new TextStyle({ fill: color, fontFamily: FONT, fontSize: size, stroke: { color: 0x000000, width: 2 } }) });
   t.resolution = 2;
   return t;
@@ -31,7 +66,7 @@ function txt(size = 14, color = 0xffffff): Text {
 
 export class UnitPopupView {
   readonly container = new Container();
-  private readonly bg = new Graphics();
+  private readonly bg = new PopupBg();
   private readonly bars = new Graphics();
   private readonly icons = new Container();
   private readonly texts = new Container();
@@ -60,7 +95,7 @@ export class UnitPopupView {
   show(c: PopupContent, x: number, y: number): void {
     this.content = c;
     const h = this.height(c);
-    drawPopupBg(this.bg.clear(), POPUP_W, h, c.hostileTint);
+    this.bg.draw(POPUP_W, h, this.src.palette());
     for (const o of this.icons.removeChildren()) o.destroy();
     for (const o of this.texts.removeChildren()) o.destroy();
     const b = this.bars.clear();
@@ -83,7 +118,7 @@ export class UnitPopupView {
       b.rect(BAR_X, y + 6, BAR_W, 6).fill({ color: 0x000000, alpha: 0.7 });
       if (seg.fill > 0) b.rect(BAR_X, y + 6, seg.fill, 6).fill(color);
       if (seg.damage > 0) b.rect(BAR_X + seg.fill, y + 6, seg.damage, 6).fill(0xe8401c);
-      if (seg.heal > 0) b.rect(BAR_X + seg.fill, y + 6, seg.heal, 6).fill(0x00ffff); // MARK.E5 +0x100 무늬(색 0x34)
+      if (seg.heal > 0) b.rect(BAR_X + seg.fill, y + 6, seg.heal, 6).fill(0x00f0f0); // MARK.E5 +0x100 무늬(색 0x34)
       const t = txt(14);
       t.text = label ?? `${String(cur).padStart(3, ' ')} / ${String(max).padStart(3, ' ')}`;
       t.anchor.set(0.5, 0);

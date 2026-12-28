@@ -2,34 +2,20 @@
 // 원본 0x43498f Narration_Print / 어둡게 0x432a30(ekd5-scene-notes.md 3.3.1).
 import { describe, expect, it } from 'vitest';
 import {
-  NARRATION_DARKEN_STEPS,
+  NARRATION_DIM_LEVELS,
   NARRATION_DARKEN_STEP_MS,
   applyNarration,
-  narrationDarkenAlphas,
   narrationVisibleText,
 } from '../../src/scene/narration.js';
 
-describe('narrationDarkenAlphas (0x432a30, 5단계 × 2틱=100ms)', () => {
-  it('기본 5단계, 1/5씩 선형으로 올라가 마지막은 1(완전히 어두워짐)', () => {
-    expect(narrationDarkenAlphas()).toEqual([0.2, 0.4, 0.6, 0.8, 1]);
-  });
-
-  it('NARRATION_DARKEN_STEPS 상수와 길이가 같다', () => {
-    expect(narrationDarkenAlphas()).toHaveLength(NARRATION_DARKEN_STEPS);
-  });
-
-  it('단계 수를 바꿔도 마지막 값은 항상 1', () => {
-    expect(narrationDarkenAlphas(3)).toEqual([1 / 3, 2 / 3, 1]);
-    expect(narrationDarkenAlphas(1)).toEqual([1]);
-  });
-
-  it('0단계는 빈 배열', () => {
-    expect(narrationDarkenAlphas(0)).toEqual([]);
+describe('띠 어둡게(`0x4349da` → `0x432a30(0~4)`, 5단계 × 2틱 = 100ms)', () => {
+  it('첫 단계는 그대로, 마지막은 4비트 성분 −4', () => {
+    expect(NARRATION_DIM_LEVELS).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('단계 간격은 100ms — 5단계 전체 연출 시간은 500ms', () => {
     expect(NARRATION_DARKEN_STEP_MS).toBe(100);
-    expect(NARRATION_DARKEN_STEPS * NARRATION_DARKEN_STEP_MS).toBe(500);
+    expect(NARRATION_DIM_LEVELS.length * NARRATION_DARKEN_STEP_MS).toBe(500);
   });
 });
 

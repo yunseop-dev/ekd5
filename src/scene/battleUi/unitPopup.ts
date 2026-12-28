@@ -10,6 +10,7 @@ import { terrainEffect } from '../../battle/combatStats.js';
 import type { BattleSession } from '../../battle/session.js';
 import { Faction, type BattleUnit } from '../../battle/types.js';
 import { TERRAIN_NAMES } from '../../data/battleMap.js';
+import { SCREEN_WHITE } from '../../data/gfx.js';
 import { CLASS_NAMES } from '../../town/personSheet.js';
 import type { AttackPreview } from './preview.js';
 
@@ -38,8 +39,6 @@ export interface PopupContent {
   preview: AttackPreview | null;
   /** 경험치 팝업: 인물·무기·방어구의 지금 경험치(0~100, 0xff = 최대 레벨 「MAX」). 장비가 없으면 null(숫자를 찍지 않는다). */
   exp: { exp: number; weapon: number | null; armor: number | null } | null;
-  /** 적이 아군을 칠 때 팝업 바탕이 붉다(영상 949s). */
-  hostileTint: boolean;
 }
 
 export const NAME_COLORS = { player: 0xff4a3a, ally: 0xffb040, enemy: 0x9cc8ff } as const;
@@ -59,7 +58,6 @@ export function popupContent(
   const side = unit.faction === Faction.Player ? '아군' : unit.faction === Faction.Ally ? '우군' : '적군';
   const nameColor = unit.faction === Faction.Player ? NAME_COLORS.player : unit.faction === Faction.Ally ? NAME_COLORS.ally : NAME_COLORS.enemy;
   const isPlayer = unit.faction === Faction.Player;
-  const hostile = !!opts.attacker && opts.attacker.faction !== Faction.Player && unit.faction !== Faction.Enemy && kind === 'attack';
   return {
     kind,
     name,
@@ -70,11 +68,10 @@ export function popupContent(
     mp: unit.mp,
     maxMp: unit.maxMp,
     footLeft: isPlayer ? `Exp ${unit.exp}` : side,
-    footLeftColor: isPlayer ? 0xffffff : 0x40e0e0,
+    footLeftColor: isPlayer ? SCREEN_WHITE : 0x40e0e0,
     footRight: `${tname} ${pct}%`,
     preview: opts.preview ?? null,
     exp: opts.exp ?? null,
-    hostileTint: hostile,
   };
 }
 

@@ -56,16 +56,3 @@ export function terrainPopupPosition(cell: { x: number; y: number }, view: { x: 
   return { x: cell.x + (cx >= 6 ? -3 : 1) * cellPx, y: cell.y - (cy >= 6 ? cellPx : 0) };
 }
 
-/** `0x482320` 회색 그림 근사: 밝기만 남기고 흐리게(밝기 × 0.6 + 70) [추정: 변환 함수 미해독]. */
-export function greyIconRgba(rgba: Uint8Array): Uint8Array {
-  const out = new Uint8Array(rgba);
-  for (let i = 0; i < out.length; i += 4) {
-    if (out[i + 3] === 0) continue;
-    const l = out[i]! * 0.3 + out[i + 1]! * 0.59 + out[i + 2]! * 0.11;
-    const v = Math.round(Math.min(255, l * 0.6 + 70));
-    out[i] = v;
-    out[i + 1] = v;
-    out[i + 2] = v;
-  }
-  return out;
-}

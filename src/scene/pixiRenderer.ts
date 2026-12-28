@@ -13,7 +13,8 @@ import { MSG_RECALL_SELF, RECALL_TACTIC_ID, TacticEffect, mpCost, tacticCastReje
 import { PickMode, noPickCandidateMessage, pickCellsWithSelf, pickModeTargetsAllies, pickTargetCell } from '../battle/targetPick.js';
 import { AILMENT_NAMES, Ailment, type BattleUnit, type Direction, Faction, NO_PERSON, UnitStatus, isAllySide } from '../battle/types.js';
 import { TERRAIN_NAMES, expandBattleMap, hmFileName } from '../data/battleMap.js';
-import { decodeItemIconFromEntries, faceIndexFor, screenPalette, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
+import { decodeItemIconFromEntries, faceIndexFor, SCREEN_WHITE, screenPalette, spriteSet, toRGBA, unitGfx, type RGB } from '../data/gfx.js';
+import { FADE_FULL } from '../data/fxBlend.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
@@ -77,7 +78,9 @@ import { type CoverMark, UnitCover, boatMark } from './unitCover.js';
 import { UnitColor, unitDimmed } from './unitColor.js';
 import { BattleClock } from './battleClock.js';
 import { type FxFrame, UnitPresenceView } from './unitPresenceView.js';
+import { APPEAR_LEVELS, VANISH_LEVELS, dissolve } from './dissolve.js';
 import { DuelView } from './duelView.js';
+import { createDimFilter, createFadeFilter, setDim, setFadeStep } from './fxBlendFilter.js';
 import { isArcherClass, walkSe, walkTicks } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
 import { DialogSkin } from './dialogWindows.js';
@@ -101,7 +104,7 @@ import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from 
 import { applyCanvasClip, CLIENT_SIZE, visibleCanvasSize } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered, strikeFrames } from './unitAnim.js';
-import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
+import { NARRATION_DARKEN_STEP_MS, NARRATION_DIM_LEVELS, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TownViewState, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic, presentTacticCaster, tacticDisplayStart } from '../vm/tacticFx.js';
 import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
@@ -144,7 +147,6 @@ import { confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, se
 export const TOWN_FRAME_MS = 50;
 const TYPE_MS = 50; // 글자당 1틱
 const FADE_STEP_MS = 50;
-const FADE_STEPS = 10;
 
 const BG_W = 640;
 const BG_H = 400;
@@ -257,7 +259,9 @@ export class PixiRenderer implements SceneRenderer {
   private mapFaceLayer = new Container();
   private worldLayer = new Container(); // bgLayer+actorLayer+mapFaceLayer, 화면 (0,40)로 offset
   private uiLayer = new Container();
+  /** 화면 전체 페이드. 보이는 동안 밑의 화면을 읽어 어둡게 바꾼다(setFade). */
   private fadeOverlay = new Graphics();
+  private readonly fadeFilter = createFadeFilter();
 
   private mmapEntries: Uint8Array[] | null = null;
   private pmpaletEntries: Uint8Array[] | null = null;
@@ -369,17 +373,18 @@ export class PixiRenderer implements SceneRenderer {
     };
     this.minimap = new MinimapView(minimapHost);
     this.minimapWindow = new MinimapWindow(this.app.canvas as HTMLCanvasElement, this.minimap, minimapHost, () => audioSettings.unlock());
-    this.unitPopup = new UnitPopupView({ icon: (name) => this.hudAssets.markIcon(name) });
+    this.unitPopup = new UnitPopupView({ icon: (name) => this.hudAssets.markIcon(name), palette: () => this.windowPalette() });
     this.battleArt = new BattleArt(files);
     setDialogSound((se) => this.playSe(se, 1));
     this.terrainPopup = new TerrainPopupView({
       icon: (off, grey) => this.battleArt.markIcon16(off, grey),
       color: (i, fallback) => rgbOf(this.windowPalette(), i, fallback),
+      palette: () => this.windowPalette(),
     });
     // 창 틀은 페이드(게임 화면 팔레트 페이드)에 덮이지 않는다 — 원작 툴바는 Win32 자식 창이다.
     this.app.stage.addChild(this.worldLayer, this.battleLayer, this.uiLayer, this.fadeOverlay, this.frame.container);
     this.fadeOverlay.rect(0, 0, CANVAS_W, CANVAS_H).fill(0x000000);
-    this.fadeOverlay.alpha = 0;
+    this.setFade(FADE_FULL);
     this.fadeOverlay.eventMode = 'none';
     this.uiLayer.addChild(this.townPanelContainer, this.hoverTipBg, this.hoverTipText);
     this.hoverTipBg.visible = false;
@@ -1011,7 +1016,7 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  private narrationText = new HybridText(null, new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 16, lineHeight: 24 }), { fill: 0xffffff, lineHeight: 24 });
+  private narrationText = new HybridText(null, new TextStyle({ fill: SCREEN_WHITE, fontFamily, fontSize: 16, lineHeight: 24 }), { fill: SCREEN_WHITE, lineHeight: 24 });
   private narrationBg = new Graphics();
   private narrationInit = false;
   private narrationLines: string[] = [''];
@@ -1021,22 +1026,18 @@ export class PixiRenderer implements SceneRenderer {
   private initNarration(): void {
     if (this.narrationInit) return;
     this.narrationInit = true;
-    this.narrationBg.rect(0, 320, CANVAS_W, 80).fill({ color: 0x000000, alpha: 0.6 });
+    this.narrationBg.rect(0, 320, CANVAS_W, 80).fill(0x000000); // 색은 쓰지 않는다 — darkenNarrationBand 의 필터가 밑의 화면으로 바꾼다
     this.narrationBg.visible = false;
     this.narrationText.position.set(64, 328);
     this.uiLayer.addChild(this.narrationBg, this.narrationText);
   }
 
-  /**
-   * 띠가 처음 뜰 때 배경을 5단계 × 100ms에 걸쳐 어둡게 만든다(ekd5-scene-notes.md 3.3.1,
-   * 원본 `0x432a30` 5단계 × 각 2틱(100ms)). 정확한 단계별 어둡기 공식(팔레트 변환표)까지는
-   * 못 따라갔다[추정] — 기존에 쓰던 최종 밝기(검정 alpha 0.6)까지 선형으로 올려
-   * "즉시 0.6" 이던 것을 "0→0.6으로 5단계" 연출로만 바꾼다. 띠 Graphics 자체의 fill alpha를
-   * 0.6으로 박아 두고, 컨테이너 alpha를 0→1로 올려 0→0.6을 흉내낸다.
-   */
+  /** 띠가 처음 뜰 때(`0x4349da`~`0x434a8a`): 저장해 둔 화면 띠를 단계마다 새로 `0x432a30(i)` 로 어둡게 해 붙이고 2틱. 마지막 단계(−4)가 남는다. */
   private async darkenNarrationBand(): Promise<void> {
-    for (const alpha of narrationDarkenAlphas()) {
-      this.narrationBg.alpha = alpha;
+    const f = createDimFilter(this.windowPalette(), 0);
+    this.narrationBg.filters = [f];
+    for (const n of NARRATION_DIM_LEVELS) {
+      setDim(f, n);
       await sleep(NARRATION_DARKEN_STEP_MS);
     }
   }
@@ -1054,7 +1055,6 @@ export class PixiRenderer implements SceneRenderer {
     this.narrationBg.visible = true;
     this.narrationText.visible = true;
     if (!this.narrationBandShown) {
-      this.narrationBg.alpha = 0;
       this.narrationBandShown = true;
       await this.darkenNarrationBand();
     }
@@ -1216,14 +1216,9 @@ export class PixiRenderer implements SceneRenderer {
     this.choiceBox.visible = false;
   }
 
-  /** 화자 얼굴 15단계 × 50ms 페이드인(ekd5-scene-notes.md 3.5). */
+  /** 화자 얼굴이 배경 비율 15 → 1 로 15틱 동안 나타난다(`0x4304f5`). */
   private async fadeInChoiceFace(): Promise<void> {
-    const steps = 15;
-    for (let i = 1; i <= steps; i++) {
-      this.choiceFace.alpha = i / steps;
-      await sleep(FADE_STEP_MS);
-    }
-    this.choiceFace.alpha = 1;
+    await dissolve(this.choiceFace, this.windowPalette(), APPEAR_LEVELS, () => sleep(FADE_STEP_MS));
   }
 
   /**
@@ -1252,7 +1247,6 @@ export class PixiRenderer implements SceneRenderer {
     this.resetFrame(this.choiceFrame);
     this.choiceFrame.addChild(this.dialogSkin.frame(pal, 1, 432, 96));
     this.choiceFace.visible = false;
-    this.choiceFace.alpha = 0;
     this.choiceBox.visible = true;
     let resolveChoice!: (i: number) => void;
     const result = new Promise<number>((resolve) => (resolveChoice = resolve));
@@ -1387,21 +1381,29 @@ export class PixiRenderer implements SceneRenderer {
     await sleep(ms);
   }
 
-  async fadeIn(): Promise<void> {
-    for (let i = FADE_STEPS; i >= 0; i--) {
-      this.fadeOverlay.alpha = i / FADE_STEPS;
-      await sleep(FADE_STEP_MS);
-    }
-    this.fadeOverlay.alpha = 0;
-    await sleep(150);
+  /** 화면 밝기 단계 0(검정)~10(그대로). 원작은 팔레트 10~245 번을 이 단계로 다시 올린다(data/fxBlend.ts fadeLevel). */
+  private setFade(step: number): void {
+    this.fadeOverlay.visible = step < FADE_FULL;
+    this.fadeOverlay.filters = step === 0 ? [] : [this.fadeFilter]; // 0 은 검은 칠 그대로
+    setFadeStep(this.fadeFilter, step);
   }
 
-  async fadeOut(): Promise<void> {
-    for (let i = 0; i <= FADE_STEPS; i++) {
-      this.fadeOverlay.alpha = i / FADE_STEPS;
+  /** 밝아짐 `0x4209b5`: 0~9 단계 1틱씩 → 원래 팔레트 + 3틱. 256색 화면의 시간을 따른다(그 밖의 색 깊이에서는 원작이 기다리지 않는다). */
+  async fadeIn(): Promise<void> {
+    for (let i = 0; i < FADE_FULL; i++) {
+      this.setFade(i);
       await sleep(FADE_STEP_MS);
     }
-    this.fadeOverlay.alpha = 1;
+    this.setFade(FADE_FULL);
+    await sleep(3 * FADE_STEP_MS);
+  }
+
+  /** 어두워짐 `0x4207e1(1)`: 10 → 0 단계 1틱씩. */
+  async fadeOut(): Promise<void> {
+    for (let i = FADE_FULL; i >= 0; i--) {
+      this.setFade(i);
+      await sleep(FADE_STEP_MS);
+    }
   }
 
   // ---- 소리 ----
@@ -1546,7 +1548,7 @@ export class PixiRenderer implements SceneRenderer {
 
   private updateFrame(): void {
     // [근사] 페이드 덮개는 툴바 아래 층이라 그 위의 전장 지도·팝업은 페이드 동안 숨긴다(원작 팔레트 페이드가 따로 뜬 창에 미치는지는 미확인).
-    this.battleTopLayer.visible = this.battleLayer.visible && this.fadeOverlay.alpha === 0;
+    this.battleTopLayer.visible = this.battleLayer.visible && !this.fadeOverlay.visible;
     if (this.titleCardBox) {
       // 전투 타이틀 동안 원작은 전투 툴바(끝내기 말고 회색)와 빈 띠가 보인다(B12, 영상 1680~1683.75 s).
       this.frame.setMode(true);
@@ -1950,6 +1952,7 @@ export class PixiRenderer implements SceneRenderer {
       itemIcon: (itemId, size) => this.townItemIcon(itemId, size),
       faceTexture: (personId) => this.faceTexture(personId),
       unitTexture: (personId) => this.townUnitTexture(personId),
+      unitPalette: () => (this.curPalette.length ? this.curPalette : DEFAULT_PAL),
       paletteColor: (idx) => {
         const c = this.curPalette[idx];
         return c ? (c[0] << 16) | (c[1] << 8) | c[2] : null;
@@ -2103,15 +2106,9 @@ export class PixiRenderer implements SceneRenderer {
     const texture = this.faceTexture(personId, true);
     const sprite = new Sprite(texture);
     sprite.position.set(x, y);
-    sprite.alpha = 0;
     this.mapFaceLayer.addChild(sprite); // 나중에 표시한 얼굴이 위에 온다(자식 추가 순서 = 그리기 순서)
     this.mapFaceSlots.set(personId, { sprite, x, y });
-    const steps = 15;
-    for (let i = 1; i <= steps; i++) {
-      sprite.alpha = i / steps;
-      await sleep(FADE_STEP_MS);
-    }
-    sprite.alpha = 1;
+    await dissolve(sprite, this.windowPalette(), APPEAR_LEVELS, () => sleep(FADE_STEP_MS)); // `0x435175`
   }
 
   async mapFaceMove(personId: number, x: number, y: number): Promise<void> {
@@ -2142,11 +2139,7 @@ export class PixiRenderer implements SceneRenderer {
   async mapFaceHide(personId: number): Promise<void> {
     const slot = this.mapFaceSlots.get(personId);
     if (!slot) return;
-    const steps = 16;
-    for (let i = steps - 1; i >= 0; i--) {
-      slot.sprite.alpha = i / steps;
-      await sleep(FADE_STEP_MS);
-    }
+    await dissolve(slot.sprite, this.windowPalette(), VANISH_LEVELS, () => sleep(FADE_STEP_MS)); // `0x4352d4`
     slot.sprite.destroy();
     this.mapFaceSlots.delete(personId);
   }
@@ -2171,7 +2164,7 @@ export class PixiRenderer implements SceneRenderer {
     const { state } = this;
     try {
       this.playBgm(255); // `0x47683f`
-      this.fadeOverlay.alpha = 1; // `0x420c3f` + `0x4207d2`: 페이드 없이 바로 검게
+      this.setFade(0); // `0x420c3f` + `0x4207d2`: 페이드 없이 바로 검게
       this.clearSceneForLogo();
       await this.ensureLogo();
       this.playBgm(ENDING_BGM);
@@ -2977,10 +2970,10 @@ export class PixiRenderer implements SceneRenderer {
     const frame = this.battleArt.areaFrame();
     for (const c of g ? cursorAreaCells(this.drawnAreaPattern, h.x, h.y, g.w, g.h) : []) {
       if (frame) this.battleCursorGfx.rect(c.x * CELL_PX, c.y * CELL_PX, CELL_PX, CELL_PX).fill({ texture: frame });
-      else this.battleCursorGfx.rect(c.x * CELL_PX + 4, c.y * CELL_PX + 4, CELL_PX - 8, CELL_PX - 8).stroke({ color: 0x00a500, width: 8 });
+      else this.battleCursorGfx.rect(c.x * CELL_PX + 4, c.y * CELL_PX + 4, CELL_PX - 8, CELL_PX - 8).stroke({ color: 0x00a000, width: 8 });
     }
     // 원작 커서 테두리는 흰색(D-B4, 영상 S_01 154s: 흰 선 + 안쪽 연회색 선).
-    this.battleCursorGfx.rect(h.x * CELL_PX + 1, h.y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: 0xffffff, width: 2 });
+    this.battleCursorGfx.rect(h.x * CELL_PX + 1, h.y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: SCREEN_WHITE, width: 2 });
     this.battleCursorGfx.rect(h.x * CELL_PX + 2.5, h.y * CELL_PX + 2.5, CELL_PX - 5, CELL_PX - 5).stroke({ color: 0xa8a8a8, width: 1 });
   }
 
@@ -2999,7 +2992,7 @@ export class PixiRenderer implements SceneRenderer {
     for (const c of fill) {
       g.rect(c.x * CELL_PX, c.y * CELL_PX, CELL_PX, CELL_PX);
       if (tex) g.fill({ texture: tex });
-      else g.fill({ color: kind === 'move' ? 0x0000c3 : kind === 'aiMove' ? 0x00a500 : 0xff0000, alpha: 0.5 });
+      else g.fill({ color: kind === 'move' ? 0x0000c0 : kind === 'aiMove' ? 0x00a000 : 0xf00000, alpha: 0.5 });
     }
     const fr = this.battleArt.attackFrame();
     for (const c of frames) {
@@ -4753,7 +4746,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 흰 테두리(`0x4358c6`: 칸에 커서 표시 3 → 다시 그리기). 위 띠 칸 정보도 그 칸으로 바뀐다. */
   private drawTutorialCursor(x: number, y: number): void {
     this.battleHover = { x, y };
-    this.battleCursorGfx.clear().rect(x * CELL_PX + 1, y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: 0xffffff, width: 2 });
+    this.battleCursorGfx.clear().rect(x * CELL_PX + 1, y * CELL_PX + 1, CELL_PX - 2, CELL_PX - 2).stroke({ color: SCREEN_WHITE, width: 2 });
     this.refreshBattleInfo();
   }
 
@@ -5004,7 +4997,7 @@ export class PixiRenderer implements SceneRenderer {
     for (const a of view.actors) this.placePerson(a.id, a.x, a.y, a.dir, a.pose);
     this.townLabelLeft = view.labels.left;
     this.townLabelRight = view.labels.right;
-    this.fadeOverlay.alpha = 0;
+    this.setFade(FADE_FULL);
     if (view.bgm >= 0) this.playBgm(view.bgm);
   }
 
@@ -5144,7 +5137,7 @@ export class PixiRenderer implements SceneRenderer {
           for (let x = area.x1; x <= area.x2; x++) {
             g.rect(x * CELL_PX, y * CELL_PX, CELL_PX, CELL_PX);
             if (tex) g.fill({ texture: tex });
-            else g.fill({ color: 0xff0000, alpha: 0.5 });
+            else g.fill({ color: 0xf00000, alpha: 0.5 });
           }
         await sleep(10 * TYPE_MS);
         g.clear();
@@ -5310,7 +5303,7 @@ export class PixiRenderer implements SceneRenderer {
     this.worldLayer.visible = true;
     this.frame.setTownBlank(false);
     // 원작은 팔레트를 어둡게 둔 채 다음 장면이 팔레트를 새로 올린다(Palette_LoadForMap). 여기서는 화면이 이미 비었으니 덮개를 걷는다.
-    this.fadeOverlay.alpha = 0;
+    this.setFade(FADE_FULL);
   }
 
   /** 게임 오버 화면(`0x42e65c`). true = 「한번 더 플레이」 예. */

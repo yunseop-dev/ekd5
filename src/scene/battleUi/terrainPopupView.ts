@@ -1,7 +1,8 @@
 // 빈 칸 커서 지형 팝업(D-B3, Pixi). 내용·자리는 terrainPopup.ts.
 import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
 import { TERRAIN_PIC, TERRAIN_POPUP_H, TERRAIN_POPUP_W, type TerrainPopupContent } from './terrainPopup.js';
-import { drawPopupBg } from './unitPopupView.js';
+import { type RGB, SCREEN_WHITE } from '../../data/gfx.js';
+import { PopupBg } from './unitPopupView.js';
 
 const FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
 
@@ -10,15 +11,16 @@ export interface TerrainPopupArt {
   icon(markOff: number, grey: boolean): Texture | null;
   /** 전투 팔레트 색(0xRRGGBB). */
   color(index: number, fallback: number): number;
+  palette(): readonly RGB[];
 }
 
 export class TerrainPopupView {
   readonly container = new Container();
-  private readonly bg = new Graphics();
+  private readonly bg = new PopupBg();
   private readonly pic = new Sprite();
   private readonly picFrame = new Graphics();
-  private readonly name = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily: FONT, fontSize: 15, stroke: { color: 0x000000, width: 2 } }) });
-  private readonly note = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily: FONT, fontSize: 15, stroke: { color: 0x000000, width: 2 } }) });
+  private readonly name = new Text({ text: '', style: new TextStyle({ fill: SCREEN_WHITE, fontFamily: FONT, fontSize: 15, stroke: { color: 0x000000, width: 2 } }) });
+  private readonly note = new Text({ text: '', style: new TextStyle({ fill: SCREEN_WHITE, fontFamily: FONT, fontSize: 15, stroke: { color: 0x000000, width: 2 } }) });
   private readonly icons = new Container();
   private content: TerrainPopupContent | null = null;
   private readonly art: TerrainPopupArt;
@@ -39,7 +41,7 @@ export class TerrainPopupView {
   /** picture = 커서 칸 맵 그림(48×48). */
   show(c: TerrainPopupContent, picture: Texture | null, x: number, y: number): void {
     this.content = c;
-    drawPopupBg(this.bg.clear(), TERRAIN_POPUP_W, TERRAIN_POPUP_H);
+    this.bg.draw(TERRAIN_POPUP_W, TERRAIN_POPUP_H, this.art.palette());
     this.pic.texture = picture ?? this.pic.texture;
     this.pic.visible = !!picture;
     this.pic.position.set(TERRAIN_PIC.x, TERRAIN_PIC.y);

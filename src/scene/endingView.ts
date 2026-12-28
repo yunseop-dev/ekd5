@@ -1,14 +1,15 @@
 // 엔딩 스태프롤 화면 그리기(자리·순서는 endingPlan.ts). pixiRenderer.showEnding 이 원작 순서대로 부른다.
-import { BufferImageSource, CanvasSource, Container, Sprite, TextStyle, Texture } from 'pixi.js';
-import type { RGB } from '../data/gfx.js';
+import { CanvasSource, Container, Sprite, TextStyle, Texture } from 'pixi.js';
+import { greyRgba } from '../data/fxBlend.js';
+import { type RGB, toRGBA } from '../data/gfx.js';
 import { HybridText, type FontData } from './bitmapFont.js';
+import { VANISH_LEVELS, dissolve, rgbaTexture } from './dissolve.js';
 import { BIG_FONT } from './mapOverlay.js';
 import {
   BIG_TEXT_COLOR,
   type BigText,
   type EndingPerson,
   ENDING_WAIT,
-  FACE_DISSOLVE_STEPS,
   FACE_SLIDE_X,
   FACE_Y,
   type FaceLook,
@@ -52,16 +53,11 @@ function bigTextSprite(t: BigText, pal: RGB[]): Sprite {
   return Object.assign(new Sprite(new Texture({ source: new CanvasSource({ resource: canvas }) })), { x: t.x, y: t.y });
 }
 
-/** 64×80 얼굴. grey = 성분 평균(`0x432e2a`), secret = 색 0x1f 한 가지(`0x4341bd`). */
+/** 64×80 얼굴. grey = 회색(`0x432e2a`), secret = 색 0x1f 한 가지(`0x4341bd`). */
 function faceSprite(indexed: Uint8Array, pal: RGB[], look: FaceLook): Sprite {
-  const out = new Uint8Array(64 * 80 * 4);
-  for (let i = 0; i < 64 * 80; i++) {
-    const idx = look === 'secret' ? SECRET_FACE_COLOR : (indexed[i] ?? 0);
-    let [r, g, b] = pal[idx] ?? [0, 0, 0];
-    if (look === 'grey') r = g = b = Math.floor(((r >> 4) + (g >> 4) + (b >> 4)) / 3) * 17;
-    out.set([r, g, b, 255], i * 4);
-  }
-  return new Sprite(new Texture({ source: new BufferImageSource({ resource: out, width: 64, height: 80, scaleMode: 'nearest' }) }));
+  const px = toRGBA(look === 'secret' ? new Uint8Array(64 * 80).fill(SECRET_FACE_COLOR) : indexed.subarray(0, 64 * 80), pal);
+  const rgba = new Uint8Array(px.buffer, px.byteOffset, px.byteLength);
+  return new Sprite(rgbaTexture(look === 'grey' ? greyRgba(rgba, pal) : rgba, 64, 80));
 }
 
 export class EndingView {
@@ -117,10 +113,9 @@ export class EndingView {
     for (const t of card.records) texts.addChild(this.small(t));
     await this.sleep(ENDING_WAIT.record);
     texts.destroy({ children: true });
-    for (let i = 0; i < FACE_DISSOLVE_STEPS; i++) {
-      if (sprite) sprite.alpha = 1 - i / FACE_DISSOLVE_STEPS;
-      await this.sleep(TICK_MS);
-    }
+    const tick = (): Promise<void> => this.sleep(TICK_MS);
+    if (sprite) await dissolve(sprite, this.pal, VANISH_LEVELS, tick);
+    else for (let i = 0; i < VANISH_LEVELS.length; i++) await tick();
     if (sprite) sprite.visible = false;
   }
 }

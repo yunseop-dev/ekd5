@@ -2,7 +2,20 @@
 // 그대로 돌려 얻은 결과다. 입력은 모두 합성 값(게임 데이터 아님).
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { colorCube, encodeFxStep, fxIsPlainCopy, mixFxPixel, palette4 } from '../../src/data/fxBlend.js';
+import {
+  brightenRgba,
+  colorCube,
+  dimRgba,
+  encodeBlend,
+  encodeFxStep,
+  fadeLevel,
+  fxIsPlainCopy,
+  greyRgba,
+  mixFxPixel,
+  palette4,
+  screenColors,
+} from '../../src/data/fxBlend.js';
+import type { RGB } from '../../src/data/gfx.js';
 import type { FxAnim, FxStep } from '../../src/data/meff.js';
 
 const p4 = Uint8Array.from({ length: 768 }, (_, n) => {
@@ -65,5 +78,50 @@ describe('효과 혼합 = 원작 기계어 결과', () => {
 
   it('팔레트는 B·R·G 순서의 위 4비트(`0x420754`)', () => {
     expect([...palette4([[0x1f, 0x2f, 0x3f]]).subarray(0, 3)]).toEqual([3, 1, 2]);
+  });
+});
+
+describe('화면 팔레트 그림에 거는 셈 = 원작 기계어 결과', () => {
+  const pal: RGB[] = Array.from({ length: 256 }, (_, i) => [p4[i * 3 + 1]! << 4, p4[i * 3 + 2]! << 4, p4[i * 3]! << 4]);
+  const rgbaOf = (idx: ArrayLike<number>): Uint8Array => {
+    const out = new Uint8Array(idx.length * 4);
+    for (let i = 0; i < idx.length; i++) if (idx[i] !== 0) out.set([...pal[idx[i]!]!, 255], i * 4);
+    return out;
+  };
+  const all = rgbaOf(Uint8Array.from({ length: 256 }, (_, i) => i));
+
+  it('밝히기 `0x432970`·어둡게 `0x432a30`: n 0~15 전부', () => {
+    const n = [...Array(16).keys()];
+    expect(sha(n.map((k) => brightenRgba(all, k, pal)))).toBe('b77010de6f4ef026fc9d685e1ca7e496ec29170fa343a151b6ebb1fb09e444a5');
+    expect(sha(n.map((k) => dimRgba(all, k, pal)))).toBe('da231f2becba61fd3ce1a68f75cd3483cc06d5a41417254023cfd49e2eaa516d');
+  });
+
+  it('회색 `0x432e2a`', () => {
+    expect(sha([greyRgba(all, pal)])).toBe('6e37a693ea1b6384b83c428ed6026b234cb8e5d46fdb07f8f129e71e18a1874f');
+  });
+
+  it('퇴장 때 하얗게(`0x443fd1`): 같은 그림에 i/2 + 1 을 16번 거듭', () => {
+    let cur = all;
+    const parts = Array.from({ length: 16 }, (_, i) => (cur = brightenRgba(cur, (i >> 1) + 1, pal)));
+    expect(sha(parts)).toBe('3f65bbe9baa4462776c916d4f20ddfe5565566044cbea1ffedfaf1bdab0b9d2b');
+  });
+
+  it('배경으로 사라지기 `0x43230a(b2 0~16, b3 0)`·고른 출진 장수(b2 11, b3 6)', () => {
+    const back = Uint8Array.from({ length: 256 }, (_, i) => (i * 37 + 5) & 255 || 1);
+    const step = (b2: number, b3: number): Uint8Array => {
+      const enc = encodeBlend(all, b2, b3);
+      return rgbaOf(back.map((b, i) => mixFxPixel(enc.subarray(i * 4, i * 4 + 4), b, p4, cube)));
+    };
+    const parts = [...Array(17).keys()].map((k) => step(k, 0));
+    expect(sha([...parts, step(11, 6)])).toBe('ef7db3f4e60c367807df1805300033e41cb2e7f7ba35ee2d773adae17292a3f2');
+  });
+
+  it('팔레트마다 표를 한 번만 만든다', () => {
+    expect(screenColors(pal)).toBe(screenColors(pal));
+  });
+
+  it('화면 페이드(`0x4207e1`·`0x4209b5`): 4비트 성분 × 단계 / 10 을 버림', () => {
+    expect([10, 9, 5, 1, 0].map((s) => fadeLevel(0xf0, s))).toEqual([0xf0, 0xd0, 0x70, 0x10, 0]);
+    expect(fadeLevel(0x90, 1)).toBe(0);
   });
 });
