@@ -63,8 +63,8 @@ describe('townDialogWindowY — 영상의 9가지 사례(R_02, 배경 좌표 + �
 
 describe('stripBannerLayout — `0x431a4d`', () => {
   it('영상 1126 s 레벨업(224px, 전투) · 1236 s 아이템 획득(256px)', () => {
-    expect(stripBannerLayout('조홍은 레벨 4가 되었다!', true)).toEqual({ x: 208, y: 144, w: 224, h: 48, textX: 16, textY: 16 });
-    expect(stripBannerLayout('고정도를 손에 넣었습니다!', true)).toEqual({ x: 192, y: 144, w: 256, h: 48, textX: 24, textY: 16 });
+    expect(stripBannerLayout('조홍은 레벨 4가 되었다!', true)).toEqual({ x: 200, y: 144, w: 224, h: 48, textX: 16, textY: 16 });
+    expect(stripBannerLayout('고정도를 손에 넣었습니다!', true)).toEqual({ x: 184, y: 144, w: 256, h: 48, textX: 24, textY: 16 });
     expect(stripBannerLayout('고정도를 손에 넣었습니다!', false).y).toBe(160);
   });
 });

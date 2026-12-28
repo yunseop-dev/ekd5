@@ -11,8 +11,10 @@ export interface MapOverlayHooks {
   sleep(ms: number): Promise<void>;
   clickSeq(): number;
   palette(): RGB[];
-  /** 맵 뷰 사각형(캔버스 좌표). */
-  view(): { x: number; y: number; w: number; h: number };
+  /** 맵 뷰 사각형(캔버스 좌표) — 체크무늬가 덮는 곳. */
+  view(): TextRect;
+  /** 본 창 클라이언트(툴바 포함, 캔버스 좌표) — 글자·전리품 띠 자리의 기준(GetClientRect `0x48f2f8`). */
+  client(): TextRect;
   /** 개발용 시간 배율(빨리 감기). 1 = 원작 시간. sleep 은 이미 배율을 반영한다고 보고, 시계로 재는 대기에만 쓴다. */
   timeScale?(): number;
   /** 전리품 띠(256×48, 왼쪽 위 = (0,0)) 그림. 없거나 null 이면 그 띠는 건너뛴다(victoryScreen.ts). */
@@ -39,8 +41,8 @@ function checkerTexture(rgb: number): Texture {
 }
 
 /** 글자 사각형(캔버스 좌표). 기본값은 turnBanner.ts 의 원래 가정(0,0)-(CLIENT_W,CLIENT_H) — 화면 전체를 쓰는
- * 장 화면(battleTitleCard.ts)·전투 타이틀 카드는 이 기본값을 그대로 쓴다. 전투 맵 위 연출(MapOverlay)은 실제 맵 뷰
- * 사각형(hooks.view())을 넘겨 그 사각형 기준으로 그린다 — HUD 틀이 맵 뷰를 옮기거나 줄여도 글자가 같이 따라간다. */
+ * 장 화면(battleTitleCard.ts)·전투 타이틀 카드는 이 기본값을 그대로 쓴다. 전투 맵 위 연출(MapOverlay)은 전투 창 클라이언트
+ * (hooks.client(), 624×440)를 넘긴다 — 맵 뷰가 아니다: 원작 영상에서 「작전 종료」·「아군 차례」 가운데는 y 220(맵 가운데 248 이 아님). */
 export interface TextRect {
   x: number;
   y: number;
@@ -151,7 +153,7 @@ export class MapOverlay {
             await this.tint(st.color, st.sweep);
             break;
           case 'text':
-            this.textLayer.addChild(shadowText(st.item, this.hooks.palette(), this.hooks.view()));
+            this.textLayer.addChild(shadowText(st.item, this.hooks.palette(), this.hooks.client()));
             break;
           case 'wait':
             await this.hooks.sleep(st.ms);
@@ -171,7 +173,7 @@ export class MapOverlay {
           case 'lootStrip': {
             const strip = await this.hooks.lootStrip?.(st.name);
             if (strip) {
-              const v = this.hooks.view();
+              const v = this.hooks.client();
               strip.position.set(v.x + st.x, v.y + st.y);
               this.textLayer.addChild(strip);
             }

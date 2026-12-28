@@ -7,7 +7,7 @@ import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../sr
 import { POPUP_H, POPUP_W, popupPosition } from '../../src/scene/battleUi/unitPopup.js';
 import type { Item } from '../../src/data/master.js';
 
-const view = { x: 0, y: 56, w: 640, h: 400 };
+const view = { x: 0, y: 56, w: 624, h: 384 };
 
 describe('rangeTint (0x453d9d 체크 무늬)', () => {
   it('(x%2 == y%2) 점만 색, 나머지 투명', () => {

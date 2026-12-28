@@ -4,7 +4,7 @@
 //  2) 글자는 굴림체 Bold(`0x420f64`, 높이 h·폭 h/2)를 (+2,+2) 그림자색 2 → (+1,+1) 그림자색 1 → 흰색(0x12) 순서로 찍는다
 //     (`0x4212a8`). h 는 뷰 폭 < 720 이면 48(조건 창은 32), 아니면 64.
 //  3) 글자 사각형 = 주 창 클라이언트(GetClientRect `0x4c11e0`). 가운데 정렬(DT_CENTER|DT_VCENTER) 줄은 그 세로 가운데에 놓인다.
-//     웹 캔버스에서 클라이언트 = (0, 0)–(640, 440) 으로 보면 영상과 맞는다(아래 CLIENT_*).
+//     마을·타이틀은 (0, 0)–(640, 440)(아래 CLIENT_*), 전투는 (0, 0)–(624, 440)(battleView.ts BATTLE_CLIENT_*).
 // 영상 근거(s00-original.mp4): 249 s 「아군 차례 / 제 1턴」(붉은 갈색), 279.3 s 「적군 차례」(남보라), 693 s 「작전개시」(어둡게),
 // 493 s 승리조건, 1051 s 「작전 종료 / 보상금 1000」.
 
@@ -37,7 +37,7 @@ export type OverlayStep =
   | { kind: 'restore'; sweep: SweepDir }
   /** 글자만 지운다(색조는 남김) — 전리품 화면이 「작전 종료 / 보상금」 글자를 걷을 때(`0x44d09c`). */
   | { kind: 'clearText' }
-  /** 전리품 띠 한 줄(victoryScreen.ts lootStripPos, x·y 는 맵 뷰 기준). 그리기는 MapOverlayHooks.lootStrip. */
+  /** 전리품 띠 한 줄(victoryScreen.ts lootStripPos, x·y 는 전투 창 클라이언트 기준). 그리기는 MapOverlayHooks.lootStrip. */
   | { kind: 'lootStrip'; name: string; x: number; y: number };
 
 /** 뷰 폭에 따른 큰 글자 높이(`0x44cd6c`: 열 수 × 48 ≥ 0x2d0 이면 64, 아니면 48). */

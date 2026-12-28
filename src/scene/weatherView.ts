@@ -1,20 +1,21 @@
-// 전투 날씨 그림(WEATHER.E5)과 목표 지역(0x5b) 표시. 근거: ekd5-battle-notes-map.md 9장.
+// 전투 날씨 그림(WEATHER.E5). 근거: ekd5-battle-notes-map.md 9장.
 // - WEATHER.E5: Ls12 5 엔트리(날씨 종류 0 맑음·1 흐림·2 비·3 큰비·4 눈) × 43,200B = 4 프레임 × 216×50(0x2a30) 8bpp [확인:
 //   그리기 `0x44c46d` 가 프레임 = (+0x18) 을 0x2a30 배 해서 blit(0, 0, [0x48f880]=216, [0x48f884]=50), 프레임 = (+0x18 + 1) & 3].
 //   팔레트는 전역 0~173번(PMPALET 0)으로 그려도 그림이 바르게 나온다[확인: 렌더 대조].
-// - 원작 그림 위치는 날씨 창(창 원점 (0,0))이다. 창이 화면 어디에 붙는지는 미확인 — 여기서는 위 띠 오른쪽(턴 종료 버튼 왼쪽)에 둔다.
+// - 프레임은 타이머 0x3e7(500 ms, `0x4777bf`·`0x44c31d`)의 WM_TIMER 마다 하나씩(`0x477305` → `0x44be1f` → `0x44c46d`) [확인].
+// - 날씨 종류가 바뀌면(`0x44c102`): 타이머 멈춤 → 지금 그림 위에 MEFF.E5[종류+0x34] 를 창 가운데 (108, 25) 로 재생(`0x4021bc`, 새 날씨가
+//   투명 → 불투명으로 나타난다) → 새 그림 읽기(`0x44c061`) → 타이머 다시. 프레임 번호는 이어 간다(0 으로 되돌리는 것은 전투 시작 `0x44c567` 뿐).
 import { Container, Graphics, Sprite, Text, TextStyle, Texture, BufferImageSource } from 'pixi.js';
 import { toRGBA, type RGB } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
 import { weatherName } from '../battle/weather.js';
-import type { TargetArea } from '../vm/battleMiscOps.js';
 
 export const WEATHER_W = 216;
 export const WEATHER_H = 50;
 export const WEATHER_FRAMES = 4;
 const FRAME_BYTES = WEATHER_W * WEATHER_H; // 0x2a30
-/** 프레임 넘김 간격. 원작 주기(0x44c46d 호출 빈도)는 미확인 — 4틱(200 ms)으로 둔다[추정]. */
-const FRAME_MS = 200;
+/** 프레임 넘김 간격(SetTimer 0x3e7 의 500 ms). */
+export const WEATHER_FRAME_MS = 500;
 
 /** WEATHER.E5 엔트리 하나(43,200B)에서 frame 번째 216×50 인덱스 그림. */
 export function weatherFrame(entry: Uint8Array, frame: number): Uint8Array {
@@ -24,8 +25,8 @@ export function weatherFrame(entry: Uint8Array, frame: number): Uint8Array {
 
 export class WeatherView {
   readonly container = new Container();
-  /** 목표 지역(맵 좌표 레이어에 붙인다). */
-  readonly areaGfx = new Graphics();
+  /** 날씨가 바뀔 때의 MEFF 를 그리는 자리(그림 바로 위). */
+  readonly fxLayer = new Container();
   private readonly sprite = new Sprite();
   private readonly frameGfx = new Graphics();
   private readonly label = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontSize: 12, stroke: { color: 0x000000, width: 3 } }) });
@@ -33,11 +34,12 @@ export class WeatherView {
   private kind = -1;
   private frame = 0;
   private acc = 0;
+  private paused = false;
 
   constructor() {
     this.frameGfx.rect(-1, -1, WEATHER_W + 2, WEATHER_H + 2).stroke({ color: 0xffe08a, width: 1 });
     this.label.position.set(4, 2);
-    this.container.addChild(this.sprite, this.frameGfx, this.label);
+    this.container.addChild(this.sprite, this.fxLayer, this.frameGfx, this.label);
   }
 
   /** WEATHER.E5 원본 바이트와 팔레트로 20장(5종류 × 4프레임) 텍스처를 만든다. */
@@ -76,21 +78,40 @@ export class WeatherView {
     return this.textures.length > 0;
   }
 
-  /** 날씨 종류를 정한다(바뀌면 프레임 0부터 — `0x44c567` 이 +0x18 = 0 으로 둔다). */
-  setKind(kind: number): void {
-    if (kind === this.kind) return;
-    this.kind = kind;
+  /** 전투를 시작할 때의 날씨(프레임 0부터 — `0x44c567` 이 +0x18 = 0 으로 둔다). */
+  start(kind: number): void {
     this.frame = 0;
+    this.show(kind);
+  }
+
+  /** 전투 중 날씨가 바뀐 뒤의 그림(프레임 번호는 이어 간다). */
+  show(kind: number): void {
+    this.kind = kind;
     this.acc = 0;
     this.label.text = weatherName(kind);
     this.applyTexture();
   }
 
+  /** 날씨 바뀜 연출(`0x44c102`): 지금 그림을 멈춘 채 play(MEFF 재생)를 기다렸다가 새 그림으로 바꾼다. */
+  async change(kind: number, play: (layer: Container) => Promise<void>): Promise<void> {
+    this.paused = true;
+    try {
+      await play(this.fxLayer);
+    } finally {
+      this.paused = false;
+      this.show(kind);
+    }
+  }
+
+  get state(): { kind: number; frame: number; changing: boolean } {
+    return { kind: this.kind, frame: this.frame, changing: this.paused };
+  }
+
   tick(deltaMs: number): void {
-    if (this.kind < 0) return;
+    if (this.kind < 0 || this.paused) return;
     this.acc += deltaMs;
-    if (this.acc < FRAME_MS) return;
-    this.acc %= FRAME_MS;
+    if (this.acc < WEATHER_FRAME_MS) return;
+    this.acc %= WEATHER_FRAME_MS;
     this.frame = (this.frame + 1) & 3;
     this.applyTexture();
   }
@@ -98,18 +119,5 @@ export class WeatherView {
   private applyTexture(): void {
     const t = this.textures[this.kind]?.[this.frame];
     this.sprite.texture = t ?? Texture.EMPTY;
-  }
-
-  /** 목표 지역을 칸 단위로 그린다(깜빡임은 호출부의 tick 으로). area = null 이면 지운다. */
-  drawArea(area: TargetArea | null, cellPx: number, tick: number): void {
-    this.areaGfx.clear();
-    if (!area) return;
-    // 추정: 원작 `0x45c0c7` 는 사각형 테두리 칸을 깜빡이며 칠한다 — 여기서는 노란 반투명 칸 + 테두리로 근사.
-    const on = (tick & 1) === 0;
-    const x = area.x1 * cellPx;
-    const y = area.y1 * cellPx;
-    const w = (area.x2 - area.x1 + 1) * cellPx;
-    const h = (area.y2 - area.y1 + 1) * cellPx;
-    this.areaGfx.rect(x, y, w, h).fill({ color: 0xffe08a, alpha: on ? 0.28 : 0.12 }).stroke({ color: 0xffe08a, width: 2, alpha: 0.9 });
   }
 }

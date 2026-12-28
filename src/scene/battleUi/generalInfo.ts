@@ -7,7 +7,7 @@ import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, typ
 import { attackCells } from '../../battle/attackRange.js';
 import { computeCombatStats } from '../../battle/combatStats.js';
 import { buildEquipment, equipEffectValue } from '../../battle/items.js';
-import type { Tactic } from '../../data/master.js';
+import type { Item, Tactic } from '../../data/master.js';
 import type { BattleSession } from '../../battle/session.js';
 import { AILMENT_NAMES, type BattleUnit } from '../../battle/types.js';
 import { CLASS_NAMES, personSheet, toEquipState } from '../../town/personSheet.js';
@@ -67,13 +67,21 @@ function tacticRows(tactics: readonly Tactic[], classId: number, level: number):
   return tactics.filter((t) => (t.learnLevel[classId] ?? 0) > 0 && (t.learnLevel[classId] ?? 0) <= level).map((t) => ({ id: tactics.indexOf(t), name: t.name, effect: tacticEffectName(t.effectType), mp: t.mpCost }));
 }
 
+/**
+ * 장비 탭의 효과 칸(1401·1400·1402, 87×8 DU 한 줄): `0x463fe5` 는 「공격력 +80」(`0x498f08` 「%s +%u」)처럼 능력치만 적고 특수 효과
+ * 이름은 넣지 않는다(`0x479188`·`0x47933a`). 특수 효과는 그림을 눌러 여는 아이템 정보에서 본다. 보조구는 효능 이름 한 줄(`0x463ed3`).
+ */
+export function tabEffectLine(item: Item, level: number): string[] {
+  return equipEffectLines(item, level).slice(0, 1);
+}
+
 /** 전투 밖의 동료(장수 일람 → 장수 정보 `0x47cfea` → `0x47b99b`). slot 자리에는 장수 번호를 넣는다. HP·MP 는 최대값. */
 export function partyInfoData(state: GameState, personId: number): GeneralInfoData {
   const s = personSheet(state, personId);
   const eq = state.currentEquip(personId);
   const slot = (title: string, id: number, level: number, exp: number) => {
     const item = state.items[id];
-    return { title, itemId: item ? id : null, name: item ? item.name : '없음', level, exp, effects: item ? equipEffectLines(item, level) : [] };
+    return { title, itemId: item ? id : null, name: item ? item.name : '없음', level, exp, effects: item ? tabEffectLine(item, level) : [] };
   };
   const attr = (id: number): string => (state.items[id] ? itemAttrName(state.items[id]!) : '--');
   const cls = state.classes[s.classId];
@@ -112,7 +120,7 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
   const eq = unit.equip;
   const slot = (title: string, id: number | null, level: number, exp: number) => {
     const item = id !== null ? items[id] : undefined;
-    return { title, itemId: id, name: item ? item.name : '없음', level, exp, effects: item ? equipEffectLines(item, level) : [] };
+    return { title, itemId: id, name: item ? item.name : '없음', level, exp, effects: item ? tabEffectLine(item, level) : [] };
   };
   const tactics = tacticRows(session.getTactics(), unit.classId, unit.level);
   const person = state.persons[unit.personId];

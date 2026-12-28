@@ -6,6 +6,7 @@
 // 띠 바탕은 Win32 버튼 면 색(C0C0C0). 전투 전 이벤트 동안은 라벨·날씨가 비어 있다(D17, 영상 162~246s) — setBattleReady(false).
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
 import { type CmdId, GAUGE_W, gaugeSplit, toolbarLayout, turnBarWidth, turnLabelText, type ToolbarRect } from './commands.js';
+import { BATTLE_CLIENT_W } from '../battleView.js';
 
 export const TOWN_BAND_H = 40;
 export const BATTLE_BAND_H = 56;
@@ -43,12 +44,15 @@ export function drawSunkenCell(g: Graphics, x: number, y: number, w: number, h: 
   g.moveTo(x + w - 1, y).lineTo(x + w - 1, y + h - 1).lineTo(x, y + h - 1).stroke({ color: LIGHT, width: 1, alignment: 0 });
 }
 
+/** 날씨 그림 왼쪽 x: 전투 창(폭 624) 오른쪽 끝에서 2px 안쪽(양평관 영상 실측 406~622). */
+const BATTLE_WEATHER_X = BATTLE_CLIENT_W - 216 - 2;
+
 /** 전투 띠가 비어 있을 때 보이는 칸: 전투 이름·턴 라벨 자리 + 날씨 그림 자리(216×50, 오른쪽 위) [근사: 영상 1686 s]. */
 export function battleEmptyCells(): { x: number; y: number; w: number; h: number }[] {
   return [
     { x: 33, y: 35, w: 160, h: 18 },
     { x: 240, y: 35, w: 128, h: 18 },
-    { x: 640 - 216 - 2, y: 2, w: 216, h: 50 },
+    { x: BATTLE_WEATHER_X, y: 2, w: 216, h: 50 },
   ];
 }
 
@@ -112,7 +116,7 @@ export class FrameView {
 
   attachWeather(c: Container): void {
     this.weather = c;
-    c.position.set(640 - 216 - 2, 2);
+    c.position.set(BATTLE_WEATHER_X, 2);
     this.battleStrip.addChild(c);
     c.visible = this.battleReady;
   }

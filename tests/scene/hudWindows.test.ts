@@ -12,6 +12,7 @@ import { type ItemRow, LIST_COLUMNS, itemRowCompare, ownedEquipRows, ownedToolRo
 import { stretchColumns } from '../../src/town/listSort.js';
 import { battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../src/town/generalList.js';
 import { setup } from '../battle/resultSetup.js';
+import { tabEffectLine } from '../../src/scene/battleUi/generalInfo.js';
 import { equipEffectLines } from '../../src/scene/town/personPanel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
@@ -142,6 +143,11 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
     expect(equipEffectLines(master!.items[23]!, 1)).toEqual(['공격력 +16', '공격 방어 보조']);
     expect(equipEffectLines(master!.items[38]!, 1)).toEqual(['방어력 +10']);
     expect(equipEffectLines(master!.items[76]!, 1)[0]).toContain('매턴 상태 회복');
+  });
+
+  it('장수 정보의 장비 탭은 효과 칸이 한 줄: 특수 효과 이름을 붙이지 않는다(`0x463fe5`)', () => {
+    expect(tabEffectLine(master!.items[23]!, 1)).toEqual(['공격력 +16']);
+    expect(tabEffectLine(master!.items[76]!, 1)).toEqual(equipEffectLines(master!.items[76]!, 1));
   });
 });
 

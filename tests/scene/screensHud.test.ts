@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BATTLE_TITLE_MS } from '../../src/scene/battleTitleCard.js';
 import { DUEL_PATTERN_OFFSET } from '../../src/scene/duelView.js';
-import { TOWN_CLIENT_H, visibleCanvasHeight } from '../../src/scene/hud/canvasClip.js';
+import { visibleCanvasSize } from '../../src/scene/hud/canvasClip.js';
 import { battleEmptyCells } from '../../src/scene/hud/frameView.js';
 import { LOOT_TILE_OFFSET } from '../../src/scene/hud/lootStrip.js';
 import { SETTINGS_WINDOW_POS } from '../../src/scene/hud/windows.js';
@@ -12,7 +12,7 @@ import { DATA_DIR, hasDataDir } from '../helpers.js';
 
 describe('C11 전리품 화면(`0x44d09c`)', () => {
   it('보상금 클릭 대기 뒤 글자를 걷고 「전리품」 제목 → 띠 → 대기 → 체크 걷기', () => {
-    const p = victoryPlan(1100, ['가죽투구'], false, 640, 400);
+    const p = victoryPlan(1100, ['가죽투구'], false, 624, 440);
     const kinds = p.map((s) => s.kind);
     const iClear = kinds.indexOf('clearText');
     expect(iClear).toBeGreaterThan(kinds.indexOf('waitClick'));
@@ -26,19 +26,19 @@ describe('C11 전리품 화면(`0x44d09c`)', () => {
   });
 
   it('전리품이 없으면 전리품 화면도 없다', () => {
-    const p = victoryPlan(800, [], false, 640, 400);
+    const p = victoryPlan(800, [], false, 624, 440);
     expect(p.some((s) => s.kind === 'clearText' || s.kind === 'lootStrip')).toBe(false);
-    expect(lootPlan([], 640, 400)).toEqual([]);
+    expect(lootPlan([], 624, 440)).toEqual([]);
   });
 
   it('띠: 256×48, 가로 가운데, 0x60 간격, 3개 미만이면 0x60 아래에서 시작', () => {
     expect([LOOT_STRIP_W, LOOT_STRIP_H]).toEqual([256, 48]);
-    const one = lootStripPos(0, 1, 640, 400);
-    expect(one.x).toBe(192);
-    const three = [0, 1, 2].map((i) => lootStripPos(i, 3, 640, 400));
+    const one = lootStripPos(0, 1, 624, 440);
+    expect(one).toEqual({ x: 184, y: 268 }); // 검각 영상(2개)의 첫 띠 위 ≈ 268
+    const three = [0, 1, 2].map((i) => lootStripPos(i, 3, 624, 440));
     expect(three[0]!.y).toBe(one.y - 0x60);
     expect(three[2]!.y - three[1]!.y).toBe(0x60);
-    expect(three[2]!.y + LOOT_STRIP_H).toBeLessThanOrEqual(400);
+    expect(three[2]!.y + LOOT_STRIP_H).toBeLessThanOrEqual(440);
   });
 });
 
@@ -46,7 +46,7 @@ describe('C03 전투 전 빈 띠 칸', () => {
   it('전투 이름·턴 라벨 자리 + 날씨 자리(216×50)', () => {
     const cells = battleEmptyCells();
     expect(cells).toHaveLength(3);
-    expect(cells[2]).toEqual({ x: 422, y: 2, w: 216, h: 50 });
+    expect(cells[2]).toEqual({ x: 406, y: 2, w: 216, h: 50 });
   });
 });
 
@@ -65,13 +65,13 @@ describe('B05 환경설정 창 위치', () => {
 });
 
 describe('D-T4 창 아래 자르기', () => {
-  it('마을은 440, 전투는 456(맵 끝 — 안내 줄 없음), 아래로 넘치는 창이 있으면 그 끝까지', () => {
-    expect(visibleCanvasHeight(false, [])).toBe(TOWN_CLIENT_H);
-    expect(visibleCanvasHeight(true, [])).toBe(456);
-    expect(visibleCanvasHeight(true, [470])).toBe(470); // 행동 메뉴가 창 밖으로 넘친 때
-    expect(visibleCanvasHeight(false, [300])).toBe(440);
-    expect(visibleCanvasHeight(false, [479.2])).toBe(480);
-    expect(visibleCanvasHeight(false, [600])).toBe(480);
+  it('마을 640×440, 타이틀 640×456, 전투 624×440(`0x47dce7`), 밖으로 넘치는 창이 있으면 그 끝까지', () => {
+    expect(visibleCanvasSize('town', [])).toEqual({ w: 640, h: 440 });
+    expect(visibleCanvasSize('title', [])).toEqual({ w: 640, h: 456 });
+    expect(visibleCanvasSize('battle', [])).toEqual({ w: 624, h: 440 });
+    expect(visibleCanvasSize('battle', [{ right: 300, bottom: 470 }])).toEqual({ w: 624, h: 470 }); // 행동 메뉴가 창 밖으로 넘친 때
+    expect(visibleCanvasSize('battle', [{ right: 631.5, bottom: 300 }])).toEqual({ w: 632, h: 440 });
+    expect(visibleCanvasSize('town', [{ right: 700, bottom: 600 }])).toEqual({ w: 640, h: 480 });
   });
 });
 

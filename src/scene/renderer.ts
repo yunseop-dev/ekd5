@@ -44,7 +44,7 @@ export interface TacticHit {
 /**
  * 책략 연출 중 renderer 고유 단계(src/vm/tacticFx.ts presentTactic, map 노트 10절).
  * - casterPose: 시전자를 지금 방향의 ATK 첫 장(64×64, 칸 −8,−8)으로(효과음은 presentTactic 이 따로 낸다)
- * - caption: 책략 이름 자막(전투 화면 가운데 위, `0x431c4c`). minMs 이상 보이고, 클릭하면 그 뒤 바로 닫힌다
+ * - caption: 책략 이름 자막(양피지 띠 `0x431a4d`, (W/2, H/2 − 48)). 1초 또는 클릭으로 닫히고, 클릭해도 minMs 는 채우고 넘어간다
  * - restore: 그 유닛들을 평소 모습으로(덮어쓴 자세를 지운다)
  * - summonViewCenter: 읽어 둔 MCALL 을 맵 화면 가운데에서 재생(현무·백호 66·67)
  * - meff: MEFF[id] 를 화면에 보이는 대상 칸마다 동시에 재생하고, 표시 1 단계에서 hits 의 자세·숫자를 보인다(끝나도 남는다)
@@ -261,12 +261,15 @@ export interface SceneRenderer {
   /** 유닛 강조 켜기/끄기(0x5c 깜빡임, slot null = 끄기). */
   battleHighlight(slot: number | null): void;
   /**
-   * 날씨 종류가 바뀌었다(턴 시작 자연 변화 0x44c102 또는 날씨 책략, battle/weather.ts). 원작은 MEFF.E5[종류+0x34] 연출 뒤
-   * 날씨 그림(WEATHER.E5)을 다시 그린다. 모델(session.setup.weatherStage)은 이미 바뀌었다. 선택 구현.
+   * 날씨 종류가 바뀌었다(턴 시작 자연 변화 0x44c102 또는 날씨 책략, battle/weather.ts). 날씨 창에 MEFF.E5[종류+0x34] 를 보인 뒤
+   * 날씨 그림(WEATHER.E5)을 바꾼다. 모델(session.setup.weatherStage)은 이미 바뀌었다. 선택 구현.
    */
   battleWeatherChanged?(change: WeatherChange): Promise<void>;
-  /** 목표 지역 표시(0x5b SHOW_TARGET_AREA)/지우기(0x6a, area=null). 모델은 session.targetArea(battleMiscOps.ts). 선택 구현. */
-  battleTargetArea?(area: TargetArea | null): void;
+  /**
+   * 목표 지역 보이기(0x5b SHOW_TARGET_AREA, `0x45c0c7`): 화면을 옮기고 빨간 체크무늬를 세 번 깜빡인 뒤 끝난다(화면에 남지 않는다).
+   * 모델은 battleMiscOps.ts targetAreaOf. 선택 구현.
+   */
+  battleTargetArea?(area: TargetArea): Promise<void>;
   /** 전투 시작 배너(0x5a BATTLE_START_BANNER, `0x44db19`). 글자는 늘 「작전개시」(문자열 `0x498a04`, turnBanner.ts
    * BATTLE_START_TEXT — 영상 693 s). 전투 이름은 이 배너가 아니라 battleTitleCard 에 나온다. 선택 구현. */
   battleStartBanner?(text?: string): Promise<void>;

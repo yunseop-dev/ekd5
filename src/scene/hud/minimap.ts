@@ -25,7 +25,7 @@ export function minimapSize(gridW: number, gridH: number): { w: number; h: numbe
 
 /**
  * 지금 보이는 맵 영역(축소 좌표). 원작 `0x44c7ab`~`0x44c851`: 왼쪽 위 = 스크롤 × 6 / 48(idiv, 버림), 오른쪽·아래(포함) = 왼쪽 위 +
- * 뷰 너비·높이 × 6 / 48 − 1 — 곧 w·h 는 뷰 640×400 의 1/8 인 80×50(오른쪽 끝 = x + w − 1).
+ * 뷰 너비·높이 × 6 / 48 − 1 — 곧 w·h 는 뷰 624×384 의 1/8 인 78×48(오른쪽 끝 = x + w − 1).
  */
 export function minimapViewport(scroll: { x: number; y: number }): { x: number; y: number; w: number; h: number } {
   return { x: Math.floor(scroll.x / MINIMAP_SCALE), y: Math.floor(scroll.y / MINIMAP_SCALE), w: BATTLE_VIEW_W / MINIMAP_SCALE, h: BATTLE_VIEW_H / MINIMAP_SCALE };
@@ -61,7 +61,7 @@ const VIEW_TOP_IN_CLIENT = 0x38;
 /**
  * 처음 뜨는 자리(전투 시작 `0x4510e1` → `0x44c9cf`): ClientToScreen(본 창, (뷰 너비 +0x14, 0)) 을 왼쪽 위로 하고, 창 오른쪽 끝이
  * 작업 영역(SPI_GETWORKAREA) 오른쪽을 넘으면 그만큼 왼쪽으로 당긴 뒤 MoveWindow 한다 — 곧 클라이언트(툴바 포함) 맨 위, 화면
- * 오른쪽 끝에 붙는다. 이 판은 캔버스(640) 가 화면이므로 캔버스 오른쪽 끝·클라이언트 맨 위. 창 테두리 3 px 포함.
+ * 오른쪽 끝에 붙는다. 이 판은 전투 창(624) 이 화면이므로 그 오른쪽 끝·클라이언트 맨 위. 창 테두리 3 px 포함.
  */
 export function minimapDefaultPos(gridW: number, gridH: number, viewX: number, viewY: number): { x: number; y: number } {
   const { w } = minimapSize(gridW, gridH);

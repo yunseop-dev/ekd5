@@ -4,11 +4,18 @@ import { type BattleUnit, type Direction, UnitStatus } from '../battle/types.js'
 import type { RGB } from '../data/gfx.js';
 import { type FacingFrame, movDoneFrame, movPair, movWalkFrame } from '../battle/facing.js';
 
-/** 맵 뷰: 화면 (0, 56)에 640×400(`0x44f660` blit(0, 0x38, 0x280, 0x190)). */
+/** 맵 뷰 왼쪽 위 (0, 56). `0x44f660` 의 640×400 blit 는 창을 줄이기 전 전투 타이틀 돌 문양이다. */
 export const BATTLE_VIEW_X = 0;
 export const BATTLE_VIEW_Y = 56;
-export const BATTLE_VIEW_W = 640;
-export const BATTLE_VIEW_H = 400;
+/**
+ * 맵 창 624×384(13×8칸). 전투를 시작할 때 뷰를 (0, 0x38, 0x270, 0x180) 으로 정하고(`0x44f311`~`0x44f324` → `0x453a95`) 본 창을 그
+ * 크기로 줄인다(`0x47ddbf` → `0x47dce7`: 폭 0x270, 높이 툴바 + 0x180). 마을(640×440)보다 16px 좁다 [확인: 양평관·검각·정군산 영상 실측].
+ */
+export const BATTLE_VIEW_W = 624;
+export const BATTLE_VIEW_H = 384;
+/** 전투 중 본 창 클라이언트(툴바·띠 56 포함) — 큰 글자(턴 배너·작전 종료·승리조건)는 맵이 아니라 이 사각형 기준이다(GetClientRect). */
+export const BATTLE_CLIENT_W = BATTLE_VIEW_X + BATTLE_VIEW_W;
+export const BATTLE_CLIENT_H = BATTLE_VIEW_Y + BATTLE_VIEW_H;
 /** 칸 한 변(px). HM 타일·UNIT_MOV 프레임 모두 48×48. */
 export const CELL_PX = 48;
 
@@ -44,7 +51,7 @@ export function stepDirection(fx: number, fy: number, tx: number, ty: number): D
   return null;
 }
 
-/** 뷰에 통째로 들어가는 칸 수(`0x45701f`: 뷰 너비·높이 / 48 = 13 × 8). 나머지 16 px 는 맵 끝에서 빈 여백으로 남는다. */
+/** 뷰에 통째로 들어가는 칸 수(`0x45701f`: 뷰 너비·높이 / 48 = 13 × 8). 뷰가 624×384 라 나머지가 없다. */
 export const VIEW_CELLS_W = Math.floor(BATTLE_VIEW_W / CELL_PX);
 export const VIEW_CELLS_H = Math.floor(BATTLE_VIEW_H / CELL_PX);
 

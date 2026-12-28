@@ -2,6 +2,7 @@
 // 조립 힌트: BattleUnit.equip(types.ts, phase 2a 추가)의 id·레벨을 buildEquipment() 로 Item 참조 묶음으로 바꾼 뒤
 // combatStats.ts 가 equipBonus()/hasEquipEffect()/equipEffectValue() 로 능력치·전투 판정에 꽂는다.
 import type { Class, Item } from '../data/master.js';
+import { familyOf } from './family.js';
 import { type EquipState, NO_ITEM } from './types.js';
 
 /** 아이템 종류 분류(0x40cb6d Item_GetCategory). */
@@ -270,7 +271,7 @@ export const EQUIP_REMOVE = 0xfffe;
  * NPC 배치 장비(`0x44ecdc` → 칸마다 `0x444b4e(칸, 값, 레벨)`) → EquipState. 마스터를 다시 읽어 마스터 장비(Lv1)에서 시작하고
  * - 지정 없음(UNIT_EQUIP 이 없거나 0, 레코드 기본값 0 `0x415152`)이면 무기·방어구는 **마스터 장비가 있어도** 자동 장비로 덮어쓴다
  *   (`0x444bb2`). 그 병과가 쓸 계열이 없으면 마스터 그대로. 보조구는 자동 장비가 없다.
- * - 해제(1)면 비운다. 아이템이면 끼우되, 그 병과가 못 쓰는 무기·방어구는 무시한다(`0x40824d` → `0x407cf7`).
+ * - 해제(1)면 비운다. 아이템이면 끼우되, 그 병과가 못 쓰는 무기·방어구·보조구는 무시한다(`0x40824d` → `0x407cf7`).
  */
 export function resolveEquip(
   masterWeaponId: number,
@@ -306,6 +307,9 @@ export function resolveEquip(
   const w = pick(recEquip?.[0], masterWeaponId, autoEquipWeapon, recEquipLevel?.[0]);
   const a = pick(recEquip?.[1], masterArmorId, autoEquipArmor, recEquipLevel?.[1]);
   const accId = recEquip?.[2];
+  const acc = accId === undefined ? undefined : items[accId];
+  // 보조구는 아이템 +0x17 이 255(누구나)이거나 병과 계열과 같아야 한다(`0x407cf7`, town/items.ts canPersonClassEquip 과 같은 규칙).
+  const accOk = !acc || !cls || acc.powerGrowth === 255 || acc.powerGrowth === familyOf(classId);
   return {
     weaponId: w.id,
     weaponLevel: w.level,
@@ -313,7 +317,7 @@ export function resolveEquip(
     armorId: a.id,
     armorLevel: a.level,
     armorExp: expOf(a),
-    accessoryId: accId !== undefined && accId !== NONE && accId !== EQUIP_REMOVE ? accId : null,
+    accessoryId: accId !== undefined && accId !== NONE && accId !== EQUIP_REMOVE && accOk ? accId : null,
   };
 }
 

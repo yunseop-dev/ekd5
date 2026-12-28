@@ -116,7 +116,7 @@ describe('맵 입력 루프(0x450130·0x456189) 밖의 커서·스크롤', () =>
       modalDepth: 0,
       cursorMode: null,
       battleScroll: { x: 0, y: 0 },
-      battlePointer: { x: 639, y: 300 },
+      battlePointer: { x: 623, y: 300 },
       battleGrid: () => ({ w: 20, h: 20 }),
       minimap: { contains: () => false },
       app: { canvas: { style: { cursor: '' } } },

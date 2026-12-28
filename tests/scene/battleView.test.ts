@@ -60,14 +60,15 @@ describe('가장자리 스크롤(0x4566e9)', () => {
   it('뷰 안쪽 한 칸(48px)에서만, 모서리는 대각', () => {
     expect(dir(47, 250)).toEqual({ dx: -1, dy: 0 });
     expect(dir(48, 250)).toEqual({ dx: 0, dy: 0 });
-    expect(dir(592, 250)).toEqual({ dx: 1, dy: 0 });
+    expect(dir(576, 250)).toEqual({ dx: 1, dy: 0 });
     expect(dir(300, 103)).toEqual({ dx: 0, dy: -1 });
-    expect(dir(639, 455)).toEqual({ dx: 1, dy: 1 });
+    expect(dir(623, 439)).toEqual({ dx: 1, dy: 1 });
+    expect(dir(624, 250)).toEqual({ dx: 0, dy: 0 }); // 맵 창(624×384) 밖
     expect(dir(300, 30)).toEqual({ dx: 0, dy: 0 }); // 툴바
   });
   it('더 갈 자리가 없는 쪽은 0', () => {
     expect(dir(0, 60, { x: 0, y: 0 })).toEqual({ dx: 0, dy: 0 });
-    expect(dir(639, 455, { x: 7 * 48, y: 12 * 48 })).toEqual({ dx: 0, dy: 0 });
+    expect(dir(623, 439, { x: 7 * 48, y: 12 * 48 })).toEqual({ dx: 0, dy: 0 });
   });
   it('한 걸음 = 한 칸, 단추를 누르면 8칸(맵 끝에서 멈춤)', () => {
     expect(edgeScrollStep({ dx: 1, dy: -1 }, mid, 20, 20, false)).toEqual({ x: 5 * 48, y: 2 * 48 });

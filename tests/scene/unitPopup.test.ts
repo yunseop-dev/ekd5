@@ -60,7 +60,7 @@ describe('barSegments / popupPosition', () => {
     expect(barSegments(45, 90, 136)).toEqual({ fill: 68, damage: 0, heal: 0 });
     expect(barSegments(5, 0, 136)).toEqual({ fill: 0, damage: 0, heal: 0 });
   });
-  const view = { x: 0, y: 56, w: 640, h: 400 };
+  const view = { x: 0, y: 56, w: 624, h: 384 };
   it('기본은 유닛 왼쪽·아래 끝 맞춤(영상 547s·497s·761s)', () => {
     const p = popupPosition({ x: 335, y: 341 }, POPUP_H, view);
     expect(p.x).toBe(335 - POPUP_W - 2);
@@ -77,7 +77,7 @@ describe('barSegments / popupPosition', () => {
   it('맵 뷰 밖으로 나가지 않는다', () => {
     const p = popupPosition({ x: 600, y: 60 }, POPUP_H, view);
     expect(p.y).toBeGreaterThanOrEqual(56);
-    expect(p.x + POPUP_W).toBeLessThanOrEqual(640);
+    expect(p.x + POPUP_W).toBeLessThanOrEqual(624);
   });
 });
 
