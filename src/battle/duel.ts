@@ -51,7 +51,7 @@ export type DuelCommand =
   | { kind: 'act'; side: DuelSide; act: number }
   | { kind: 'clash'; side: DuelSide; family: 2 | 3; k: number; s: number }
   | { kind: 'result'; winner: DuelSide }
-  | { kind: 'end'; exp: DuelExpResult | null };
+  | { kind: 'end'; exp: DuelExpResult | null; foeSlot?: number };
 
 /** 진행 중인 일기토(원작 객체 `0x4be3f8`: +0 활성, 편마다 0x2c 바이트, +0x84 경험치). */
 export interface DuelState {

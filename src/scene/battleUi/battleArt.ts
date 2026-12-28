@@ -4,6 +4,7 @@
 // - 책략 아이콘: MgcIcon.dll(EXE 문자열 0x4951cc, 이미지 목록 `0x40baba`) 비트맵 100 + 2·n = 16×16, 101 + 2·n = 32×32.
 //   n = 책략 레코드 +0x10(master.ts Tactic.animation): 0 불·1 물·2 바람(노란 회오리 — 선풍, 영상 S_01 168s)·3 땅·4 흐림·5 호우·6 맑음·
 //   7 하트(회복)·8 깃털(MP)… 31개 [확인: 리소스 덤프와 68개 책략의 +0x10 값 대조].
+import type { BarTile } from './unitPopup.js';
 import { BufferImageSource, Texture } from 'pixi.js';
 import type { GameFiles } from '../../data/fs.js';
 import { greyRgba } from '../../data/fxBlend.js';
@@ -111,9 +112,9 @@ export class BattleArt {
     return this.markCell(MARK_AREA_FRAME_OFF);
   }
 
-  /** 게이지 무늬(MARK.E5 8×8, `0x46342f`): spent = 쓴 뒤 사라질 만큼(0x00), left = 남는 만큼(0x40). */
-  barTile(kind: 'spent' | 'left'): Texture | null {
-    const off = kind === 'left' ? 0x40 : 0;
+  /** 게이지 무늬(MARK.E5 8×8). 책략 창 `0x46342f`: spent = 쓴 뒤 사라질 만큼, left = 남는 만큼. 유닛 팝업: unitPopup.ts BarTile. */
+  barTile(kind: 'spent' | 'left' | BarTile): Texture | null {
+    const off = { spent: 0, harm: 0, left: 0x40, mp: 0x40, hp: 0x80, heal: 0x100, exp: 0x140 }[kind];
     return this.memo(`bar:${off}`, () => {
       const m = this.mark;
       if (!m || !this.pal.length || m.length < off + 64) return null;

@@ -107,7 +107,7 @@ export async function execDuelOp(op: number, args: Arg[], state: GameState, r: S
       // DUEL_END(인자 없음) → `0x44ba60`: 화면 걷기·BGM 복귀 → 오른쪽이 아군이면 경험치.
       const exp = finishDuel(s, duel);
       duels.delete(s);
-      await r.duel({ kind: 'end', exp });
+      await r.duel({ kind: 'end', exp, foeSlot: duel.sides[0].slot });
       return true;
     }
     default:

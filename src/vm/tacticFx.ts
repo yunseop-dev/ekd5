@@ -154,8 +154,7 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     }
   }
   await step({ kind: 'applyStart' });
-  // 결과 적용은 대상을 위 → 아래, 왼쪽 → 오른쪽 칸 순서로 다시 줄 세운다(`0x427aea`). 앞의 연출(A~C)은 고른 칸부터인 원래 순서다.
-  for (const { t, u } of [...targets].sort((a, b) => a.u.y - b.u.y || a.u.x - b.u.x)) {
+  for (const { t, u } of applyOrder(session, result)) {
     const rb = tacticResultByte(kind, t);
     const v = tacticValue(t);
     await step({ kind: 'reveal', x: u.x, y: u.y });
@@ -179,11 +178,21 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     if (id === 66 || id === 67) continue;
     // 마지막 인자 = 효과 범위가 1칸(번호 0)인 책략이면 1(끝에 8틱 둔다), 범위 책략이면 0.
     const hold = (session.getTactics()[id]?.areaPattern ?? 0) === 0;
-    await r.battleResultPopup?.(u.slot, dHp, dMp, { exp: 0, weaponExp: 0, armorExp: t.armorExp ?? 0 }, hold);
+    await r.battleResultPopup?.(u.slot, dHp, dMp, { exp: 0, weaponExp: 0, armorExp: t.armorExp ?? 0 }, hold, result.casterSlot);
     await presentAutoBean(r, session, u.slot, t.beanHeal);
     if (t.armorItemExp) u.equip.armorExp = t.armorItemExp.after;
     await presentEquip(r, session, nameOf, u, 'armor', t.armorLevelUp ?? null);
   }
+}
+
+/** 결과를 적용하는 대상 순서: 위 → 아래, 왼쪽 → 오른쪽 칸으로 다시 줄 세운다(`0x427aea`). 앞의 연출(A~C)은 고른 칸부터인 원래 순서다. */
+function applyOrder(session: BattleSession, result: TacticCastResult) {
+  return result.targets
+    .flatMap((t) => {
+      const u = session.units[t.slot];
+      return u ? [{ t, u }] : [];
+    })
+    .sort((a, b) => a.u.y - b.u.y || a.u.x - b.u.x);
 }
 
 /**
@@ -198,7 +207,9 @@ export async function presentTacticCaster(session: BattleSession, result: Tactic
   const dMp = c.mpGain - result.mpPaid;
   u.hp += c.hpGain;
   u.mp += dMp;
-  await r.battleResultPopup?.(u.slot, c.hpGain, dMp, { exp: result.casterExpGained, weaponExp: c.weaponExp, armorExp: 0 });
+  // 상대는 마지막으로 처리한 대상이다(+0xc, `0x425740`).
+  const last = applyOrder(session, result).at(-1)?.u.slot ?? null;
+  await r.battleResultPopup?.(u.slot, c.hpGain, dMp, { exp: result.casterExpGained, weaponExp: c.weaponExp, armorExp: 0 }, true, last);
   await presentGrowth(r, session, nameOf, u, c.growth);
   if (c.weaponItemExp) u.equip.weaponExp = c.weaponItemExp.after;
   await presentEquip(r, session, nameOf, u, 'weapon', c.weaponLevelUp);
