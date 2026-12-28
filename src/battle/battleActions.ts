@@ -2,7 +2,7 @@
 // 묶는다. 이 파일은 (combat.resolveAttack 과 마찬가지로) session 의 상태를 직접 바꾼다 — ai.ts 의
 // "상태를 바꾸지 않는다"는 설계와 달리, 여기는 "실행기" 자리다.
 // 근거: ekd5-battle-notes-formula.md 0.5(책략)·0.8(아이템 소모품), 0.11(AI), map 노트 0.6(AI 페이즈 순서).
-import type { Item } from '../data/master.js';
+import type { Item, Tactic } from '../data/master.js';
 import { familyOf, isMageFamily } from './family.js';
 import { aiActionOrder, arriveAtAiTarget, dropLostAiTarget, planAiAction } from './ai.js';
 import { addItemExpToUnit, applyAutoBean, attackCommand, type AttackResult, type EquipLevelUp, type GrowthSnapshot, growthSnapshot, type ItemExpChange } from './combat.js';
@@ -84,6 +84,29 @@ function emptyEffect(slot: number): TacticTargetEffect {
   return { slot, hit: false, hpDamage: 0, mpDamage: 0, heal: 0, mpHeal: 0, ailmentApplied: null, ailmentsCleared: false, buffChanges: [], killed: false, beanHeal: 0 };
 }
 
+/** 청룡이 내리치는 횟수(`0x4276bc` cmp 5). */
+const AZURE_DRAGON_STRIKES = 5;
+
+/**
+ * 청룡(64, `0x427536`): 고른 대상은 취소할지만 정하고(`0x42756e`), 맞는 것은 **시전자 둘레** 효과 범위 안의 적이다(`0x427588` → `0x4279e1`).
+ * 그 목록에서 `Rand_Below(목록 수)` 로 하나씩 뽑아 다섯 번 친다(같은 유닛이 여러 번 맞을 수 있다). 이미 HP 0 인 것이 뽑히면 횟수에
+ * 넣지 않고 마지막 것으로 자리를 메워 목록에서 뺀다(`0x427711`). 목록이 비면 거기서 끝난다. 부르는 쪽이 한 번 뽑을 때마다 피해를 적용해야 한다.
+ */
+function* azureDragonStrikes(session: BattleSession, caster: BattleUnit, tactic: Tactic, cells: readonly { x: number; y: number }[], rng: Rng): Generator<{ x: number; y: number }> {
+  const pool = cells.flatMap((c) => session.unitAt(c.x, c.y) ?? []).filter((u) => tacticFactionAllows(tactic, caster, u));
+  for (let n = 0; n < AZURE_DRAGON_STRIKES && pool.length > 0; ) {
+    const i = rng.below(pool.length);
+    const u = pool[i]!;
+    if (u.hp === 0) {
+      pool[i] = pool[pool.length - 1]!;
+      pool.pop();
+      continue;
+    }
+    n++;
+    yield { x: u.x, y: u.y };
+  }
+}
+
 /**
  * 책략 하나를 실행한다(Tactic_Execute 0x427cbf 근사). targetCells(이미 효과 범위를 펼친 칸 목록, tactics.tacticAreaCells)마다
  * 그 칸의 유닛을 찾아 id 에 맞는 효과를 적용하고, **맨 끝에** 시전자의 MP 소비·흡수·경험치를 쓴다(`0x4255a5`) — 그래서 자기에게
@@ -163,7 +186,7 @@ export function resolveTacticCast(
     bestWeaponExp = Math.max(bestWeaponExp, tacticWeaponExpFor(caster, target, casterStats));
   };
 
-  for (const cell of targetCells) {
+  for (const cell of tacticId === 64 ? azureDragonStrikes(session, caster, tactic, targetCells, rng) : targetCells) {
     const target = session.unitAt(cell.x, cell.y);
     if (!target) continue;
     // 대상 진영(책략 0x0C): 공격 책략은 시전자와 다른 편, 지원 책략은 같은 편에만 효과가 난다. 원작은 효과 범위의
@@ -228,7 +251,8 @@ export function resolveTacticCast(
         target.ailments |= ail;
         eff.ailmentApplied = ail;
       } else if (kind === 0x6f) shiftStats(allStatIndices(targetIsMage), false);
-      else if (kind === 0xaf) shiftStats([...allStatIndices(targetIsMage), 5], true);
+      // 이동 단계(48 강행)는 현무만 올린다(팔진도는 `0x424cbd`~`0x424d2a` 의 넷뿐).
+      else if (kind === 0xaf) shiftStats([...allStatIndices(targetIsMage), ...(tacticId === 66 ? [5] : [])], true);
       else heal();
       // `0x423593` 은 값을 부호 없는 수로 HP 와 비교하므로, 팔진도가 뽑은 회복(음수)도 「쓰러뜨림」 식으로 계산된다. 현무는 이 갈래가 아니다.
       gainExp(target, eff.killed || (tacticId === 38 && eff.heal > 0) ? 'hpDamageKill' : 'other');

@@ -540,11 +540,12 @@ export function immediateTacticTargets(session: BattleSession, caster: BattleUni
   return hit.length > 0 ? hit : [caster];
 }
 
-/** 시전 한 번이 영향을 줄 칸: 바로 시전하는 책략은 immediateTacticTargets, 그 밖은 고른 칸(center) 둘레의 효과 범위. */
+/** 시전 한 번이 영향을 줄 칸: 바로 시전하는 책략은 immediateTacticTargets, 청룡(64)은 시전자 둘레(`0x427588`), 그 밖은 고른 칸(center) 둘레의 효과 범위. */
 export function tacticTargetCells(session: BattleSession, casterSlot: number, id: number, center: { x: number; y: number }): { x: number; y: number }[] {
   const g = session.grid;
   const tactic = session.getTactics()[id];
   if (!tacticFiltersByFaction(id)) return immediateTacticTargets(session, session.units[casterSlot]!, id).map((u) => ({ x: u.x, y: u.y }));
+  if (id === 64) center = session.units[casterSlot]!;
   return g && tactic ? effectAreaCells(tactic.areaPattern, center.x, center.y, g.w, g.h, session.units[casterSlot]!) : [{ x: center.x, y: center.y }];
 }
 

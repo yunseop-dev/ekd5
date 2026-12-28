@@ -76,7 +76,7 @@ export function tacticHitPose(kind: number, r: number): TacticHit['pose'] {
 
 /**
  * 책략 한 번의 연출. 순서(`0x423b57`):
- * A. 시전자 자세(`0x423f6e`, 청룡 64 는 건너뜀): SE08 → 첫 대상 칸을 화면 가운데로(종류 0xc0·0xff 는 안 옮김) → 시전자가 첫 대상을
+ * A. 시전자 자세(`0x423f6e`): SE08 → 첫 대상 칸을 화면 가운데로(종류 0xc0·0xff 는 안 옮김) → 시전자가 첫 대상을
  *    바라봄(현무·백호 66·67 은 아래) → ATK 첫 장 → 8틱 → SE39 + 책략 이름 자막(최소 20틱) → 시전자를 평소 모습으로.
  * B. MCALL(읽어 둔 것이 있으면): 첫 대상 칸 가운데(66·67 은 맵 화면 가운데)에서 재생 → 4틱.
  * C. MEFF: 첫 대상 칸을 화면 가운데로 → 화면에 보이는 대상마다 동시에 하나씩 재생, 표시 1 단계에서 대상 반응 자세 + 숫자 →
@@ -84,6 +84,8 @@ export function tacticHitPose(kind: number, r: number): TacticHit['pose'] {
  * D. 결과 적용(`0x424b40`, 대상마다 차례로): 화면 밖이면 옮김 → 실패면 MEFF 45 + 8틱, 능력·상태 변화면 종류별 MEFF → 값이 있으면
  *    결과 창(−HP, −MP, 방어구 경험치) → HP/MP 쓰기 → 자동 콩 → 방어구 경험치(레벨업 표시). 공격과 달리 콩이 방어구 경험치보다 앞이다.
  *    현무·백호(66·67)는 이 함수를 거치지 않아 결과 창 없이 HP 만 바뀐다.
+ * 청룡(64, `0x427536`)은 A 를 시전자를 첫 대상으로 놓고 한 번 보이고(`0x4275d4`) 시전자 칸에서 MCALL 을 한 번 재생한 뒤(`0x4276a0`),
+ * 뽑힌 대상마다 C → D 를 따로 되풀이한다(`0x427856`·`0x42785e`, 최대 다섯 번).
  * 시전자 쪽(E)은 presentTacticCaster 다. 부르는 쪽은 둘을 withDisplayState(tacticDisplayStart) 로 감싼다.
  * 사정·효과 범위를 연출 중에 깜빡이는 단계는 원작에 없다(범위는 플레이어 대상 고르기 화면에서만 보인다).
  */
@@ -95,7 +97,7 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     const u = session.units[t.slot];
     return u ? [{ t, u }] : [];
   });
-  const first = targets[0]?.u ?? null;
+  const first = id === 64 ? (caster ?? null) : (targets[0]?.u ?? null);
   const step = async (s: TacticFxStep): Promise<void> => {
     await r.battleTacticStep?.(s);
   };
@@ -103,7 +105,7 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
   if (mcall !== undefined) await r.battleSummonLoad(mcall);
 
   // A. 시전자 자세
-  if (id !== 64 && caster) {
+  if (caster) {
     r.playSe(8, 1);
     if ((kind & 0xc0) !== 0xc0 && first) await r.battleScrollTo(first.x, first.y);
     if (id === 66 || id === 67) session.setDir(caster.slot, 2);
@@ -130,18 +132,21 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
 
   // C. MEFF
   const meff = TACTIC_MEFF[id] ?? -1;
-  if (meff >= 0 && first) {
-    await r.battleScrollTo(first.x, first.y);
-    const hits: TacticHit[] = targets.map(({ t, u }) => {
+  const showHits = async (list: typeof targets): Promise<void> => {
+    const head = list[0]?.u;
+    if (meff < 0 || !head) return;
+    await r.battleScrollTo(head.x, head.y);
+    const hits: TacticHit[] = list.map(({ t, u }) => {
       const rb = tacticResultByte(kind, t);
       const v = tacticValue(t);
       return { slot: u.slot, x: u.x, y: u.y, pose: tacticHitPose(kind, rb), value: Math.abs(v), mp: kind === 0x50 || kind === 0x90 };
     });
     await step({ kind: 'meff', id: meff, hits });
-    await r.wait(Math.min(5 + 5 * targets.length, 20) * TICK);
-    await step({ kind: 'restore', slots: targets.map(({ u }) => u.slot) });
+    await r.wait(Math.min(5 + 5 * list.length, 20) * TICK);
+    await step({ kind: 'restore', slots: list.map(({ u }) => u.slot) });
     await step({ kind: 'clearNumbers' });
-  }
+  };
+  if (id !== 64) await showHits(targets);
 
   // D. 결과 적용. 날씨(58~60)는 목표 날씨가 지금과 같으면 실패 MEFF 만 보인다(`0x4262c8`).
   // 다르면 SE 0x86 → 30틱 → Weather_Change(`0x44c102`): 그림 종류가 바뀔 때만 날씨 창 연출이 나온다(`0x426297`~`0x4262c8`).
@@ -153,8 +158,12 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
       if (result.weather?.kindChanged) await r.battleWeatherChanged?.(result.weather);
     }
   }
-  await step({ kind: 'applyStart' });
+  if (id !== 64) await step({ kind: 'applyStart' });
   for (const { t, u } of applyOrder(session, result)) {
+    if (id === 64) {
+      await showHits([{ t, u }]);
+      await step({ kind: 'applyStart' });
+    }
     const rb = tacticResultByte(kind, t);
     const v = tacticValue(t);
     await step({ kind: 'reveal', x: u.x, y: u.y });
@@ -185,14 +194,13 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
   }
 }
 
-/** 결과를 적용하는 대상 순서: 위 → 아래, 왼쪽 → 오른쪽 칸으로 다시 줄 세운다(`0x427aea`). 앞의 연출(A~C)은 고른 칸부터인 원래 순서다. */
+/** 결과를 적용하는 대상 순서(청룡은 뽑힌 순서 그대로 하나씩): 위 → 아래, 왼쪽 → 오른쪽 칸으로 다시 줄 세운다(`0x427aea`). 앞의 연출(A~C)은 고른 칸부터인 원래 순서다. */
 function applyOrder(session: BattleSession, result: TacticCastResult) {
-  return result.targets
-    .flatMap((t) => {
-      const u = session.units[t.slot];
-      return u ? [{ t, u }] : [];
-    })
-    .sort((a, b) => a.u.y - b.u.y || a.u.x - b.u.x);
+  const list = result.targets.flatMap((t) => {
+    const u = session.units[t.slot];
+    return u ? [{ t, u }] : [];
+  });
+  return result.tacticId === 64 ? list : list.sort((a, b) => a.u.y - b.u.y || a.u.x - b.u.x);
 }
 
 /**
@@ -219,7 +227,8 @@ export async function presentTacticCaster(session: BattleSession, result: Tactic
 export function tacticDisplayStart(result: TacticCastResult): Map<number, DisplayState> {
   const out = new Map<number, DisplayState>();
   for (const t of result.targets) {
-    if (t.before) out.set(t.slot, { ...t.before, ...(t.armorItemExp && { armorExp: t.armorItemExp.before }) });
+    // 청룡은 같은 유닛이 여러 번 맞을 수 있다 — 화면은 첫 타격 앞의 값에서 시작한다.
+    if (t.before && !out.has(t.slot)) out.set(t.slot, { ...t.before, ...(t.armorItemExp && { armorExp: t.armorItemExp.before }) });
   }
   const c = result.caster;
   if (c) out.set(result.casterSlot, { ...out.get(result.casterSlot), ...c.before, ...c.growth?.before, ...(c.weaponItemExp && { weaponExp: c.weaponItemExp.before }) });

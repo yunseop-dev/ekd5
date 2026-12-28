@@ -108,13 +108,18 @@ describe('presentTactic 호출 순서', () => {
     expect(trace(r2).slice(-3)).toEqual(['step:reveal', 'battleEffect(34,2,6)', 'wait(400)']);
   });
 
-  it('청룡(64)은 시전자 자세를 건너뛰고, 범위 깜빡임은 어느 책략에도 없다', async () => {
+  it('청룡(64, `0x427536`): 시전자 칸에서 자세·소환을 한 번, 그 뒤 뽑힌 대상마다 MEFF 와 결과 적용을 따로 되풀이한다', async () => {
     const r = new FakeRenderer();
-    await presentTactic(session(), cast(64, [eff(35, { hpDamage: 99 })]), '청룡', r);
+    await presentTactic(session(), cast(64, [eff(36, { hpDamage: 9 }), eff(35, { hpDamage: 99 }), eff(36, { hpDamage: 8 })]), '청룡', r);
     const t = trace(r);
-    expect(t).not.toContain('step:casterPose');
-    expect(t).not.toContain('playSe(39,1)');
     expect(t[0]).toBe('battleSummonLoad(6)');
+    expect(t.filter((c) => c === 'step:casterPose')).toHaveLength(1);
+    expect(t.filter((c) => c.startsWith('battleSummonPlay'))).toEqual(['battleSummonPlay(2,5)']);
+    expect(t.filter((c) => ['step:meff', 'step:applyStart', 'step:reveal'].includes(c))).toEqual(
+      [0, 1, 2].flatMap(() => ['step:meff', 'step:applyStart', 'step:reveal']),
+    );
+    const hits = r.calls.flatMap((c) => (c.method === 'battleTacticStep' && (c.args[0] as { kind: string }).kind === 'meff' ? [(c.args[0] as { hits: { slot: number }[] }).hits.map((h) => h.slot)] : []));
+    expect(hits).toEqual([[36], [35], [36]]);
   });
 
   it('날씨 책략(58~60, `0x426297`): 바뀌면 SE 0x86 → 30틱 → 날씨 창 연출(그림 종류가 바뀔 때만), 그대로면 MEFF 45', async () => {
