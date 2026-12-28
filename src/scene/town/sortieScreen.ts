@@ -29,7 +29,7 @@ import {
 } from '../../town/sortieModel.js';
 import type { TownScreenHost } from './host.js';
 import { sortieInfoPanel } from './personPanel.js';
-import { type SortieSprites, sortieSprites } from './sortieSprite.js';
+import { showSortieSprite, type SortieSprites, sortieSprites } from './sortieSprite.js';
 import { type Button, button, dx, dy, label, makeWindow, sunken } from './winKit.js';
 
 const GRID_W = 400; // 0x48f8b0
@@ -88,7 +88,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     const tex = (id: number) => {
       let p = unitTex.get(id);
       if (!p) {
-        p = host.unitTexture(id).then((t) => t && sortieSprites(t, roster.candidates.indexOf(id) < roster.forcedCount));
+        p = host.unitTexture(id).then((t) => t && sortieSprites(t, roster.candidates.indexOf(id) < roster.forcedCount, host.unitPalette()));
         unitTex.set(id, p);
       }
       return p;
@@ -126,7 +126,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         sp.position.set(4, -8);
         cell.addChild(sp);
         void tex(id).then((t) => {
-          if (t && !sp.destroyed) sp.texture = isSel ? t.faded : t.plain;
+          if (t && !sp.destroyed) showSortieSprite(sp, t, isSel);
         });
         const kind = sortieTextColor(roster, selected, id);
         cell.addChild(label(`Lv. ${String(host.state.personLevel(id)).padStart(2, ' ')}`, 0, 32, { color: 0xffffff, align: 'center', w: 56, size: 13, outline: outlineOf(kind) }));

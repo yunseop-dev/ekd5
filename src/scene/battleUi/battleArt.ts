@@ -6,10 +6,10 @@
 //   7 하트(회복)·8 깃털(MP)… 31개 [확인: 리소스 덤프와 68개 책략의 +0x10 값 대조].
 import { BufferImageSource, Texture } from 'pixi.js';
 import type { GameFiles } from '../../data/fs.js';
+import { greyRgba } from '../../data/fxBlend.js';
 import type { RGB } from '../../data/gfx.js';
 import { extractBitmapResource } from '../../data/peResources.js';
 import { MARK_AREA_FRAME_OFF, MARK_ATTACK_FRAME_OFF, checkerRgba } from './rangeTint.js';
-import { greyIconRgba } from './terrainPopup.js';
 
 function tex(rgba: Uint8Array, w: number, h: number): Texture {
   return new Texture({ source: new BufferImageSource({ resource: rgba, width: w, height: h, scaleMode: 'nearest' }) });
@@ -136,7 +136,7 @@ export class BattleArt {
       const m = this.mark;
       if (!m || !this.pal.length || m.length < off + 256) return null;
       const rgba = indexed(m.subarray(off, off + 256), 16, 16, this.pal, 0);
-      return tex(grey ? greyIconRgba(rgba) : rgba, 16, 16);
+      return tex(grey ? greyRgba(rgba, this.pal) : rgba, 16, 16);
     });
   }
 

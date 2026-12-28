@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decodeFace, decodeMmap, faceIndexFor, palette, toRGBA, unitFrame } from '../src/data/gfx.js';
+import { decodeFace, decodeMmap, faceIndexFor, palette, rawPalette, SCREEN_WHITE, screenPalette, toRGBA, unitFrame } from '../src/data/gfx.js';
+import { load } from '../src/data/ls12.js';
 import { DATA_DIR, hasDataDir, hasGoldenDir, readGoldenJson, skipReason } from './helpers.js';
 
 function sha1(bytes: Uint8Array): string {
@@ -27,7 +28,7 @@ describe.skipIf(!hasDataDir || !hasGoldenDir)('gfx', () => {
   }>('gfx.json');
 
   it('얼굴 0/8/223 RGBA SHA-1 일치', () => {
-    const pal = palette(readFile('PMPALET.E5'), 0);
+    const pal = rawPalette(load(readFile('PMPALET.E5'))[0]!);
     const face = readFile('FACE.E5');
     for (const idx of [0, 8, 223]) {
       const rgba = toRGBA(decodeFace(face, idx), pal);
@@ -36,17 +37,32 @@ describe.skipIf(!hasDataDir || !hasGoldenDir)('gfx', () => {
   });
 
   it('유닛 108 MOV 0프레임 RGBA SHA-1 일치(투명 인덱스 0)', () => {
-    const pal = palette(readFile('PMPALET.E5'), 0);
+    const pal = rawPalette(load(readFile('PMPALET.E5'))[0]!);
     const frame0 = unitFrame('MOV', readFile('UNIT_MOV.E5'), 108, 0);
     const rgba = toRGBA(frame0, pal, 0);
     expect(sha1(new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength))).toBe(golden.unit_mov_108_frame0);
   });
 
   it('MMAP 0번 + PMPALET 0 RGBA SHA-1 일치', () => {
-    const pal = palette(readFile('PMPALET.E5'), 0);
+    const pal = rawPalette(load(readFile('PMPALET.E5'))[0]!);
     const bg = decodeMmap(readFile('MMAP.E5'), 0);
     const rgba = toRGBA(bg, pal);
     expect(sha1(new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength))).toBe(golden.mmap_0_pal_0);
+  });
+});
+
+describe('화면 팔레트(`0x420754` >> 4, `0x480cce` << 4)', () => {
+  it('성분마다 16단계: 흰색은 0xF0, 파일 순서는 B·R·G, 모자란 번호는 검정', () => {
+    const p = screenPalette(new Uint8Array([0xff, 0xff, 0xff, 0x1f, 0x95, 0x0f]));
+    expect(p.slice(0, 3)).toEqual([[0xf0, 0xf0, 0xf0], [0x90, 0, 0x10], [0, 0, 0]]);
+    expect(p).toHaveLength(256);
+    expect(rawPalette(new Uint8Array([0x1f, 0x95, 0x0f]))[0]).toEqual([0x95, 0x0f, 0x1f]);
+  });
+  it.skipIf(!hasDataDir)('실제 PMPALET 0번: 0x12 흰색 = SCREEN_WHITE, 모든 성분이 16의 배수', () => {
+    const pal = palette(readFile('PMPALET.E5'), 0);
+    const [r, g, b] = pal[0x12]!;
+    expect((r << 16) | (g << 8) | b).toBe(SCREEN_WHITE);
+    expect(pal.flat().every((v) => v % 16 === 0)).toBe(true);
   });
 });
 

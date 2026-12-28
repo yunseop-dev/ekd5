@@ -122,14 +122,14 @@ describe('battleView 배너·턴 표시(map 노트 3.1·3.2)', () => {
 });
 
 describe('battlePalette', () => {
-  it('PMPALET[0] 위에 SPALET 을 덮고 B,R,G → R,G,B', () => {
-    const base = new Uint8Array(768).fill(7);
+  it('PMPALET[0] 위에 SPALET 을 덮고 B,R,G → R,G,B, 성분은 16단계', () => {
+    const base = new Uint8Array(768).fill(0x77);
     const spal = new Uint8Array(738);
-    spal.set([30, 10, 20]); // 0번 = B30 R10 G20
+    spal.set([0x3e, 0x1f, 0xff]); // 0번 = B3e R1f Gff
     const pal = battlePalette(base, spal);
-    expect(pal[0]).toEqual([10, 20, 30]);
+    expect(pal[0]).toEqual([0x10, 0xf0, 0x30]);
     expect(pal[245]).toEqual([0, 0, 0]);
-    expect(pal[246]).toEqual([7, 7, 7]); // 246색 파일이면 나머지는 기본 팔레트
+    expect(pal[246]).toEqual([0x70, 0x70, 0x70]); // 246색 파일이면 나머지는 기본 팔레트
   });
 });
 

@@ -32,7 +32,7 @@ function fullState(): GameState {
   grantItem(s, 0, 200);
   return s;
 }
-const hostOf = (state: GameState): TownScreenHost => ({ stage: new Container(), state, itemIcon: async () => null, faceTexture: () => undefined, unitTexture: async () => null, paletteColor: () => null });
+const hostOf = (state: GameState): TownScreenHost => ({ stage: new Container(), state, itemIcon: async () => null, faceTexture: () => undefined, unitTexture: async () => null, unitPalette: () => [], paletteColor: () => null });
 
 describe('단추', () => {
   it('다른 곳에서 누르기 시작한 뗌은 단추를 누르지 않는다', () => {

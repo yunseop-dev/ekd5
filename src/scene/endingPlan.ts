@@ -147,5 +147,3 @@ export function endingPersonCard(p: EndingPerson): { look: FaceLook; name: Small
 /** 얼굴(64×80)이 왼쪽 밖에서 들어오는 자리: x −72 → 16, 1틱에 8px(`0x4341eb`~`0x43425c`). */
 export const FACE_Y = 0x50;
 export const FACE_SLIDE_X: readonly number[] = Array.from({ length: 12 }, (_, i) => -72 + 8 * i);
-/** 얼굴이 배경으로 녹아드는 단계 수(1틱씩, `0x43230a` 혼합 i/16). */
-export const FACE_DISSOLVE_STEPS = 16;

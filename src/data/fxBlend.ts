@@ -124,3 +124,78 @@ export function mixFxPixel(enc: ArrayLike<number>, bgIndex: number, p4: Uint8Arr
   for (let k = 0; k < 3; k++) n = (n << 4) | Math.min(15, (p4[bgIndex * 3 + k]! * (enc[2]! + 1) + src[k]! * (enc[3]! + 1)) >> 8);
   return cube[n]!;
 }
+
+// ---- 화면 팔레트 색으로 된 RGBA 그림에 거는 셈(유닛·얼굴·아이콘). 0 번(알파 0)은 건너뛰고, 결과가 0 번이면 투명하다. ----
+
+/** 화면 팔레트 하나의 셈 표. */
+export interface ScreenColors {
+  pal: readonly RGB[];
+  p4: Uint8Array;
+  cube: Uint8Array;
+}
+
+const colorTables = new WeakMap<readonly RGB[], ScreenColors>();
+
+/** 팔레트의 4비트 표와 색 큐브(팔레트 배열마다 한 번만 만든다). */
+export function screenColors(pal: readonly RGB[]): ScreenColors {
+  let t = colorTables.get(pal);
+  if (!t) {
+    const p4 = palette4(pal);
+    colorTables.set(pal, (t = { pal, p4, cube: colorCube(p4) }));
+  }
+  return t;
+}
+
+/** 점마다 4비트 (B, R, G) 를 바꿔 큐브로 팔레트 색에 맞춘 새 그림. */
+function mapColors(rgba: Uint8Array, pal: readonly RGB[], f: (c: number, sum: number) => number): Uint8Array {
+  const { cube } = screenColors(pal);
+  const out = new Uint8Array(rgba.length);
+  for (let i = 0; i + 3 < rgba.length; i += 4) {
+    if (rgba[i + 3] === 0) continue;
+    const b = rgba[i + 2]! >> 4;
+    const r = rgba[i]! >> 4;
+    const g = rgba[i + 1]! >> 4;
+    const sum = b + r + g;
+    const at = cube[(f(b, sum) << 8) | (f(r, sum) << 4) | f(g, sum)]!;
+    if (at === 0) continue;
+    const c = pal[at]!;
+    out[i] = c[0];
+    out[i + 1] = c[1];
+    out[i + 2] = c[2];
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
+/** 밝히기 `0x432970`: 성분마다 +n(15 에서 멈춤). */
+export const brightenRgba = (rgba: Uint8Array, n: number, pal: readonly RGB[]): Uint8Array => mapColors(rgba, pal, (c) => Math.min(15, c + n));
+
+/** 어둡게 `0x432a30`: 성분마다 −n(0 에서 멈춤). */
+export const dimRgba = (rgba: Uint8Array, n: number, pal: readonly RGB[]): Uint8Array => mapColors(rgba, pal, (c) => Math.max(0, c - n));
+
+/** 회색 `0x432e2a`: 세 성분을 모두 합 / 3(버림)으로. */
+export const greyRgba = (rgba: Uint8Array, pal: readonly RGB[]): Uint8Array => mapColors(rgba, pal, (_, sum) => Math.trunc(sum / 3));
+
+/** 화면 팔레트 그림을 `0x43230a(b2, b3)` 로 섞는 부호화 그림(encodeFxStep 과 같은 형식). b2 = 배경 비율(0 그림만 ~ 16 배경만). */
+export function encodeBlend(rgba: Uint8Array, b2: number, b3 = 0): Uint8Array {
+  const out = new Uint8Array(rgba.length);
+  for (let i = 0; i + 3 < rgba.length; i += 4) {
+    if (rgba[i + 3] === 0) continue;
+    const c0 = rgba[i + 2]! >> 4;
+    const c1 = rgba[i]! >> 4;
+    const c2 = rgba[i + 1]! >> 4;
+    const w = fxWeights({ mode: 0, b2, b3 }, Math.trunc((c0 + c1 + c2) / 3), 0);
+    if (!w) continue;
+    out[i] = (c0 << 4) | c1;
+    out[i + 1] = (c2 << 4) | (w.bg === 0 ? FX_SOLID : FX_MIX);
+    out[i + 2] = w.bg === 0 ? 0 : w.bg - 1;
+    out[i + 3] = w.src - 1;
+  }
+  return out;
+}
+
+/** 화면 전체 페이드의 단계 수(10 = 그대로, 0 = 검정). */
+export const FADE_FULL = 10;
+
+/** 페이드 한 단계의 화면 성분(`0x4207e1`·`0x4209b5`): 4비트 성분 × 단계 × 10 / 100 을 버림하고 `<< 4`. */
+export const fadeLevel = (v: number, step: number): number => Math.trunc(((v >> 4) * step * 10) / 100) << 4;

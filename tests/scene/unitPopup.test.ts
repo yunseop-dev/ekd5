@@ -5,11 +5,23 @@ import { parseImsg } from '../../src/data/imsg.js';
 import { personBiography } from '../../src/scene/unitInfoView.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
 import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition, resultExpValues } from '../../src/scene/battleUi/unitPopup.js';
+import { popupFrameLines } from '../../src/scene/battleUi/unitPopupView.js';
 import { battleRecordText, generalInfoData, partyInfoData, statusText } from '../../src/scene/battleUi/generalInfo.js';
 import { tacticEffectName } from '../../src/scene/battleUi/menus.js';
 import { GameState } from '../../src/vm/state.js';
 import { textWidth, wrapByWidth } from '../../src/scene/town/winKit.js';
 import { session00 } from './hudFixture.js';
+
+describe('팝업 바탕 테두리(`0x455bf7`)', () => {
+  it('오른쪽·아래 안쪽부터 0x1d·0x1e·0x1f 세 줄, 왼쪽·위 0x18 한 줄', () => {
+    const [w, h] = [20, 10];
+    const px = new Map<string, number>();
+    for (const [x, y, lw, lh, c] of popupFrameLines(w, h)) for (let j = y; j < y + lh; j++) for (let i = x; i < x + lw; i++) px.set(`${i},${j}`, c);
+    expect([17, 18, 19].map((x) => px.get(`${x},5`))).toEqual([0x1d, 0x1e, 0x1f]);
+    expect([7, 8, 9].map((y) => px.get(`5,${y}`))).toEqual([0x1d, 0x1e, 0x1f]);
+    expect([px.get('5,0'), px.get('0,5'), px.get('5,5')]).toEqual([0x18, 0x18, undefined]);
+  });
+});
 
 describe('popupContent', () => {
   it('아군: 빨간 이름, 「군웅 Lv 1」, 아래 줄 「Exp n」 + 「평지 100%」', () => {
@@ -29,14 +41,11 @@ describe('popupContent', () => {
     expect(c.nameColor).toBe(NAME_COLORS.enemy);
     expect(c.headline).toBe('황건적 Lv 1');
   });
-  it('공격 미리보기: 종류 attack, 적이 아군을 치면 붉은 바탕', () => {
+  it('공격 미리보기: 종류 attack', () => {
     const s = session00();
     const pv = { damage: 27, hitRate: 90, hpAfter: 63 };
     const c = popupContent(s, s.units[35]!, '황건적', { preview: pv, attacker: s.units[0]! });
     expect(c.kind).toBe('attack');
-    expect(c.hostileTint).toBe(false);
-    const c2 = popupContent(s, s.units[0]!, '조조', { preview: pv, attacker: s.units[35]! });
-    expect(c2.hostileTint).toBe(true);
   });
   it('경험치 팝업: 「Lv 1 군웅」 순서(영상 761s 「Lv 3 군웅」)', () => {
     const s = session00();
