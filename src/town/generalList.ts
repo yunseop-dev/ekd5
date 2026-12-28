@@ -1,4 +1,5 @@
 // 장수 일람(대화상자 186)의 데이터(순수). 목록 클래스 표 vtable `0x490818`: 열 = `0x47be4b`, 채우기 = `0x47bf18`, 비교 = `0x47c197`, 칸 그리기 = `0x47c855`.
+import { displayName } from '../scene/displayName.js';
 import { computeCombatStats } from '../battle/combatStats.js';
 import type { BattleSession } from '../battle/session.js';
 import { Ailment, UnitStatus, isAllySide } from '../battle/types.js';
@@ -62,7 +63,7 @@ export function battleGeneralRows(session: BattleSession, state: GameState, alli
       return {
         id: u.personId,
         slot: u.slot,
-        name: state.personName(u.personId),
+        name: displayName(state.personName(u.personId)), // `0x47c9b0`
         classId: u.classId,
         level: u.level,
         exp: u.exp,

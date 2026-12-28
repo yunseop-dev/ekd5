@@ -82,6 +82,12 @@ describe('buildUnitInfo(0x4425ff 데이터 조립)', () => {
     expect(info.equipment).toEqual({ weapon: '단검', armor: '가죽갑옷', accessory: '부적' });
   });
 
+  it('이름의 숫자는 지운다(`0x47a957` → `0x407b47`)', () => {
+    const { unit, session, state } = makeSessionAndUnit(Faction.Enemy);
+    state.personName = () => '보병12';
+    expect(buildUnitInfo(unit, session, state).name).toBe('보병');
+  });
+
   it('능력치는 combatStats.computeCombatStats 그대로(장비 보정 포함)', () => {
     const { unit, session, state } = makeSessionAndUnit(Faction.Player);
     const info = buildUnitInfo(unit, session, state);

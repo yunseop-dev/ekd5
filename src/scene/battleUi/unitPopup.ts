@@ -1,6 +1,7 @@
 // 유닛 팝업의 내용·줄 배치·자리(순수). 정보·미리보기 창 `0x44261e`, 결과 창 `0x452964`(우군·적)·`0x452016`(아군). 창 바탕은 모두 `0x455bf7`.
 // 크기는 48px 칸 단위: 정보·미리보기·우군·적 결과 4×2, 아군 결과 4×3. 자리도 칸 단위라 유닛 칸에 딱 붙는다(`0x451c2b`).
 // 영상 대조: S_00 547s 조조, 497s 장보, 277s·949s 공격 미리보기, 948s 장보 결과 창(「장보 Lv 5 도사」, 아래 줄 없음).
+import { displayName } from '../displayName.js';
 import { MAX_LEVEL } from '../../battle/exp.js';
 import { terrainEffect } from '../../battle/combatStats.js';
 import type { BattleSession } from '../../battle/session.js';
@@ -48,7 +49,7 @@ export interface PopupContent {
 /** 이름 테두리(`0x44250b`·`0x4522xx`): 아군 0x2a, 우군 0xad, 적군 0xac. */
 export const NAME_EDGES = { player: 0x2a, ally: 0xad, enemy: 0xac } as const;
 
-/** 장수 이름 끝 숫자 지우기는 vid-dialog 쪽 일(D08) — 여기서는 받은 이름 그대로. */
+/** name 은 데이터 이름(「나무인형12」). 원작 팝업은 이름을 `0x445260` → `0x407b47` 로 얻어 숫자를 뺀다(정보 `0x4425ad`, 결과 `0x4522af`·`0x452b84`). */
 export function popupContent(
   session: BattleSession,
   unit: BattleUnit,
@@ -64,7 +65,7 @@ export function popupContent(
   const isPlayer = unit.faction === Faction.Player;
   return {
     kind,
-    name,
+    name: displayName(name),
     // 행동을 마친 아군은 정보·미리보기 창에서 이름이 회색(0x18)이다(비트 2, `0x44250b`).
     nameInk: isPlayer && unit.actionDone && (kind === 'info' || kind === 'attack') ? 0x18 : 0x12,
     nameEdge: isPlayer ? NAME_EDGES.player : unit.faction === Faction.Ally ? NAME_EDGES.ally : NAME_EDGES.enemy,
