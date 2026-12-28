@@ -149,6 +149,11 @@ export class BattleSession {
   readonly grid: BattleGrid | null;
   /** 0부터 센다(화면·COND_TURN 은 +1). */
   turn = 0;
+  /**
+   * 「턴 수 N/M」 띠에 보이는 턴(0부터). 원작은 띠를 전투 시작·불러오기(`0x45112c`)와 턴 시작 처리(`0x450de5`), 대본 0x5d(`0x41953b`)에서만
+   * 다시 쓴다. 턴 번호는 그 앞(`0x450f16`)에서 오르므로 제한 턴을 넘긴 퇴각과 턴 시작 날씨 변화 동안에는 지난 턴이 그대로 보인다.
+   */
+  shownTurn = 0;
   phase: BattlePhase = 0;
   result: BattleResult = BattleResult.Running;
   /** 출진 장수 레벨 절사 평균 + 보정(L0). 디버그 표시용. */

@@ -774,6 +774,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
         const wx = turnStartWeather(session);
         if (wx?.kindChanged) await renderer.battleWeatherChanged?.(wx);
         session.startPhase(0);
+        session.shownTurn = session.turn;
         // Battle_OneTurn(`0x450dd9`): 턴 표시(`0x47850d`) → 배너 「아군 차례 / 제 N턴」(`0x44cc86`) → B.phase = 0 → 트리거 검사.
         // 배너가 그 턴 트리거(2턴 불·주작·튜토리얼 등)보다 먼저다(D13, 영상 339 s 배너 → 341 s 유비 대사).
         await renderer.battleTurnBanner?.('player', session.turn, session.setup.turnLimit);

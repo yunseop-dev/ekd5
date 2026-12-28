@@ -70,6 +70,7 @@ export function restoreBattleSession(snapshot: BattleSnapshot, state: GameState)
   session.units.splice(0, session.units.length, ...data.units);
   if (data.deployRecords) session.deployRecords.splice(0, session.deployRecords.length, ...data.deployRecords);
   session.turn = data.turn;
+  session.shownTurn = data.turn;
   session.phase = data.phase;
   (session as { baseLevel: number }).baseLevel = data.baseLevel;
   // 원작은 난수 씨앗(`0x4995dc`)을 저장하지 않고, 전투 모드(3)에 들어올 때마다 — 불러오기 포함 — GetTickCount() % 0x7FFFFFFF 로 새로

@@ -1575,7 +1575,7 @@ export class PixiRenderer implements SceneRenderer {
     } else {
       const s = this.battleViewSession;
       this.frame.setBattleReady(this.battleStripReady && !!s);
-      if (s) this.frame.setBattleInfo(battleTitleFor(s.mapIndex, this.state.battleNames), s.turn + 1, s.setup.turnLimit);
+      if (s) this.frame.setBattleInfo(battleTitleFor(s.mapIndex, this.state.battleNames), s.shownTurn + 1, s.setup.turnLimit);
       // 일기토 화면·전투 루프가 끝난 뒤에는 전장 지도를 가린다(D-B12·C09). 작전 종료·보상금 화면(BATTLE_REWARD 는 전투 루프
       // 안에서 돈다)에서는 가리지 않는다 — 영천 영상 1051 s(O14)에 전장 지도가 그대로 떠 있다. 예전 C11 의 「가림」은 사수관
       // 영상 2786 s 기준이었는데, 그 방송은 결과 화면 전부터 전장 지도를 닫아 둔 상태였다(compare-s01 part-c 49행).
@@ -2803,7 +2803,7 @@ export class PixiRenderer implements SceneRenderer {
     const s = this.battleViewSession;
     if (!s) return;
     // 디버그 호환용 글자(화면에는 없음). 띠 표시는 tickFrame → FrameView.
-    this.battleTurnText.text = turnCounterText(s.turn, s.setup.turnLimit);
+    this.battleTurnText.text = turnCounterText(s.shownTurn, s.setup.turnLimit);
     this.battlePhaseText.text = s.phase === 0 ? '아군 차례' : s.phase === 1 ? '우군 차례' : '적군 차례';
     this.battleTurnEndBtn.visible = false;
     this.refreshBattleInfo();
