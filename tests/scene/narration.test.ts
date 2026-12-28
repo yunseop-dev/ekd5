@@ -4,6 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   NARRATION_DIM_LEVELS,
   NARRATION_DARKEN_STEP_MS,
+  NARRATION_H,
+  NARRATION_TEXT_Y,
+  NARRATION_VISIBLE_LINES,
+  NARRATION_Y,
   applyNarration,
   narrationVisibleText,
 } from '../../src/scene/narration.js';
@@ -35,5 +39,13 @@ describe('narrationVisibleText/applyNarration (기존 줄 계산, 회귀 확인�
     let lines = applyNarration([''], '첫줄', false, false);
     lines = applyNarration(lines, '둘째줄', true, true);
     expect(narrationVisibleText(lines)).toBe('첫줄\n둘째줄');
+  });
+});
+
+describe('띠 자리(`0x4349cb`·`0x434b04`)', () => {
+  it('y 360~440: 마을·지도 배경(40~440)과 전투 맵(56~440)의 맨 아래에 붙고, 글자는 368 부터 세 줄이 들어간다', () => {
+    expect([NARRATION_Y, NARRATION_Y + NARRATION_H]).toEqual([360, 440]);
+    expect(NARRATION_TEXT_Y).toBe(368);
+    expect(NARRATION_TEXT_Y + NARRATION_VISIBLE_LINES * 24).toBe(440);
   });
 });

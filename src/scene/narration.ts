@@ -1,6 +1,13 @@
 // NARRATION(0x2c) 하단 띠의 줄 계산. 원본 0x43498f Narration_Print(ekd5-scene-notes.md 3.3·3.3.1).
 // 줄 배열 한 칸 = 띠 한 줄(y 368/392/416, 간격 24). 띠는 3줄까지 보인다.
 
+/**
+ * 띠 자리(`0x4349cb`: y 0x168, 640×0x50)와 글자 첫 줄(`0x434b04`: y 0x170). 게임 화면 좌표라 툴바 40px 를 포함한다 — 마을·지도 배경은
+ * y 40~440(`0x434ce7`), 전투 맵은 56~440 이므로 어느 장면에서나 띠가 맨 아래에 붙는다.
+ */
+export const NARRATION_Y = 360;
+export const NARRATION_H = 80;
+export const NARRATION_TEXT_Y = 368;
 export const NARRATION_VISIBLE_LINES = 3;
 
 /**

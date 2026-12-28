@@ -104,7 +104,7 @@ import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from 
 import { applyCanvasClip, CLIENT_SIZE, visibleCanvasSize } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered, strikeFrames } from './unitAnim.js';
-import { NARRATION_DARKEN_STEP_MS, NARRATION_DIM_LEVELS, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
+import { NARRATION_H, NARRATION_TEXT_Y, NARRATION_Y, NARRATION_DARKEN_STEP_MS, NARRATION_DIM_LEVELS, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TownViewState, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic, presentTacticCaster, tacticDisplayStart } from '../vm/tacticFx.js';
 import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
@@ -1026,9 +1026,9 @@ export class PixiRenderer implements SceneRenderer {
   private initNarration(): void {
     if (this.narrationInit) return;
     this.narrationInit = true;
-    this.narrationBg.rect(0, 320, CANVAS_W, 80).fill(0x000000); // 색은 쓰지 않는다 — darkenNarrationBand 의 필터가 밑의 화면으로 바꾼다
+    this.narrationBg.rect(0, NARRATION_Y, CANVAS_W, NARRATION_H).fill(0x000000); // 색은 쓰지 않는다 — darkenNarrationBand 의 필터가 밑의 화면으로 바꾼다
     this.narrationBg.visible = false;
-    this.narrationText.position.set(64, 328);
+    this.narrationText.position.set(64, NARRATION_TEXT_Y);
     this.uiLayer.addChild(this.narrationBg, this.narrationText);
   }
 
