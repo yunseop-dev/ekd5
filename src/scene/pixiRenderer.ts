@@ -79,7 +79,7 @@ import { DuelView } from './duelView.js';
 import { isArcherClass, walkSe, walkTicks } from './duelPlan.js';
 import { WeatherView } from './weatherView.js';
 import { DialogSkin } from './dialogWindows.js';
-import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, choiceLineText, choiceWindowPos, dialogInnerLayout, SpeakerSide, stripBannerLayout, talkIconPlacement, townDialogWindowY } from './dialogLayout.js';
+import { type BalloonTailKind, CHOICE_INNER, DIALOG_COLORS, WAIT_CURSOR, battleBalloonLayout, centerDialogPos, choiceLineText, choiceWindowPos, dialogInnerLayout, SpeakerSide, stripBannerLayout, talkIconPlacement, townDialogWindowY } from './dialogLayout.js';
 import { displayName } from './displayName.js';
 import { MapOverlay, shadowText } from './mapOverlay.js';
 import { conditionsPlan, startBannerPlan, turnBannerPlan } from './turnBanner.js';
@@ -993,7 +993,9 @@ export class PixiRenderer implements SceneRenderer {
     // 화자 없는 가운데 창(`0x42fca9`): 양피지 352×144(흰 글상자 없음), 본문 남색(0xac, `0x430182`). 영상 1137 s(D40 계열).
     this.resetFrame(this.dialogFrame);
     this.dialogFrame.addChild(this.dialogSkin.frame(this.windowPalette(), 0, 352, 144));
-    this.dialogBox.position.set(CANVAS_W / 2 - 176, (CANVAS_H - 40 - 90) / 2 - 16);
+    // 뷰 크기는 `0x457e24`/`0x457e4b`(뷰 +0x14/+0x18) — 선택지 창과 같은 값이라 전투에서는 전투 뷰 기준이다.
+    const pos = this.battleViewVisible ? centerDialogPos(BATTLE_VIEW_W, BATTLE_VIEW_H) : centerDialogPos(CANVAS_W, CANVAS_H - 40);
+    this.dialogBox.position.set(pos.x, pos.y);
     this.dialogFace.visible = false;
     this.dialogName.text = '';
     this.dialogName.visible = false;

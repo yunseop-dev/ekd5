@@ -1,6 +1,6 @@
 // 대사창·말풍선·선택지 배치와 이름 표시 규칙(순수). 근거: dialogLayout.ts / displayName.ts 주석의 EXE 주소, 영상 frame.
 import { describe, expect, it } from 'vitest';
-import { MARK_WINDOW, battleBalloonLayout, choiceLineText, choiceWindowPos, dialogInnerLayout, talkIconPlacement, windowEdgeColors } from '../../src/scene/dialogLayout.js';
+import { MARK_WINDOW, battleBalloonLayout, centerDialogPos, choiceLineText, choiceWindowPos, dialogInnerLayout, talkIconPlacement, windowEdgeColors } from '../../src/scene/dialogLayout.js';
 import { displayName } from '../../src/scene/displayName.js';
 
 describe('displayName — `0x407b47` 숫자 지우기(D08)', () => {
@@ -63,6 +63,15 @@ describe('battleBalloonLayout — 전투 말풍선(`0x42efde`, D02)', () => {
 
   it('화자가 맵 위에 없으면 꼬리 없이 가운데 근처', () => {
     expect(battleBalloonLayout(null, W, H)).toEqual({ x: 6 * 48 - 224, y: 4 * 48 - 48, tail: null });
+  });
+});
+
+describe('centerDialogPos — 화자 없는 가운데 창(`0x42fc15`)', () => {
+  it('마을(뷰 640×440): (152, 159) — x 는 뷰 폭/2 − 168(창 폭 절반 176 이 아니다)', () => {
+    expect(centerDialogPos(640, 440)).toEqual({ x: 152, y: 159 });
+  });
+  it('전투(뷰 624×384): (144, 131)', () => {
+    expect(centerDialogPos(624, 384)).toEqual({ x: 144, y: 131 });
   });
 });
 
