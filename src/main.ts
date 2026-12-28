@@ -100,7 +100,7 @@ async function main(): Promise<void> {
       ...saveAvailability.hooks,
       // 시작 메뉴 「저장 데이터를 불러온다」(처음 켤 때·게임 오버 뒤): 게임 안 「데이터 보존」 창과 같은 슬롯(localStorage).
       loadSlot: (i) => loadSlot(i),
-      // 게임 종료(게임 오버 「아니오」·시작 메뉴 「게임 종료」): 원작은 프로그램이 끝난다(`0x42e658`). 웹은 메뉴 「게임 종료」와
+      // 게임 종료(게임 오버 「아니오」·시작 메뉴 「게임 종료」·엔딩 뒤 `0x42dcf0(0)`): 원작은 프로그램이 끝난다(`0x42e658`). 웹은 메뉴 「게임 종료」와
       // 같이 게임 화면을 닫고 데이터 선택 화면(원작을 켜기 전 자리)으로 돌아간다.
       onQuit: () => location.reload(),
     };
@@ -193,6 +193,8 @@ async function main(): Promise<void> {
       answerSavePrompt: (yes: boolean) => renderer.debugAnswerSavePrompt(yes),
       /** 게임 오버·시작 메뉴 상태: { picture(LOGO.E5 번호), prompt, startMenu, loadDialog }. */
       gameOverScreen: () => renderer.debugGameOverScreen(),
+      /** 엔딩 장면: title · page0~25 · producer · closing · closingClick · end(null = 엔딩 아님). */
+      ending: () => renderer.debugEnding(),
       /** 「한번 더 플레이하시겠습니까?」 예/아니오. */
       answerGameOver: (yes: boolean) => renderer.debugAnswerGameOver(yes),
       /** 시작 메뉴 단추(0 새 게임·1 불러오기·2 환경 설정·3 게임 종료). */

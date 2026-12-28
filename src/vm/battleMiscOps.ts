@@ -277,7 +277,10 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
       const u = reenterRetreatedUnit(s, a(0), a(1), a(2), a(3), a(4), a(5));
       // 등장 연출(`0x45b181`): 인형 조건 `0x4593a1`(장수 0xa2~0xa9·병과 0x31/0x32)이면 화면 맞춤 → SE42 → 땅에서 솟음(12장 1틱씩),
       // 아니면 SE15 → 화면 맞춤(vm/unitPresence.ts reappearFx).
-      if (u) await reappearFx(r, u);
+      if (u) {
+        state.countSortie(u.personId); // 다시 Unit_Init 을 탄다(`0x45b296`·`0x45b3f2`)
+        await reappearFx(r, u);
+      }
       return true;
     }
     case 0x58: {

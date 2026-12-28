@@ -353,6 +353,6 @@ export interface SceneRenderer {
 
   /** PLAY_MOVIE(0x22) — AVI 없음: 짧은 자막으로 대신한다. */
   playMovie(n: number): Promise<void>;
-  /** GAME_END(0x0f) 엔딩 화면. */
+  /** GAME_END(0x0f) 엔딩 스태프롤(scene/endingPlan.ts). 끝까지 보여 준 뒤 돌아온다 — 그 뒤 처리는 gameLoop 이 한다. */
   showEnding(n: number): Promise<void>;
 }

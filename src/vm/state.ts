@@ -43,6 +43,12 @@ export interface PersonEquip {
   armorExp?: number;
 }
 
+/** 장수 전적(state.battleRecords). */
+export interface BattleRecord {
+  sorties: number;
+  retreats: number;
+}
+
 /** 창고 장비 사본 한 칸의 레벨·경험치(원작 창고 칸 +0x14/+0x15). */
 export interface StoredEquipCopy {
   level: number;
@@ -160,6 +166,33 @@ export class GameState {
       this.personProgress.set(personId, aptitudes ? { ...p, aptitudes } : p);
     }
     this.refreshAptitudes();
+  }
+
+  /**
+   * 장수별 전적(런타임 장수 +0x27 출진수, +0x29 퇴각수, 각각 상한 255) — 엔딩 스태프롤(scene/endingPlan.ts)이 보인다. 이 필드가 없던
+   * 세이브는 0 부터 센다. +0x28(이긴 전투에 끝까지 남은 수, `0x450d78`)은 원작에 읽는 곳이 없어 두지 않는다.
+   */
+  readonly battleRecords = new Map<number, BattleRecord>();
+
+  battleRecord(personId: number): BattleRecord {
+    return this.battleRecords.get(personId) ?? { sorties: 0, retreats: 0 };
+  }
+
+  /** 전투 유닛으로 놓일 때(Unit_Init `0x4448a1` → `0x444961`~): 동료면 출진수 +1, 아니면 전적을 0 으로 되돌린다. */
+  countSortie(personId: number): void {
+    if (!this.partyMembers.has(personId)) {
+      this.battleRecords.delete(personId);
+      return;
+    }
+    const r = this.battleRecord(personId);
+    this.battleRecords.set(personId, { ...r, sorties: Math.min(255, r.sorties + 1) });
+  }
+
+  /** 맵에서 퇴각할 때(`0x4438a5` 방식 0, `0x44398b`~`0x4439cc`): 동료면 퇴각수 +1. */
+  countRetreat(personId: number): void {
+    if (!this.partyMembers.has(personId)) return;
+    const r = this.battleRecord(personId);
+    this.battleRecords.set(personId, { ...r, retreats: Math.min(255, r.retreats + 1) });
   }
 
   /** DATA.E5 그대로의 장수 표(저장하지 않는다). */
@@ -364,7 +397,7 @@ export class GameState {
     const norm = (v: number) => (v === 0xffff ? 0 : v);
     const next: PersonEquip = { ...this.currentEquip(personId) };
     const lvOf = this.personLevel(personId);
-    const classId = this.personProgress.get(personId)?.classId ?? this.persons[personId]?.classId ?? 0;
+    const classId = this.personClassId(personId);
     const unequip = norm(weaponId) === 1;
     const apply = (slot: 0 | 1 | 2, raw: number, rawLevel: number) => {
       const v = norm(raw);
@@ -401,6 +434,11 @@ export class GameState {
     const armorId = p ? (p.armorId === 255 ? EQUIP_NONE : p.armorId) : EQUIP_NONE;
     const weaponId = p ? (p.weaponId === 255 ? EQUIP_NONE : p.weaponId) : EQUIP_NONE;
     return { weaponId, weaponLevel: 1, armorId, armorLevel: 1, accessoryId: EQUIP_NONE };
+  }
+
+  /** 장수의 현재 병과(전투 간 영속화 값 → 마스터 → 0). */
+  personClassId(personId: number): number {
+    return this.personProgress.get(personId)?.classId ?? this.persons[personId]?.classId ?? 0;
   }
 
   /** 장수의 현재 레벨(전투 간 영속화 값 → 마스터 레벨 → 1). */
@@ -470,6 +508,7 @@ export class GameState {
       return;
     }
     if (m !== 0 || this.partyMembers.has(personId)) return;
+    this.battleRecords.delete(personId); // `0x40c70f` 가 마스터를 다시 읽으며 +0x27·+0x29 를 0 으로 둔다(`0x4091b0`)
     const base = this.partyBaseLevel();
     const level = rel <= 50 ? Math.min(base + rel, 50) : Math.max(base - (rel - 50), 1);
     const person = this.persons[personId];
