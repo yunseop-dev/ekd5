@@ -3142,7 +3142,7 @@ export class PixiRenderer implements SceneRenderer {
     const u = s.units[ui.slot]!;
     const { w, h } = this.battleMenuSize;
     const p = cellToStage(u.x, u.y, this.battleScroll);
-    const at = battleMenuPosition(p, w, h, { x: BATTLE_VIEW_X, y: BATTLE_VIEW_Y, w: BATTLE_VIEW_W, h: BATTLE_VIEW_H }, CANVAS_H, CELL_PX);
+    const at = battleMenuPosition(p, w, h, { w: BATTLE_VIEW_W, h: BATTLE_VIEW_H }, CELL_PX);
     this.battleMenu.position.set(at.x, at.y);
     this.rebuildBattleHits();
   }

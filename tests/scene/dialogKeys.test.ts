@@ -165,13 +165,14 @@ describe('책략·도구 목록 창(282/242)', () => {
   });
 
   it('자리: 부대가 맵 화면 왼쪽 절반이면 +64, 아니면 −(폭 + 16). 세로 가운데 맞춤(`0x4681de`~, 영상 S_01 168s)', () => {
-    const view = { x: 0, y: 56, w: 640, h: 400 };
+    const view = { w: 624, h: 384 };
     expect(battleMenuPosition({ x: 298, y: 250 }, 83, 116, view)).toEqual({ x: 362, y: 216 });
     expect(battleMenuPosition({ x: 400, y: 250 }, 83, 116, view)).toEqual({ x: 301, y: 216 });
-    // 맵 화면보다 긴 창도 화면 안에 든다.
-    const p = battleMenuPosition({ x: 298, y: 250 }, 212, 461, view);
-    expect(p.y + 461).toBeLessThanOrEqual(480);
-    expect(p.y).toBeGreaterThanOrEqual(0);
+    // 아래쪽 한계는 맵 화면 높이 384 이고 툴바 56 을 더하지 않는다(`0x4682cc`).
+    expect(battleMenuPosition({ x: 298, y: 392 }, 83, 116, view).y).toBe(384 - 116);
+    expect(battleMenuPosition({ x: 298, y: 56 }, 83, 116, view).y).toBe(22);
+    // 책략 21줄 목록(영상 s45 2401 s): 툴바를 덮고 y 0 에서 시작해, 마지막 줄이 맵 아래 가장자리 스크롤 띠(48px) 밖에 온다.
+    for (const y of [56, 250, 392]) expect(battleMenuPosition({ x: 298, y }, 197, 427, view).y).toBe(0);
   });
 });
 

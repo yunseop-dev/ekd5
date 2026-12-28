@@ -117,14 +117,15 @@ export function tableWindowRows(count: number): { visible: number; scroll: boole
 }
 
 /**
- * 행동 메뉴·목록 창 자리(`0x4681de`~`0x468302`): 부대 칸이 맵 화면 왼쪽 절반이면 칸 왼쪽 + 64, 아니면 칸 왼쪽 − (창 폭 + 16).
- * 세로는 창 가운데를 칸 가운데에 맞추고 맵 화면 아래 끝을 넘지 않게. 맵 화면보다 긴 창(23줄 책략 창)은 원작에서 게임 창 아래로
- * 삐져나가지만 여기서는 화면(640×480) 안으로 올린다 [근사].
+ * 행동 메뉴(`0x45d9bb`)·목록 창(`0x4681de`~`0x468302`) 자리: 부대 칸이 맵 화면 왼쪽 절반이면 칸 왼쪽 + 64, 아니면 칸 왼쪽 − (창 폭 + 16).
+ * 세로는 창 가운데를 칸 가운데에 맞추되, 본 창 위 끝(y 0, 툴바 포함)에서 맵 화면 **높이**(384) 안에 둔다 — 원작은 이 비교에 맵의
+ * 시작 자리(56)를 더하지 않아(`0x457e4b`·`0x4682cc`), 아래쪽 부대의 창은 맵 아래 끝보다 56px 위에서 멈추고 384 보다 긴 목록은 툴바를 덮고 y 0 에서 시작한다.
+ * [확인: 영상 s45 Dy5PABJfHro 2401 s 21줄 책략 창의 위 끝, 행동 메뉴 142장면의 가장 아래 자리]
  */
-export function battleMenuPosition(cell: { x: number; y: number }, w: number, h: number, view: { x: number; y: number; w: number; h: number }, screenH = 480, cellPx = 48): { x: number; y: number } {
-  const x = cell.x - view.x < view.w / 2 ? cell.x + 64 : cell.x - (w + 16);
-  const y = Math.max(view.y, Math.min(view.y + view.h - h, cell.y - Math.trunc((h - cellPx) / 2)));
-  return { x: Math.round(x), y: Math.round(Math.max(0, Math.min(y, screenH - h))) };
+export function battleMenuPosition(cell: { x: number; y: number }, w: number, h: number, view: { w: number; h: number }, cellPx = 48): { x: number; y: number } {
+  const x = cell.x < Math.trunc(view.w / 2) ? cell.x + 64 : cell.x - (w + 16);
+  const y = Math.max(0, Math.min(view.h - h, cell.y - Math.trunc((h - cellPx) / 2)));
+  return { x: Math.round(x), y: Math.round(y) };
 }
 
 export interface TableWindow {
