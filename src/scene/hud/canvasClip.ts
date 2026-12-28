@@ -23,11 +23,17 @@ export function visibleCanvasSize(mode: ClipMode, windows: readonly { right: num
   return { w: Math.min(canvasW, Math.ceil(right)), h: Math.min(canvasH, Math.ceil(bottom)) };
 }
 
-/** 캔버스 오른쪽·아래를 자르고 레이아웃 높이도 줄인다(cssScale = CSS px / 캔버스 px). 값이 같으면 손대지 않는다. */
-export function applyCanvasClip(canvas: HTMLCanvasElement, visible: { w: number; h: number }, canvasW = 640, canvasH = 480, cssScale = 1.5): void {
+/**
+ * 캔버스 오른쪽·아래를 자르고 레이아웃 크기도 줄인다(cssScale = CSS px / 캔버스 px). 폭은 떠 있는 창과 상관없이 본 창 폭(clientW)이라
+ * 바깥 틀(부모 요소)·메뉴바가 본 창과 같은 폭으로 끝난다 — 넘친 창은 틀 밖으로 나와 보인다. 값이 같으면 손대지 않는다.
+ */
+export function applyCanvasClip(canvas: HTMLCanvasElement, visible: { w: number; h: number }, clientW: number, canvasW = 640, canvasH = 480, cssScale = 1.5): void {
   const cutR = Math.max(0, canvasW - visible.w) * cssScale;
   const cutB = Math.max(0, canvasH - visible.h) * cssScale;
   const clip = cutR > 0 || cutB > 0 ? `inset(0px ${cutR}px ${cutB}px 0px)` : '';
+  const frame = canvas.parentElement;
+  const frameW = `${clientW * cssScale}px`;
+  if (frame && frame.style.width !== frameW) frame.style.width = frameW;
   if (canvas.style.clipPath === clip) return;
   canvas.style.clipPath = clip;
   canvas.style.marginBottom = cutB > 0 ? `-${cutB}px` : '';

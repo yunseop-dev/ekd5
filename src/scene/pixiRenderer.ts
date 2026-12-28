@@ -96,7 +96,7 @@ import { presentClassUp, presentLevelUps } from '../vm/levelUpFx.js';
 import { itemUseMeff, presentItemUse } from '../vm/itemUseFx.js';
 import { attackDisplayStart, presentAttackExp, presentGrowth, presentStrikeResult, withDisplayState } from '../vm/resultFx.js';
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
-import { applyCanvasClip, visibleCanvasSize } from './hud/canvasClip.js';
+import { applyCanvasClip, CLIENT_SIZE, visibleCanvasSize } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
 import { poisonTintOn, scrollToCellCentered, strikeFrames } from './unitAnim.js';
 import { NARRATION_DARKEN_STEP_MS, narrationDarkenAlphas, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
@@ -115,7 +115,8 @@ import { Cmd, type CmdId, commandEnabled, type UiModeInput } from './hud/command
 import { FrameView } from './hud/frameView.js';
 import { battleTitleFor } from './battleTitle.js';
 import { getSettings } from './hud/gameSettings.js';
-import { MinimapView } from './hud/minimapView.js';
+import { MinimapView, type MinimapHost } from './hud/minimapView.js';
+import { MinimapWindow, type Rect } from './hud/minimapWindow.js';
 import { openGeneralListWindow, openItemListWindow, openSettingsWindow, openTreasureWindow, openVersionWindow, type WindowHost } from './hud/windows.js';
 import { type GeneralInfoHost, generalInfoData, openGeneralInfo, partyInfoData } from './battleUi/generalInfo.js';
 import { itemInfoData, openItemInfo } from './itemInfo.js';
@@ -248,7 +249,7 @@ interface PlayerPhaseUi {
 /** 대상 칸을 고르는 상태(`0x45731d`). 끝나면 커서를 지운다(`0x4576a0`). */
 const TARGET_MODES: ReadonlySet<string> = new Set(['attack', 'tactic-target', 'item-target']);
 
-/** 메시지 상자 아이콘(대화상자 339·340 의 「#137」). */
+/** 메시지 상자 아이콘(대화상자 339·340 의 「#137」). 전장 지도 창의 제목 그림도 같다(`0x461c78`). */
 const MESSAGE_ICON_ID = 137;
 
 /** 전투 걷기 한 틱(`0x4036a0(1)`). */
@@ -323,6 +324,7 @@ export class PixiRenderer implements SceneRenderer {
   private readonly hudAssets: HudAssets;
   readonly frame: FrameView;
   private readonly minimap: MinimapView;
+  private readonly minimapWindow: MinimapWindow;
   private readonly unitPopup: UnitPopupView;
   /** 빈 칸 커서 지형 팝업(D-B3). */
   private readonly terrainPopup: TerrainPopupView;
@@ -363,15 +365,17 @@ export class PixiRenderer implements SceneRenderer {
       toolbarIcon: (battle, image, disabled) => this.hudAssets.toolbarIcon(battle, image, disabled),
       bird: (red) => this.hudAssets.bird(red),
     });
-    this.minimap = new MinimapView({
+    const minimapHost: MinimapHost = {
       grid: () => this.battleGrid(),
       scroll: () => this.battleScroll,
       units: () => this.battleViewSession?.units ?? [],
       setScroll: (x, y) => this.setBattleScroll(x, y),
-      viewOrigin: () => ({ x: BATTLE_VIEW_X, y: BATTLE_VIEW_Y }),
+      screen: () => this.minimapWindow.screen(),
       // 원작 전투 상태 +0x520: 아군 차례(`0x450130`) 동안만 1 — 대상 고르기 중에도 받는다.
       acceptsInput: () => this.bp !== null,
-    });
+    };
+    this.minimap = new MinimapView(minimapHost);
+    this.minimapWindow = new MinimapWindow(this.app.canvas as HTMLCanvasElement, this.minimap, minimapHost, () => audioSettings.unlock());
     this.unitPopup = new UnitPopupView({ icon: (name) => this.hudAssets.markIcon(name) });
     this.battleArt = new BattleArt(files);
     setDialogSound((se) => this.playSe(se, 1));
@@ -390,7 +394,8 @@ export class PixiRenderer implements SceneRenderer {
     const canvas = this.app.canvas as HTMLCanvasElement;
     canvas.addEventListener('pointerdown', (e) => {
       audioSettings.unlock(); // 브라우저 오토플레이 정책: 첫 사용자 제스처에서 한 번 해제 시도(소리 섹션 참고)
-      // 툴바·전장 지도 창 위 클릭은 게임(대사 넘김·맵 클릭)으로 새지 않는다.
+      this.minimap.active = false;
+      // 툴바 위 클릭은 게임(대사 넘김·맵 클릭)으로 새지 않는다.
       if (this.hudPointerDown(e)) return;
       this.clickSeq += 1;
       setDialogPointer(this.canvasToStage(e));
@@ -399,7 +404,6 @@ export class PixiRenderer implements SceneRenderer {
     });
     canvas.addEventListener('pointermove', (e) => {
       const hp = this.canvasToStage(e);
-      if (this.minimap.pointerMove(hp.x, hp.y)) return;
       setDialogPointer(hp);
       this.handleTownPointerMove(e);
       this.handleBattlePointerMove(e);
@@ -419,7 +423,6 @@ export class PixiRenderer implements SceneRenderer {
     });
     window.addEventListener('pointerup', () => {
       this.battleLeftHeld = false;
-      this.minimap.pointerUp();
       this.battleTableDrag = null;
       if (this.pressedCmd !== null) {
         const cmd = this.pressedCmd;
@@ -527,6 +530,7 @@ export class PixiRenderer implements SceneRenderer {
     this.weatherView.setChrome(false);
     this.dialogName.setFonts(this.fontData);
     this.dialogBody.setFonts(this.fontData);
+    void this.readExe().then((exe) => this.minimapWindow.setIcon(exe && extractIconResource(exe, MESSAGE_ICON_ID, 16)));
     // 창 조각(MARK.E5)·클릭 대기 커서(EKD5.EXE RT_CURSOR)는 기다리지 않고 미리 읽는다(못 읽으면 단색 창·기본 커서).
     void this.dialogSkin.load();
     void this.loadWaitCursor();
@@ -1519,13 +1523,14 @@ export class PixiRenderer implements SceneRenderer {
     };
   }
 
-  /** 툴바·전장 지도 창 위 포인터 다운. true 면 게임 쪽으로 넘기지 않는다. */
+  /** 툴바 위 포인터 다운. true 면 게임 쪽으로 넘기지 않는다. */
   private hudPointerDown(e: PointerEvent): boolean {
     const p = this.canvasToStage(e);
-    // 행동 메뉴·목록·확인 상자는 나중에 열린 모달 대화상자라 전장 지도(모달리스) 위에 뜨고, 겹친 곳의 누름도 먼저 받는다.
+    // 전장 지도 위 클릭은 그 창(minimapWindow.ts)이 받는다. 지도와 겹친 자리의 클릭이 캔버스로 오는 것은 그 위에 다른 창이 떠 구멍이
+    // 난 때뿐이다: 행동 메뉴·목록·확인 상자는 나중에 열린 모달 대화상자라 먼저 받고, 유닛·지형 팝업 자리면 밑의 칸으로 새지 않게 막는다.
     const m = this.battleMenu;
     const overMenu = m.visible && p.x >= m.x && p.x < m.x + this.battleMenuSize.w && p.y >= m.y && p.y < m.y + this.battleMenuSize.h;
-    if (this.battleViewVisible && !overMenu && !this.battleConfirm.visible && this.minimap.pointerDown(p.x, p.y)) return true;
+    if (this.battleViewVisible && !overMenu && !this.battleConfirm.visible && this.minimap.contains(p.x, p.y)) return true;
     if (overMenu) return false;
     // 툴바 단추 위만 가로챈다(띠의 빈 곳 클릭은 예전처럼 대사 넘김 — 개발 훅 advance() 가 (0,0) 을 누른다).
     const b = this.frame.hitButton(p.x, p.y);
@@ -1539,7 +1544,14 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 매 프레임: 띠 모드·툴바 켜짐·간웅도·전투 라벨·전장 지도. */
   private tickFrame(): void {
-    this.updateCanvasClip();
+    const above = this.updateCanvasClip();
+    this.updateFrame();
+    // 전장 지도는 전투 층과 함께 보이고 사라진다(battleTopLayer — 페이드 동안 숨김 포함).
+    if (!this.battleTopLayer.visible) this.minimap.setSuppressed(true);
+    this.minimapWindow.sync(above);
+  }
+
+  private updateFrame(): void {
     // [근사] 페이드 덮개는 툴바 아래 층이라 그 위의 전장 지도·팝업은 페이드 동안 숨긴다(원작 팔레트 페이드가 따로 뜬 창에 미치는지는 미확인).
     this.battleTopLayer.visible = this.battleLayer.visible && this.fadeOverlay.alpha === 0;
     if (this.titleCardBox) {
@@ -1566,28 +1578,31 @@ export class PixiRenderer implements SceneRenderer {
       // 안에서 돈다)에서는 가리지 않는다 — 영천 영상 1051 s(O14)에 전장 지도가 그대로 떠 있다. 예전 C11 의 「가림」은 사수관
       // 영상 2786 s 기준이었는데, 그 방송은 결과 화면 전부터 전장 지도를 닫아 둔 상태였다(compare-s01 part-c 49행).
       this.minimap.setSuppressed(this.duelView.visible || !this.battleSession);
-      this.minimap.update();
     }
   }
 
   /**
    * 원작 창처럼 마을·CG 는 배경(y 40~440) 아래, 전투는 맵(624×384) 오른쪽·아래를 잘라 검은 띠를 없앤다(D-T4, hud/canvasClip.ts). 떠 있는 winKit 창(화면 전체
-   * 덮개 + 창 틀 두 자식)이 그보다 아래로 내려가면 그 끝까지 보인다.
+   * 덮개 + 창 틀 두 자식)이 그보다 아래로 내려가면 그 끝까지 보인다. 떠 있는 창들의 자리를 돌려준다(전장 지도가 그 밑으로 간다).
    */
-  private updateCanvasClip(): void {
-    const ends: { right: number; bottom: number }[] = [];
+  private updateCanvasClip(): Rect[] {
+    const windows: Rect[] = [];
     for (const c of this.app.stage.children) {
       if (!c.visible || !(c instanceof Container) || c.children.length !== 2) continue;
       const [veil, frame] = c.children;
       if (!(veil instanceof Graphics) || !(frame instanceof Container) || frame instanceof Graphics) continue;
       const vb = veil.getLocalBounds();
       if (vb.width < CANVAS_W || vb.height < CANVAS_H) continue;
-      ends.push({ right: frame.x + frame.width, bottom: frame.y + frame.height });
+      windows.push({ x: frame.x, y: frame.y, w: frame.width, h: frame.height });
     }
     // 행동 메뉴·확인 상자도 원작에서는 최상위 창이라 게임 창 밖으로 넘칠 수 있다.
-    for (const c of [this.battleMenu, this.battleConfirm]) if (this.battleViewVisible && c.visible) ends.push({ right: c.x + c.width, bottom: c.y + c.height });
+    for (const c of [this.battleMenu, this.battleConfirm]) if (this.battleViewVisible && c.visible) windows.push({ x: c.x, y: c.y, w: c.width, h: c.height });
     const mode = this.titleCardBox !== null ? 'title' : this.battleViewVisible ? 'battle' : 'town';
-    applyCanvasClip(this.app.canvas as HTMLCanvasElement, visibleCanvasSize(mode, ends, CANVAS_W, CANVAS_H), CANVAS_W, CANVAS_H);
+    const ends = windows.map((r) => ({ right: r.x + r.w, bottom: r.y + r.h }));
+    applyCanvasClip(this.app.canvas as HTMLCanvasElement, visibleCanvasSize(mode, ends, CANVAS_W, CANVAS_H), CLIENT_SIZE[mode].w, CANVAS_W, CANVAS_H);
+    // 커서 옆 팝업도 전장 지도 위에 뜬다(D-B5). 캔버스를 넓히지는 않는다.
+    for (const c of [this.unitPopup.container, this.terrainPopup.container]) if (this.battleViewVisible && c.visible) windows.push({ x: c.x, y: c.y, w: c.width, h: c.height });
+    return windows;
   }
 
   private windowHost(): WindowHost {
@@ -1707,7 +1722,7 @@ export class PixiRenderer implements SceneRenderer {
     toolbar: { cmd: number; enabled: boolean; x: number; y: number; w: number; h: number }[];
     town: { left: string; right: string };
     battleLabels: { name: string; turn: string };
-    minimap: { visible: boolean; x: number; y: number; w: number; h: number };
+    minimap: ReturnType<MinimapView['debugState']>;
     popup: PopupContent | null;
     generalInfo: boolean;
   } {
@@ -2344,9 +2359,9 @@ export class PixiRenderer implements SceneRenderer {
       this.battleConditionsWin,
     );
     this.battleLayer.visible = false;
-    // 전장 지도는 본 창 위에 따로 뜬 창이라 툴바·띠까지 덮는다(처음 자리 = 클라이언트 맨 위, `0x44c9cf`). 그래서 툴바(frame)보다
-    // 위 층에 둔다. 전장 지도(자식 창)는 커서 팝업보다 아래(D-B5)라 팝업도 같은 층에 올린다. 보이는 때는 전투 층과 같다(tickFrame).
-    this.battleTopLayer.addChild(this.minimap.container, this.unitPopup.container, this.terrainPopup.container, this.battleMenu, this.battleConfirm);
+    // 커서 팝업·행동 메뉴·확인 상자는 따로 뜬 창이라 툴바(frame)보다 위 층에 둔다. 보이는 때는 전투 층과 같다(tickFrame). 전장 지도는
+    // 캔버스 밖 요소(minimapWindow.ts)이고, 이 층의 창들과 겹치면 지도 쪽을 뚫는다.
+    this.battleTopLayer.addChild(this.unitPopup.container, this.terrainPopup.container, this.battleMenu, this.battleConfirm);
     this.app.stage.addChildAt(this.battleTopLayer, this.app.stage.getChildIndex(this.frame.container) + 1);
     this.battleTopLayer.visible = false;
   }
@@ -2386,7 +2401,7 @@ export class PixiRenderer implements SceneRenderer {
     try {
       if (!this.smlmapEntries) this.smlmapEntries = loadSmlmap(await this.files.read('SMLMAP.E5'));
       const e = this.smlmapEntries[k];
-      if (e && grid) this.minimap.setMapTexture(indexedToTexture(e.subarray(0, grid.w * 6 * grid.h * 6), this.battlePal, grid.w * 6, grid.h * 6));
+      if (e && grid) this.minimapWindow.setMap({ rgba: toRGBA(e.subarray(0, grid.w * 6 * grid.h * 6), this.battlePal), width: grid.w * 6, height: grid.h * 6 });
     } catch (err) {
       this.logUnimplemented(0x27, `SMLMAP.E5 읽기 실패: ${String(err)}`, -1);
     }

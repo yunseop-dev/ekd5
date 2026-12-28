@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BATTLE_TITLE_MS } from '../../src/scene/battleTitleCard.js';
 import { DUEL_PATTERN_OFFSET } from '../../src/scene/duelView.js';
-import { visibleCanvasSize } from '../../src/scene/hud/canvasClip.js';
+import { applyCanvasClip, visibleCanvasSize } from '../../src/scene/hud/canvasClip.js';
 import { battleEmptyCells } from '../../src/scene/hud/frameView.js';
 import { LOOT_TILE_OFFSET } from '../../src/scene/hud/lootStrip.js';
 import { SETTINGS_WINDOW_POS } from '../../src/scene/hud/windows.js';
@@ -72,6 +72,20 @@ describe('D-T4 창 아래 자르기', () => {
     expect(visibleCanvasSize('battle', [{ right: 300, bottom: 470 }])).toEqual({ w: 624, h: 470 }); // 행동 메뉴가 창 밖으로 넘친 때
     expect(visibleCanvasSize('battle', [{ right: 631.5, bottom: 300 }])).toEqual({ w: 632, h: 440 });
     expect(visibleCanvasSize('town', [{ right: 700, bottom: 600 }])).toEqual({ w: 640, h: 480 });
+  });
+
+  it('바깥 틀 폭은 본 창 폭(전투 624 → 936 px)이고, 넘친 창이 떠도 틀은 그대로, 마을로 가면 원래대로', () => {
+    const frame = { style: { width: '' } };
+    const canvas = { style: { clipPath: '', marginBottom: '' }, parentElement: frame } as unknown as HTMLCanvasElement;
+    applyCanvasClip(canvas, { w: 624, h: 440 }, 624);
+    expect(canvas.style).toMatchObject({ clipPath: 'inset(0px 24px 60px 0px)', marginBottom: '-60px' });
+    expect(frame.style.width).toBe('936px');
+    applyCanvasClip(canvas, { w: 640, h: 480 }, 624);
+    expect(canvas.style).toMatchObject({ clipPath: '', marginBottom: '' });
+    expect(frame.style.width).toBe('936px');
+    applyCanvasClip(canvas, { w: 640, h: 440 }, 640);
+    expect(canvas.style).toMatchObject({ clipPath: 'inset(0px 0px 60px 0px)', marginBottom: '-60px' });
+    expect(frame.style.width).toBe('960px');
   });
 });
 

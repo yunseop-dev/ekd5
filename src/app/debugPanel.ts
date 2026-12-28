@@ -17,10 +17,12 @@ export interface DebugPanelHandle {
  * BGM은 원작 CD-DA라 파일이 없을 수 있으니, 트랙 번호 자체는 보여 주되 "소리 남/무음"은 별도 표시한다. */
 export function mountDebugPanel(root: HTMLElement, state: GameState, getBgmTrack?: () => number): DebugPanelHandle {
   root.innerHTML = '';
-  const el = document.createElement('div');
+  // 게임 화면 아래에 둔다 — 오른쪽은 전장 지도 창 자리다. 제목을 누르면 접힌다.
+  const el = document.createElement('details');
+  el.open = true;
   el.className = 'ekd5-debug';
   el.innerHTML = `
-    <h2>디버거</h2>
+    <summary>디버거</summary>
     <div><b>파일</b>: <span id="dbg-file">-</span></div>
     <div><b>섹션</b>: <span id="dbg-section">-</span></div>
     <div><b>트리거</b>: <span id="dbg-trigger">-</span></div>
