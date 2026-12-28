@@ -107,7 +107,7 @@ export function tacticPreview(session: BattleSession, casterSlot: number, target
   const swap = isAllySide(c.slot) === isAllySide(t.slot);
   const terr = session.terrainAt(t.x, t.y);
   const valid = !(terr !== null && tactic.effectType <= TacticEffect.Wind && !terrainAllowsTarget(tactic.effectType, terr)) && !(tacticId === RECALL_TACTIC_ID && c === t);
-  const hitRate = valid ? tacticHitChance(tacticId, c, t, cs, ts, swap) : 0;
+  const hitRate = valid ? tacticHitChance(tacticId, c, t, cs, ts, swap, session.setup.enemyLeader) : 0;
   const name = tacticEffectName(tactic.effectType);
   const base = { damage: 0, hitRate, hpAfter: t.hp, mpAfter: t.mp };
   if (!tacticPicksAllies(tactic)) {

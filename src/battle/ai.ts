@@ -13,14 +13,14 @@ import {
   RECALL_TACTIC_ID,
   canCast,
   mpCost,
-  statusAilmentFor,
   tacticDamage,
   tacticFactionAllows,
   tacticHitChance,
+  tacticWasted,
   terrainAllowsTarget,
   weatherKindOf,
 } from './tactics.js';
-import { Ailment, type BattleUnit, DIR_OFFSETS, Faction, NO_PERSON, NO_UNIT, UnitStatus, isAllySide } from './types.js';
+import { Ailment, type BattleUnit, DIR_OFFSETS, NO_PERSON, NO_UNIT, UnitStatus, isAllySide } from './types.js';
 
 /**
  * 내부 AI 모드(스크립트 0~6 → types.ts scriptAiToInternal 로 이미 변환됨). AI 본체 `0x43ce0c` 의 switch 표 `0x43d4fc`
@@ -833,17 +833,7 @@ function aiValidTarget(session: BattleSession, caster: BattleUnit, target: Battl
   if (!tacticFactionAllows(t, caster, target)) return false;
   const terr = session.terrainAt(target.x, target.y);
   if (t.effectType <= 3 && terr !== null && !terrainAllowsTarget(t.effectType, terr)) return false;
-  // 0x422aba 의 낭비 방지(formula-notes 0.5): AI 가 쓰는 갈래에 해당하는 것만.
-  if (id === 20 && caster.hp >= caster.maxHp) return false;
-  if (id === 22 && caster.mp >= caster.maxMp) return false;
-  const ail = statusAilmentFor(id);
-  if (ail !== null && (target.ailments & ail) !== 0) return false; // 31~37: 대상이 이미 그 상태면 불가
-  if (id >= 39 && id <= 43 && target.hp >= target.maxHp) return false;
-  if ((id === 44 || id === 45) && target.mp >= target.maxMp) return false;
-  if ((id === 46 || id === 47) && (target.ailments & 0x1e) === 0) return false;
-  // 57 회귀(`0x422eb8`): 자기 자신·아직 행동하지 않은 유닛·플레이어 부대에게는 쓰지 않는다.
-  if (id === RECALL_TACTIC_ID && (target === caster || !(target.actionDone || target.moveDone) || target.faction === Faction.Player)) return false;
-  return true;
+  return !tacticWasted(id, caster, target, true);
 }
 
 /** 시전자의 목표 유닛(unit +0x08, 스크립트 모드 3·5 목표 장수) 슬롯. 없으면 -1. */
@@ -897,7 +887,7 @@ export function tacticTargetScore(session: BattleSession, caster: BattleUnit, ta
   let score = 0;
   switch (kind) {
     case 'damage': {
-      const dmg = tacticDamage(id, caster, target, cStats, tStats, session.rng, true, swapToAlly).value;
+      const dmg = tacticDamage(id, caster, target, cStats, tStats, session.rng, true, swapToAlly, session.setup.enemyLeader).value;
       const ratio = target.maxHp > 0 ? Math.floor((dmg * 10) / target.maxHp) : 0;
       if (dmg >= target.hp) score = 76;
       else if (ratio >= 3) score = 30;
@@ -916,12 +906,12 @@ export function tacticTargetScore(session: BattleSession, caster: BattleUnit, ta
       return caster.mp <= Math.floor(caster.maxMp / 5) && target.mp >= 30 ? 20 : 0;
     case 'confuse':
       // 명중이 35 미만이면 범위 보너스도 붙지 않는다(`0x43bbe4` jb `0x43bc49`).
-      if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly) < 35) return 0;
+      if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly, session.setup.enemyLeader) < 35) return 0;
       score = 15 + (hpPercent(target) >= 80 ? 15 : 0);
       return hasArea ? areaBonus(session, caster, id, center, score, 0) : score;
     case 'silence':
       if (!isMageFamily(familyOf(target.classId))) return 0;
-      if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly) < 60) return 0;
+      if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly, session.setup.enemyLeader) < 60) return 0;
       return 15 + (hpPercent(target) >= 80 ? 7 : 0);
     case 'heal':
       return needsHeal(target) ? 50 + (id === 40 ? 5 : id === 43 ? 10 : 0) : 0;

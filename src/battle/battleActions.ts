@@ -223,7 +223,7 @@ export function resolveTacticCast(
       eff.heal = h;
     };
     const damage = (id: number): boolean => {
-      const dmg = tacticDamage(id, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+      const dmg = tacticDamage(id, caster, target, casterStats, targetStats, rng, true, swapToAlly, session.setup.enemyLeader);
       eff.hit = dmg.hit;
       if (!dmg.hit) return false;
       target.hp = Math.max(0, target.hp - dmg.value);
@@ -267,7 +267,7 @@ export function resolveTacticCast(
     } else if (HEAL_HP_IDS.has(tacticId)) {
       heal();
       // 백호(`0x426bab`): 회복 뒤 명중 판정(`0x43d5c0`)이 성공하면 상태이상을 모두 푼다(`0x4234bd(67)`).
-      if (tacticId === 67 && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly))) {
+      if (tacticId === 67 && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader))) {
         target.ailments = 0;
         eff.ailmentsCleared = true;
       }
@@ -280,7 +280,7 @@ export function resolveTacticCast(
       gainExp(target, 'other');
     } else if (HP_DAMAGE_TACTIC_IDS.has(tacticId) || tacticId === MP_DAMAGE_TACTIC_ID) {
       if (tacticId === MP_DAMAGE_TACTIC_ID) {
-        const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly);
+        const dmg = tacticDamage(tacticId, caster, target, casterStats, targetStats, rng, true, swapToAlly, session.setup.enemyLeader);
         eff.hit = dmg.hit;
         if (dmg.hit) {
           target.mp = Math.max(0, target.mp - dmg.value);
@@ -291,7 +291,7 @@ export function resolveTacticCast(
         // 33~36 은 상태이상 처리기 `0x425be1` 을 탄다: 상태이상 명중(`0x425cd5` → `0x43d5c0`)을 먼저 굴리고, 피해(`0x425d4b` → `0x43e0ba`)가
         // 같은 확률을 **다시** 굴린다. 넷 다 나올 수 있다(둘 다·상태이상만·피해만·둘 다 빗나감).
         const kind = STATUS_WITH_DAMAGE_KINDS[tacticId];
-        const statusHit = kind !== undefined && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly));
+        const statusHit = kind !== undefined && rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader));
         damage(tacticId);
         if (kind !== undefined) {
           eff.kind = statusHit ? kind : 0;
@@ -305,7 +305,7 @@ export function resolveTacticCast(
         gainExp(target, eff.killed ? 'hpDamageKill' : 'hpDamageNonKill');
       }
     } else if (STATUS_ONLY_IDS.has(tacticId)) {
-      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
         const ail = statusAilmentFor(tacticId);
@@ -316,7 +316,7 @@ export function resolveTacticCast(
       }
       gainExp(target, 'other');
     } else if (CLEAR_AILMENT_IDS.has(tacticId) && clearsAllAilments(tacticId)) {
-      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
         target.ailments = 0;
@@ -330,7 +330,7 @@ export function resolveTacticCast(
       gainExp(target, 'other');
     } else if (tacticId === RECALL_TACTIC_ID) {
       // 회귀: 명중 100%(HIT_FIXED_100). 결과를 쓸 때 대상의 행동·이동 완료를 지운다 — 이미 행동한 유닛이 다시 움직인다.
-      eff.hit = rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly));
+      eff.hit = rng.percent(tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader));
       if (eff.hit) {
         target.actionDone = false;
         target.moveDone = false;
@@ -338,7 +338,7 @@ export function resolveTacticCast(
       gainExp(target, 'other');
     } else {
       // 능력 증감(23~30 하강, 48~56 상승). 0.5.
-      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly);
+      const chance = tacticHitChance(tacticId, caster, target, casterStats, targetStats, swapToAlly, session.setup.enemyLeader);
       eff.hit = rng.percent(chance);
       if (eff.hit) {
         const down = debuffStatIndex(tacticId, targetIsMage);
