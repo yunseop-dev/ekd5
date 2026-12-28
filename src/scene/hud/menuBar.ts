@@ -8,7 +8,7 @@ export interface HudCommandSink {
 }
 
 const CSS = `
-.ekd5-menubar{display:flex;gap:0;background:#c0c0c0;height:27px;align-items:stretch;font-family:'GulimChe','굴림체',Gulim,'Malgun Gothic',sans-serif;font-size:18px;color:#000;user-select:none;border-bottom:1px solid #808080;box-shadow:0 1px 0 #fff;position:relative;width:960px}
+.ekd5-menubar{display:flex;gap:0;background:#c0c0c0;height:27px;align-items:stretch;font-family:'GulimChe','굴림체',Gulim,'Malgun Gothic',sans-serif;font-size:18px;color:#000;user-select:none;border-bottom:1px solid #808080;box-shadow:0 1px 0 #fff;position:relative;width:100%}
 .ekd5-menubar .mb-title{padding:2px 12px;cursor:default;line-height:22px}
 .ekd5-menubar .mb-title.off{color:#808080;text-shadow:1px 1px 0 #fff}
 .ekd5-menubar .mb-title.open{background:#000080;color:#fff;text-shadow:none}
