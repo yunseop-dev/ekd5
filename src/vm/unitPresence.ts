@@ -15,6 +15,7 @@
 import { selectUnits } from './battleOps.js';
 import { retreatLineImsgIndex } from '../battle/critLine.js';
 import type { BattleSession } from '../battle/session.js';
+import { turnLimitRetreatSlots } from '../battle/victory.js';
 import { type BattleUnit, Faction, UnitStatus } from '../battle/types.js';
 import type { Arg } from '../data/eex.js';
 import type { SceneRenderer } from '../scene/renderer.js';
@@ -87,6 +88,13 @@ export async function withdrawZeroHpWithFx(state: GameState, r: SceneRenderer): 
     if (await withdrawWithFx(state, r, s, u, { story: false, center: false }, false)) n++;
   }
   return n;
+}
+
+/** 제한 턴 초과 퇴각(`0x450f63`~`0x450fe1`): 대상(battle/victory.ts turnLimitRetreatSlots)마다 `0x4438a5(0, 0)`. */
+export async function withdrawTurnLimitWithFx(state: GameState, r: SceneRenderer): Promise<void> {
+  const s = state.battle;
+  if (!s) return;
+  for (const slot of turnLimitRetreatSlots(s.units)) await withdrawWithFx(state, r, s, s.units[slot]!, { story: false, center: false }, false);
 }
 
 /**

@@ -1,6 +1,6 @@
 // 승패 판정·제한 턴·유닛 수 세기(순수 함수). 근거: ekd5-battle-notes-map.md 0.6/0.7.
 // 조립 힌트: 전투 루프가 트리거 검사 시점마다 isVictory/isDefeat 를 불러 GameState.battleOutcome 을 채우고,
-// 턴 시작마다 isTurnLimitExceeded → forceRetreatAllies + 패배 처리를 한다. COND_UNIT_COUNT 는 countUnits 로.
+// 턴 시작마다 isTurnLimitExceeded → turnLimitRetreatSlots + 패배 처리를 한다. COND_UNIT_COUNT 는 countUnits 로.
 import { type BattleUnit, Faction, NO_PERSON, UnitStatus, isAllySide } from './types.js';
 
 type UnitLike = Pick<BattleUnit, 'slot' | 'personId' | 'faction' | 'status'>;
@@ -49,16 +49,13 @@ export function isTurnLimitExceeded(turn: number, limit: number): boolean {
 }
 
 /**
- * 제한 턴 초과 처리: 아군측 슬롯 0~34 를 퇴각시킨다(그다음 결과 = 패배).
- * 추정: 대기(숨김) 유닛까지 퇴각으로 바꾼다. 결과가 패배로 고정되므로 화면 차이는 없다.
- * 새 배열을 돌려준다(입력 불변).
+ * 제한 턴 초과 때 퇴각하는 유닛의 슬롯(그다음 결과 = 패배). 아군측 슬롯 0~34 를 돌지만 장수 번호가 0(조조)인 유닛만
+ * 퇴각시키고(`0x450f91` `0x41c700` = 장수 번호, `0x450f96` 0 이 아니면 건너뜀), 조조가 없으면 맵 위의 슬롯 0 을 퇴각시킨다(`0x450fbe`).
+ * 공용 퇴장 `0x4438a5` 는 맵 위 유닛만 다룬다.
  */
-export function forceRetreatAllies<T extends UnitLike>(units: readonly T[]): T[] {
-  return units.map((u) =>
-    isAllySide(u.slot) && (u.status === UnitStatus.Waiting || u.status === UnitStatus.OnMap)
-      ? { ...u, status: UnitStatus.Retreated }
-      : u,
-  );
+export function turnLimitRetreatSlots(units: readonly UnitLike[]): number[] {
+  const cao = units.filter((u) => isAllySide(u.slot) && u.personId === 0 && u.status !== UnitStatus.Empty);
+  return (cao.length > 0 ? cao : units.filter((u) => u.slot === 0)).filter((u) => u.status === UnitStatus.OnMap).map((u) => u.slot);
 }
 
 export interface Rect {

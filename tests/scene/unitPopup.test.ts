@@ -1,7 +1,11 @@
 // 유닛 팝업 내용·배치(vid-hud D21/D23/D24/D29). 영상 547s(조조 아군)·497s(장보 적군)·277s(공격 미리보기)·761s(경험치).
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { parseImsg } from '../../src/data/imsg.js';
+import { personBiography } from '../../src/scene/unitInfoView.js';
+import { DATA_DIR, hasDataDir } from '../helpers.js';
 import { NAME_COLORS, POPUP_H, POPUP_W, barSegments, popupContent, popupPosition, resultExpValues } from '../../src/scene/battleUi/unitPopup.js';
-import { generalInfoData, statusText } from '../../src/scene/battleUi/generalInfo.js';
+import { battleRecordText, generalInfoData, partyInfoData, statusText } from '../../src/scene/battleUi/generalInfo.js';
 import { tacticEffectName } from '../../src/scene/battleUi/menus.js';
 import { GameState } from '../../src/vm/state.js';
 import { textWidth, wrapByWidth } from '../../src/scene/town/winKit.js';
@@ -103,6 +107,24 @@ describe('장수 정보(대화상자 166) 데이터', () => {
     expect(d.gold).toBeNull();
     expect(generalInfoData(s.units[0]!, s, new GameState()).gold).toBe(0);
     expect(d.belong).toBe('【적군】');
+  });
+  it('장수열전 전적 줄(`0x47a716`~`0x47a760`): 동료만, 숫자는 %2d', () => {
+    const s = session00();
+    const state = new GameState();
+    state.partyMembers.add(0);
+    state.battleRecords.set(0, { sorties: 7, retreats: 12 });
+    state.battleRecords.set(s.units[35]!.personId, { sorties: 3, retreats: 1 });
+    expect(generalInfoData(s.units[0]!, s, state).battleRecord).toBe('출진수  7  퇴각수 12');
+    expect(generalInfoData(s.units[35]!, s, state).battleRecord).toBe('');
+    expect(partyInfoData(state, 0).battleRecord).toBe('출진수  7  퇴각수 12');
+    state.battleRecords.set(0, { sorties: 255, retreats: 0 });
+    expect(battleRecordText(state, 0)).toBe('출진수 255  퇴각수  0');
+  });
+  it.skipIf(!hasDataDir)('열전 글은 모두 칸(83 DLU, 12px 열 줄) 안에 들어가 전적 줄과 겹치지 않는다', () => {
+    const imsg = parseImsg(new Uint8Array(readFileSync(`${DATA_DIR}/IMSG.E5`)));
+    const rows = Array.from({ length: 199 }, (_, id) => wrapByWidth(personBiography(imsg, id) ?? '', 139).length);
+    expect(Math.max(...rows)).toBeLessThanOrEqual(10);
+    expect(Math.max(...rows)).toBeGreaterThan(5);
   });
   it('상태 글자: 상태이상 이름, 없으면 「정상」', () => {
     expect(statusText(0)).toBe('정상');

@@ -36,7 +36,7 @@ import {
   scriptAiToInternal,
   scriptDirToRuntime,
 } from './types.js';
-import { type Rect, countUnits, forceRetreatAllies, isDefeat, isVictory } from './victory.js';
+import { type Rect, countUnits, isDefeat, isVictory } from './victory.js';
 
 /** 레벨업/경험치 영속화용 스냅샷(장수 ID → 레벨·경험치). GameState 가 전투 사이에 들고 다닌다. */
 export interface PersonProgress {
@@ -690,14 +690,6 @@ export class BattleSession {
     let n = 0;
     for (const u of this.units) if (u.status === UnitStatus.OnMap && u.hp <= 0 && this.withdraw(u.slot, false)) n++;
     return n;
-  }
-
-  /** 제한 턴 초과: 아군측 슬롯 0~34 퇴각(Battle_TurnLoop). */
-  forceRetreatAllies(): void {
-    const next = forceRetreatAllies(this.units);
-    next.forEach((u, i) => {
-      this.units[i]!.status = u.status;
-    });
   }
 
   /** AI 모드/목표 설정(op 0x4e). mode 는 스크립트 모드(0~6) — 내부 모드로 바꿔 저장한다. */

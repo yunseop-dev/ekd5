@@ -47,6 +47,8 @@ export interface GeneralInfoData {
   equip: { title: string; itemId: number | null; name: string; level: number; exp: number; effects: string[] }[];
   tactics: { id: number; name: string; effect: string; mp: number }[];
   biography: string | null;
+  /** 장수열전 쪽 맨 아래 전적 줄(1486). 동료가 아니면 빈 글이다. */
+  battleRecord: string;
   aptitudes: [number, number, number, number, number];
   attackPattern: number;
   /** 부대특성 쪽 「무기: 보검」「방어구: 갑옷」(속성 이름, 0x93cd4~ 표). */
@@ -61,6 +63,14 @@ export interface GeneralInfoData {
 export function statusText(ailments: number): string {
   const names = AILMENT_NAMES.filter(([bit]) => (ailments & bit) !== 0).map(([, n]) => n);
   return names.length ? names.join(' ') : '정상';
+}
+
+/** 전적 줄(`0x47a710`~`0x47a769`): 동료(`0x41c710`)면 `0x4994ac` 「출진수 %2d  퇴각수 %2d」(+0x27, +0x29), 아니면 빈 글. */
+export function battleRecordText(state: Pick<GameState, 'partyMembers' | 'battleRecord'>, personId: number): string {
+  if (!state.partyMembers.has(personId)) return '';
+  const r = state.battleRecord(personId);
+  const d2 = (n: number): string => String(n).padStart(2, ' ');
+  return `출진수 ${d2(r.sorties)}  퇴각수 ${d2(r.retreats)}`;
 }
 
 function tacticRows(tactics: readonly Tactic[], classId: number, level: number): { id: number; name: string; effect: string; mp: number }[] {
@@ -104,6 +114,7 @@ export function partyInfoData(state: GameState, personId: number): GeneralInfoDa
     equip: [slot('무기', eq.weaponId, Math.max(1, eq.weaponLevel), eq.weaponExp ?? 0), slot('방어구', eq.armorId, Math.max(1, eq.armorLevel), eq.armorExp ?? 0), slot('보조', eq.accessoryId, 1, 0)],
     tactics: tacticRows(state.tactics, s.classId, s.level),
     biography: personBiography(state.imsg, personId),
+    battleRecord: battleRecordText(state, personId),
     aptitudes: (state.persons[personId]?.aptitudes ?? [0, 0, 0, 0, 0]) as [number, number, number, number, number],
     attackPattern: pattern,
     weaponAttr: attr(eq.weaponId),
@@ -149,6 +160,7 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
     equip: [slot('무기', eq.weaponId, eq.weaponLevel, eq.weaponExp), slot('방어구', eq.armorId, eq.armorLevel, eq.armorExp), slot('보조', eq.accessoryId, 1, 0)],
     tactics,
     biography: personBiography(state.imsg, unit.personId),
+    battleRecord: battleRecordText(state, unit.personId),
     aptitudes: apt,
     attackPattern: weaponPattern,
     weaponAttr: attr(eq.weaponId),
@@ -301,15 +313,16 @@ function drawTabs(b: Container, active: number, onPick: (t: number) => void): vo
 
 function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: number): void {
   if (tab === 0) {
-    // 205 장수열전: 기본 능력(무력·지력·통솔 / 민첩·운, 저장값 × 2) + 열전 글.
+    // 205 장수열전: 기본 능력(무력·지력·통솔 / 민첩·운, 저장값 × 2) + 열전 글(1446: 1,52,94,83) + 전적 줄(1486: 1,141,94,10 가운데 맞춤).
     groupBox(p, dx(1), dy(4), dx(94), dy(45), '기본 능력');
     for (const r of aptitudeRows(d.aptitudes)) p.addChild(label(r.label, dx(r.x), dy(r.y)), label(String(r.value), dx(r.x + 24), dy(r.y), { align: 'right', w: dx(11) }));
     const sb = new Graphics();
-    sunken(sb, dx(1), dy(52), dx(94), dy(100));
+    sunken(sb, dx(1), dy(52), dx(94), dy(83));
     p.addChild(sb);
-    // 영상 711s 의 우리 패널은 열전이 잘렸다(D22) — 칸 폭에 맞춰 줄바꿈하고 칸 높이까지만 보인다.
-    const lines = wrapByWidth(d.biography ?? '', dx(94) - 8).slice(0, Math.floor((dy(100) - 6) / 14));
-    lines.forEach((l, i) => p.addChild(label(l, dx(1) + 4, dy(52) + 3 + i * 14, { size: 12 })));
+    // 원작 STATIC 은 테두리 안쪽 139px 에 반각 23자씩, 한 줄 12px 로 놓는다(s01 영상 1789s 여포).
+    const lines = wrapByWidth(d.biography ?? '', dx(94) - 2).slice(0, Math.floor((dy(83) - 2) / 12));
+    lines.forEach((l, i) => p.addChild(label(l, dx(1) + 1, dy(52) + 1 + i * 12, { size: 12 })));
+    if (d.battleRecord) p.addChild(label(d.battleRecord, dx(1), dy(141), { align: 'center', w: dx(94) }));
     return;
   }
   if (tab === 1) {
