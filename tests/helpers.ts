@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTutorialText } from '../src/data/tutorialText.js';
 
 export const DATA_DIR = process.env['EKD5_DATA'] ?? '/Users/bez/development/rea-test/ekd5';
 export const GOLDEN_DIR = fileURLToPath(new URL('./golden/', import.meta.url));
@@ -17,4 +18,14 @@ export function skipReason(): string {
 
 export function readGoldenJson<T>(name: string): T {
   return JSON.parse(readFileSync(join(GOLDEN_DIR, name), 'utf-8')) as T;
+}
+
+/** 원본 EKD5.EXE 에서 읽은 허자장 튜토리얼 글을 주소로 꺼낸다(원본이 있을 때만 부른다). 저장소에는 글을 두지 않는다. */
+export function originalTutorialText(): (va: number) => string {
+  const text = parseTutorialText(readFileSync(join(DATA_DIR, 'EKD5.EXE')));
+  return (va) => {
+    const s = text?.get(va);
+    if (s === undefined) throw new Error(`EKD5.EXE 의 튜토리얼 글을 읽지 못함: 0x${va.toString(16)}`);
+    return s;
+  };
 }

@@ -11,6 +11,7 @@ import type { GameFiles } from '../../data/fs.js';
 import type { RGB } from '../../data/gfx.js';
 import { load } from '../../data/ls12.js';
 import { extractBitmapResource, imageListMaskedRgba, type DecodedBitmap } from '../../data/peResources.js';
+import { readExeOnce } from '../../data/exeFile.js';
 
 export function rgbaTexture(rgba: Uint8ClampedArray | Uint8Array, w: number, h: number): Texture {
   const buf = rgba instanceof Uint8Array ? rgba : new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
@@ -127,7 +128,7 @@ export class HudAssets {
         return null;
       }
     };
-    if (this.exe === undefined) this.exe = await tryRead('EKD5.EXE');
+    if (this.exe === undefined) this.exe = await readExeOnce(this.files);
     if (this.cmdDll === undefined) this.cmdDll = await tryRead('CMDICON.DLL');
     if (this.mark === undefined) this.mark = await tryRead('MARK.E5');
     if (this.logo === undefined) {

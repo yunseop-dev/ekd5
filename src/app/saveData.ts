@@ -19,6 +19,7 @@ import type { TownSnapshot } from '../vm/townSnapshot.js';
  * SaveSlot.battle(vm/battleSnapshot.ts)에 따로 담는다. */
 const TRANSIENT_FIELDS = new Set<string>([
   'record', // 슬롯과 따로 두는 공용 기록(vm/systemRecord.ts)
+  'tutorialText', // EKD5.EXE 에서 읽는 대사 — 세이브에 글을 넣지 않는다
   'battle',
   'battleResume',
   'townResume',
