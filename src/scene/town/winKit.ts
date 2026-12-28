@@ -5,6 +5,7 @@
 // 색은 Windows 95 기본 3D 색(버튼 면 C0C0C0, 밝은 테두리 FFFFFF, 그림자 808080, 제목 막대 000080).
 import { DialogFocus, type FocusControl } from './dialogFocus.js';
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
+import { SCREEN_WHITE } from '../../data/gfx.js';
 import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
 import { quantityEditValue } from '../../town/shop.js';
 
@@ -450,14 +451,14 @@ export function bar(parent: Container, x: number, y: number, w: number, h: numbe
  * 마우스를 올린 줄. 목록 창 공용 WM_SETCURSOR 처리 `0x466e64` 가 커서 아래 줄을 선택(LVIS_SELECTED|FOCUSED)하고 줄을 벗어나면 `0x466f62` 가 푼다.
  * 선택된 줄은 `0x46656f` 가 줄 전체를 칠한다: 고를 수 있는 줄 = 바탕 팔레트 0xAA + 흰 글자, 못 고르는 줄 = 바탕 0x14 + 회색 0x18 글자.
  */
-export const ROW_HOVER = { fill: 0x11609d, text: 0xffffff, disabledFill: 0xdddddd, disabledText: 0x999999 } as const;
+export const ROW_HOVER = { fill: 0x106090, text: SCREEN_WHITE, disabledFill: 0xd0d0d0, disabledText: 0x909090 } as const;
 
 /** 줄 바탕의 팔레트 번호(`0x465b8d`: +0x28 짝수 줄 0x13, +0x2c 홀수 줄 0x15 / `0x46656f`: 올린 줄 0xAA, 못 고르는 올린 줄 0x14). */
 export type RowPaint = 0x13 | 0x14 | 0x15 | 0xaa;
 /** 무늬가 없을 때(그림 파일이 없을 때)의 줄 바탕색. */
-const ROW_FILL: Record<RowPaint, number> = { 0x13: 0xeeeeee, 0x14: ROW_HOVER.disabledFill, 0x15: 0xcccccc, 0xaa: ROW_HOVER.fill };
+const ROW_FILL: Record<RowPaint, number> = { 0x13: 0xe0e0e0, 0x14: ROW_HOVER.disabledFill, 0x15: 0xc0c0c0, 0xaa: ROW_HOVER.fill };
 /** 글자색(`0x465b8d` +0x30 짝수 줄 0x1E, +0x34 홀수 줄 0). 줄무늬가 없는 목록은 모든 줄이 0x1E(`0x40e650`). */
-const ROW_TEXT = { even: 0x222222, odd: 0x000000 } as const;
+const ROW_TEXT = { even: 0x202020, odd: 0x000000 } as const;
 /** 칸 오른쪽 끝 세로 선 색(`0x466683`): 어두운 줄(0x15) COLORREF 0xA4A0A0, 그 밖 0xC0C0C0. 칸 왼쪽 끝은 흰 선. */
 const ROW_LINE = { dark: 0xa0a0a4, normal: 0xc0c0c0 } as const;
 

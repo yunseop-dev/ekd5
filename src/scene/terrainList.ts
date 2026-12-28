@@ -20,8 +20,8 @@ export interface TerrainCell {
   color: number;
 }
 
-// 글자색은 PALETTEINDEX(0x10000nn) — 전투 팔레트의 그 번호 색.
-const COLOR = { none: 0x222222, star: 0xff952d, great: 0xff6e00, good: 0x009200, fair: 0x0000ab, bad: 0x794188 } as const;
+// 글자색은 PALETTEINDEX(0x10000nn) — 전투 팔레트의 그 번호 색(16단계).
+const COLOR = { none: 0x202020, star: 0xf09020, great: 0xf06000, good: 0x009000, fair: 0x0000a0, bad: 0x704080 } as const;
 
 /** 지형 효과 칸(`0x46ec80`·`0x46ece3`): 못 들어가는 지형(이동력 255)과 0 은 「--」, 12 이상 ★, 11 ◎, 10 ○, 9 △, 그 아래 ×. */
 export function terrainEffectCell(row: MoveRow | undefined, terrain: number): TerrainCell {

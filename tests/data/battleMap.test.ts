@@ -79,7 +79,7 @@ describe.skipIf(!hasDataDir)('battleMap (원본 데이터)', () => {
     expect(pals).toHaveLength(BATTLE_COUNT);
     for (const p of pals) {
       expect(p).toHaveLength(256);
-      for (const c of p) for (const v of c) expect(v).toBeLessThan(256);
+      for (const c of p) for (const v of c) expect(v).toBe(v & 0xf0); // 화면 색 = 16단계(gfx.ts screenPalette)
     }
   });
 });

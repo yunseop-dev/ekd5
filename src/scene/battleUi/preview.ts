@@ -40,7 +40,7 @@ export interface PreviewFoot {
 }
 
 /** 글자 색 — 전투 팔레트(PMPALET·SPALET 모두 같은 값) 0x24 손해·적 책략 이름, 0x35 아군 책략·도구 이름, 0x43 명중·효과. */
-export const PREVIEW_COLORS = { harm: 0xff952d, help: 0x00ddff, rate: 0xfefe5a } as const;
+export const PREVIEW_COLORS = { harm: 0xf09020, help: 0x00d0f0, rate: 0xf0f050 } as const;
 
 function terrainEffOf(session: BattleSession, u: BattleUnit): number {
   const t = session.terrainAt(u.x, u.y);

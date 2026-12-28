@@ -71,13 +71,13 @@ export function classDescription(imsg: readonly string[], classId: number): stri
   return imsg[CLASS_DESCRIPTION_BASE + classId] ?? null;
 }
 
-/** 공격 범위 그림 색(영상 1791s 표본) [근사: 팔레트 미대조]. */
-export const HIT_COLORS = { line: 0x141414, cell: 0x434343, edge: 0xb81800, fill: 0xf02008, self: 0x0818e0, areaEdge: 0x81fe81, areaFill: 0x00db00, areaSelf: 0xb70000 } as const;
+/** 공격 범위 그림 색 = HIT_INDEX 번호의 화면 색(`0x47a3ee` 가 게임 화면 DIB 에 번호 그대로 붙인다). */
+export const HIT_COLORS = { line: 0x000000, cell: 0x404040, edge: 0xf06000, fill: 0xf00000, self: 0x0000f0, areaEdge: 0x80f080, areaFill: 0x00d000, areaSelf: 0xb00000 } as const;
 export type HitColor = keyof typeof HIT_COLORS;
 
 /**
  * 공격 범위 그림 64×64 (원작은 HITAREA.E5 그림을 그대로 붙인다, `0x47a385`). 그림 1번(병과 사정 1)을 풀어 보면
- * 피치 9px 의 7×7 칸: 선(31)·칸(29), 범위 칸은 9×9 를 빨강(40)으로 채우고 범위 밖과 닿은 위·왼쪽 선만 짙은 빨강(38),
+ * 피치 9px 의 7×7 칸: 선(31)·칸(29), 범위 칸은 9×9 를 빨강(40)으로 채우고 범위 밖과 닿은 위·왼쪽 선만 주황(38),
  * 범위 칸끼리 사이 선은 빨강으로 이어 한 덩어리로 보인다. 가운데(자기 칸) 속은 파랑(58).
  * 같은 규칙으로 attackCells 결과(7×7 좌표)를 그림으로 만든다 [확인: HITAREA 1번 픽셀 대조, 다른 번호는 규칙 적용].
  */

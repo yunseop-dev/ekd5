@@ -2,7 +2,7 @@
 // 창 = 종류별 바탕 조각을 깐 사각형 + 오른쪽·아래 3px 그림자 + 왼쪽·위 1px 밝은 줄. 그 위에 흰 글상자(색 0x12 사각형 +
 // 16×64 둥근 모서리 두 개)와 얼굴 쪽을 가리키는 16×16 안쪽 꼬리. 전투 말풍선은 여기에 유닛을 가리키는 바깥 꼬리가 붙는다.
 import { BufferImageSource, Container, Graphics, Sprite, Texture, TilingSprite } from 'pixi.js';
-import type { RGB } from '../data/gfx.js';
+import { type RGB, SCREEN_WHITE } from '../data/gfx.js';
 import { type BalloonTailKind, DIALOG_COLORS, MARK_WINDOW, windowEdgeColors } from './dialogLayout.js';
 
 const hex = (c: RGB | undefined): number => (c ? (c[0] << 16) | (c[1] << 8) | c[2] : 0);
@@ -92,13 +92,13 @@ export class DialogSkin {
   /** 흰 글상자: 색 0x12 사각형 + 양 끝 16×64 둥근 모서리. */
   panel(pal: RGB[], p: { x: number; y: number; w: number; h: number }, left: { x: number; y: number }, right: { x: number; y: number }): Container {
     const c = new Container();
-    c.addChild(new Graphics().rect(p.x, p.y, p.w, p.h).fill({ color: hex(pal[DIALOG_COLORS.panel]) || 0xffffff }));
+    c.addChild(new Graphics().rect(p.x, p.y, p.w, p.h).fill({ color: hex(pal[DIALOG_COLORS.panel]) || SCREEN_WHITE }));
     const lt = this.texture(pal, MARK_WINDOW.cornerLeft, 16, 64);
     const rt = this.texture(pal, MARK_WINDOW.cornerRight, 16, 64);
     if (lt) c.addChild(Object.assign(new Sprite(lt), { x: left.x, y: left.y }));
-    else c.addChild(new Graphics().rect(left.x, left.y, 16, 64).fill({ color: 0xffffff }));
+    else c.addChild(new Graphics().rect(left.x, left.y, 16, 64).fill({ color: SCREEN_WHITE }));
     if (rt) c.addChild(Object.assign(new Sprite(rt), { x: right.x, y: right.y }));
-    else c.addChild(new Graphics().rect(right.x, right.y, 16, 64).fill({ color: 0xffffff }));
+    else c.addChild(new Graphics().rect(right.x, right.y, 16, 64).fill({ color: SCREEN_WHITE }));
     return c;
   }
 
