@@ -133,6 +133,35 @@ export function glyphFor(fonts: FontData, ch: string): Glyph | null {
   return { bits: bytesToBits(bytes, 2, ALL_GLYPH_H), cellW: 2, yOffset: ALL_GLYPH_Y_OFFSET };
 }
 
+/**
+ * 테두리 글자의 바탕(`0x411920`): 글리프를 좌우 1px·위아래 1px 로 부풀린다. 원작은 전각 한 줄을 리틀엔디언 16비트 값으로 밀어서
+ * 바이트 경계(8번째 칸)와 양 끝에서 한 점씩 어긋난다 — 그 비트 연산을 그대로 옮겼다.
+ */
+export function outlineBits(g: Glyph): boolean[][] {
+  const bytes = g.cellW;
+  const pack = (row: boolean[]): number => {
+    let v = 0;
+    for (let k = 0; k < bytes * 8; k++) if (row[k]) v |= 1 << ((k >> 3) * 8 + 7 - (k & 7));
+    return v;
+  };
+  const rows = Array.from({ length: 16 }, (_, r) => (g.bits[r] ? pack(g.bits[r]!) : 0));
+  for (let r = 0; r < 16; r++) {
+    let v = rows[r]!;
+    if (bytes === 2) {
+      v |= ((v << 1) | (v >> 15)) & 0xfffe;
+      v |= ((v >> 1) | (v << 15)) & 0xfffe;
+    } else {
+      v |= (v << 1) & 0xfe;
+      v |= (v >> 1) & 0x7f;
+    }
+    rows[r] = v;
+  }
+  const n = bytes === 2 ? 13 : 15;
+  for (let r = 0; r < n; r++) rows[r]! |= rows[r + 1]!;
+  for (let r = 15; r > 15 - n; r--) rows[r]! |= rows[r - 1]!;
+  return rows.slice(0, g.bits.length).map((v) => Array.from({ length: bytes * 8 }, (_, k) => ((v >> ((k >> 3) * 8 + 7 - (k & 7))) & 1) === 1));
+}
+
 /** 모든 글자가 비트맵 글꼴로 그려질 수 있는지(폴백 여부 판단용). 줄바꿈은 무시한다. */
 export function canRenderAll(fonts: FontData, text: string): boolean {
   for (const ch of text) {
@@ -176,6 +205,8 @@ function toHexColor(color: number): string {
 export interface BitmapFontTextOptions {
   fill: number;
   lineHeight?: number;
+  /** 글자 테두리색(원작 글자 객체 +0x34 켜짐, 색 +0x20 — `0x411c67`). 생략하면 테두리 없음. */
+  outline?: number;
 }
 
 /**
@@ -187,6 +218,7 @@ export class BitmapFontText extends Container {
   private fonts: FontData | null;
   private fillColor: number;
   private readonly lineHeight: number;
+  private readonly outline: number | undefined;
   private readonly spriteNode = new Sprite();
   private text_ = '';
   private canRenderFlag = false;
@@ -197,6 +229,7 @@ export class BitmapFontText extends Container {
     this.fonts = fonts;
     this.fillColor = opts.fill;
     this.lineHeight = opts.lineHeight ?? 20;
+    this.outline = opts.outline;
     this.addChild(this.spriteNode);
     this.spriteNode.visible = false;
   }
@@ -244,7 +277,10 @@ export class BitmapFontText extends Container {
       this.spriteNode.visible = false;
       return;
     }
-    ctx.fillStyle = toHexColor(this.fillColor);
+    const put = (bits: boolean[][], x: number, y: number, color: number): void => {
+      ctx.fillStyle = toHexColor(color);
+      bits.forEach((row, r) => row.forEach((on, c) => on && ctx.fillRect(x + c, y + r, 1, 1)));
+    };
     const lines = this.text_.split('\n');
     lines.forEach((line, li) => {
       let x = 0;
@@ -252,12 +288,8 @@ export class BitmapFontText extends Container {
       for (const ch of line) {
         const g = glyphFor(this.fonts!, ch);
         if (g) {
-          for (let r = 0; r < g.bits.length; r++) {
-            const row = g.bits[r]!;
-            for (let c = 0; c < row.length; c++) {
-              if (row[c]) ctx.fillRect(x + c, y + g.yOffset + r, 1, 1);
-            }
-          }
+          if (this.outline !== undefined) put(outlineBits(g), x, y + g.yOffset, this.outline);
+          put(g.bits, x, y + g.yOffset, this.fillColor);
           x += g.cellW * CELL_W;
         } else {
           x += CELL_W;

@@ -46,7 +46,7 @@ export interface GameLoopHooks extends DebugHooks {
   onSavePoint?(info: { battleTitle: string } | null): void;
   /** 시작 메뉴 「저장 데이터를 불러온다」에서 고른 슬롯을 읽는다(main.ts = localStorage). 없거나 못 읽으면 null(메뉴로 돌아간다). */
   loadSlot?(index: number): Pick<SaveSlot, 'gameState' | 'battle' | 'town'> | null;
-  /** 게임 종료(게임 오버의 「아니오」, 시작 메뉴 「게임 종료」). 원작은 여기서 프로그램이 끝난다(`0x42e658`). onHalt 다음에 부른다. */
+  /** 게임 종료(게임 오버의 「아니오」, 시작 메뉴 「게임 종료」, 엔딩이 끝난 뒤). 원작은 여기서 프로그램이 끝난다(`0x42e658`). onHalt 다음에 부른다. */
   onQuit?(): void;
 }
 
@@ -164,6 +164,17 @@ async function ensureBattleData(files: GameFiles, state: GameState, hooks: GameL
   }
 }
 
+/**
+ * GAME_END(n)(`0x417cc6` → `0x42ded0`): 엔딩 연출 뒤 원작은 타이틀로 가지 않고 프로그램이 끝난다(`0x42dcf0(0)`) — 다음에 켤 때 타이틀에 본 엔딩
+ * 표시가 뜬다. 웹은 다른 「게임 종료」와 같이 onQuit 으로 데이터 선택 화면(원작을 켜기 전 자리)에 돌아간다. 진행 번호는 건드리지 않는다.
+ */
+async function ending(files: GameFiles, renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks, n: number): Promise<void> {
+  await ensureBattleData(files, state, hooks); // 스태프 명단(IMSG 800~). 엔딩 직전 저장을 불러왔으면 아직 안 읽었다
+  await renderer.showEnding(n);
+  hooks.onHalt?.(`게임 종료(엔딩 ${n})`);
+  hooks.onQuit?.();
+}
+
 /** 시나리오 번호 state.scenarioN부터 실행한다. 되돌아갈 다음 번호가 없으면(halt) 멈춘다. */
 export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks = {}): Promise<void> {
   for (;;) {
@@ -190,8 +201,7 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
           return;
         }
         if (err instanceof GameEndSignal) {
-          await renderer.showEnding(err.n);
-          hooks.onHalt?.(`게임 종료(엔딩 ${err.n})`);
+          await ending(files, renderer, state, hooks, err.n);
           return;
         }
         hooks.onError?.(err);
@@ -233,8 +243,7 @@ export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, sta
           return;
         }
         if (err instanceof GameEndSignal) {
-          await renderer.showEnding(err.n);
-          hooks.onHalt?.(`게임 종료(엔딩 ${err.n})`);
+          await ending(files, renderer, state, hooks, err.n);
           return;
         }
         if (err instanceof BattleDefeatSignal) {

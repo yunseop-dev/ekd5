@@ -20,6 +20,8 @@ import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from 
 import { conditionsMenuText } from './conditionsText.js';
 import { messageBox, openLoadDialog, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
 import { APP_TITLE, GAME_OVER_PICTURE, GAME_OVER_SE, GAME_OVER_TEXT, GAME_OVER_WAIT_MS, LOGO_PICTURE_Y, START_MENU_BGM, StartMenuItem, TITLE_PICTURE, openStartMenuWindow } from './gameOverScreen.js';
+import { CLOSING_PICTURE, ENDING_BGM, ENDING_WAIT, type EndingPerson, PRODUCER_TEXTS, STAFF_PICTURE, STAFF_SUBTITLE, STAFF_TITLE, endingPersonOrder, staffPages } from './endingPlan.js';
+import { EndingView } from './endingView.js';
 import { buildSortieRoster } from '../town/sortieModel.js';
 import { CLASS_NAMES } from '../town/personSheet.js';
 import type { TownScreenHost } from './town/host.js';
@@ -2166,27 +2168,86 @@ export class PixiRenderer implements SceneRenderer {
     await this.showCaptionText(`(동영상: ${names[n] ?? 'AVI'})`);
   }
 
-  /** GAME_END(0x0f): 엔딩 화면 + "타이틀로" 버튼(실제 AVI·스태프롤은 M1 범위 밖 — 버튼은 새로고침으로 대신한다). */
-  async showEnding(n: number): Promise<void> {
-    this.openModal(); // 새로고침으로 끝나 closeModal은 필요 없다.
-    const overlay = new Container();
-    const bg = new Graphics().rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000, alpha: 0.92 });
-    const title = new Text({ text: `엔딩 ${n}`, style: new TextStyle({ fill: 0xffe08a, fontFamily, fontSize: 28, fontWeight: 'bold' }) });
-    title.anchor.set(0.5);
-    title.position.set(CANVAS_W / 2, CANVAS_H / 2 - 20);
-    const btn = new Text({ text: '[ 타이틀로 ]', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
-    btn.anchor.set(0.5);
-    btn.position.set(CANVAS_W / 2, CANVAS_H / 2 + 40);
-    btn.eventMode = 'static';
-    btn.cursor = 'pointer';
-    overlay.addChild(bg, title, btn);
-    this.app.stage.addChild(overlay);
-    await new Promise<void>((resolve) => {
-      btn.on('pointerdown', () => {
-        resolve();
-        location.reload();
-      });
-    });
+  /** 지금 떠 있는 엔딩 장면(헤드리스 확인용). */
+  private endingPhase: string | null = null;
+
+  /**
+   * GAME_END(0x0f) 엔딩(`0x42ded0`, 순서·근거는 endingPlan.ts 머리). 연출은 엔딩 번호와 상관없이 같다 — 번호는 executor 가 공용 기록에
+   * 적는다. END.AVI 는 원본 데이터 폴더에 없어(CD 쪽 파일) LOGO.AVI 처럼 건너뛴다. 끝나면 화면이 검은 채로 돌아온다(원작은 프로그램 종료).
+   */
+  async showEnding(_n: number): Promise<void> {
+    this.openModal();
+    const { state } = this;
+    try {
+      this.playBgm(255); // `0x47683f`
+      this.fadeOverlay.alpha = 1; // `0x420c3f` + `0x4207d2`: 페이드 없이 바로 검게
+      this.clearSceneForLogo();
+      await this.ensureLogo();
+      this.playBgm(ENDING_BGM);
+      const pal = this.logoPalettes[STAFF_PICTURE.palette] ?? this.windowPalette();
+      const view = new EndingView(pal, this.fontData, sleep);
+
+      this.showLogoPicture(STAFF_PICTURE);
+      this.logoScreen!.addChild(view.root);
+      view.addBig(STAFF_TITLE);
+      this.endingPhase = 'title';
+      await this.fadeIn();
+      await sleep(ENDING_WAIT.title);
+      view.addBig(STAFF_SUBTITLE);
+      await sleep(ENDING_WAIT.staff);
+
+      const order = endingPersonOrder((id) => state.battleRecord(id).sorties);
+      const pages = staffPages(state.imsg);
+      for (const [i, lines] of pages.entries()) {
+        await sleep(ENDING_WAIT.beforePage);
+        this.endingPhase = `page${i}`;
+        const id = order[i]!;
+        const person: EndingPerson = {
+          id,
+          name: state.personName(id),
+          joined: state.partyMembers.has(id),
+          ...state.battleRecord(id),
+          level: state.personLevel(id),
+          className: CLASS_NAMES[state.personClassId(id)] ?? '',
+        };
+        await view.page(lines, person, this.faceEntries?.[this.faceIndexForPerson(id)]);
+      }
+
+      await sleep(ENDING_WAIT.beforeProducer);
+      await this.fadeOut();
+      view.clear();
+      this.showLogoPicture({ entry: -1, palette: STAFF_PICTURE.palette }); // `0x420c3f`: 그림 없이 검은 화면
+      const producer = new EndingView(pal, this.fontData, sleep);
+      this.logoScreen!.addChild(producer.root);
+      for (const t of PRODUCER_TEXTS) producer.addBig(t);
+      this.endingPhase = 'producer';
+      await sleep(ENDING_WAIT.producerDark);
+      await this.fadeIn();
+      await sleep(ENDING_WAIT.producer);
+      await this.fadeOut();
+      await sleep(ENDING_WAIT.producerDark);
+
+      producer.clear();
+      this.showLogoPicture(CLOSING_PICTURE);
+      this.endingPhase = 'closing';
+      await this.fadeIn();
+      await sleep(ENDING_WAIT.closing);
+      const seq = this.clickSeq;
+      this.endingPhase = 'closingClick';
+      const until = performance.now() + ENDING_WAIT.closingClick / devTimeScale;
+      while (this.clickSeq === seq && performance.now() < until) await sleep(16);
+      this.playBgm(255);
+      await this.fadeOut(); // `0x42dcf0` → `0x42dd1f`
+      this.endingPhase = 'end';
+    } finally {
+      this.clearLogoPicture();
+      this.closeModal();
+    }
+  }
+
+  /** 개발 전용: 엔딩 장면 이름(null = 엔딩 아님). */
+  debugEnding(): string | null {
+    return this.endingPhase;
   }
 
   // ---- 전투(스텁) ----
@@ -5003,7 +5064,7 @@ export class PixiRenderer implements SceneRenderer {
   private titleCardBox: Container | null = null;
   private logoEntries: Uint8Array[] | null | undefined;
   private logoPalette: RGB[] | null = null;
-  /** LOGO_P.E5 팔레트 전부(0 = 타이틀·전투 타이틀, 2 = 게임 오버). */
+  /** LOGO_P.E5 팔레트 전부(0 = 타이틀·전투 타이틀·스태프롤, 1 = 엔딩 마지막 그림, 2 = 게임 오버). */
   private logoPalettes: RGB[][] = [];
 
   /** LOGO.E5·LOGO_P.E5 를 한 번 읽는다. 못 읽으면 logoEntries = null(그림 없이 진행). */

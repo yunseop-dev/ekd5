@@ -146,6 +146,8 @@ export function finalizeBattle(state: GameState, mapIndex: number): BattleSessio
     // 테스트 전용 결정적 시드 훅(state.ts nextBattleSeed 주석). null이면 BattleSession 기본값(비결정적)을 쓴다.
     seed: state.nextBattleSeed ?? undefined,
   });
+  // 유닛 하나를 놓을 때마다(Unit_Init, 숨김 유닛 포함) 동료의 출진수를 올린다(`0x444961`).
+  for (const u of session.units) if (u.status !== UnitStatus.Empty) state.countSortie(u.personId);
   state.battle = session;
   state.battleDeploy = null;
   return session;

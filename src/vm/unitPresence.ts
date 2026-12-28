@@ -71,6 +71,7 @@ export async function withdrawWithFx(state: GameState, r: SceneRenderer, s: Batt
         r.playSe(16, 1);
         await r.battleUnitFx?.({ kind: 'withdrawBlink', slot: u.slot });
       }
+      state.countRetreat(u.personId);
     }
   }
   return s.withdraw(u.slot, dead);
