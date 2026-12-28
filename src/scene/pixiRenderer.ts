@@ -2541,9 +2541,15 @@ export class PixiRenderer implements SceneRenderer {
     else this.battleScroll = { x: 0, y: 0 };
   }
 
-  /** 전투 루프가 끝났다(戦後処理 직전). 조작만 끊고 화면은 다음 SCENE_SETUP(모드 0~2)까지 남긴다. */
+  /**
+   * 전투 루프가 끝났다(戦後処理 직전). 조작만 끊고 화면(스크롤 자리 포함)은 다음 SCENE_SETUP(모드 0~2)까지 남긴다.
+   * 원작 `0x450c43` 은 승패와 상관없이 먼저 띠의 전투 이름·턴 수 라벨을 감추고(`0x478366(0)`) 메뉴·툴바를 끄고(`0x477bac(0)`) 날씨 그림을 멈춘
+   * 뒤(`0x44c592`) 전장 지도·날씨 창을 감춘다(`0x47bdf7`). 맵은 그대로라 戦後処理 의 FADE_OUT 까지 빈 띠 아래 전장이 보인다(영상 S_44 끝).
+   * 툴바를 마을 모양으로(`0x4786a8`), 창 크기를 되돌리는(`0x47d717`) 것은 승리한 戦後処理 가 끝난 다음이다(battleSavePrompt).
+   */
   endBattle(_outcome: 'win' | 'lose'): void {
     this.battleSession = null;
+    this.battleStripReady = false; // 띠 라벨·날씨를 비운다. 전장 지도는 battleSession 이 없어 숨는다(updateFrame)
     this.battleControls = null;
     this.bp = null;
     this.battlePhaseToken += 1;
@@ -2551,8 +2557,8 @@ export class PixiRenderer implements SceneRenderer {
     this.closeBattleMenu();
     this.closeBattleConfirm();
     this.battleBanner.visible = false;
+    this.clearBattleCursor(); // 아군 차례 루프를 나올 때 `0x45074a`. 결과 화면 뒤 전장에 네모 칸이 없다(영상 S_44 끝)
     // 유닛 팝업·지형 팝업·정보 창도 걷는다 — 전투 뒤 대사·보상 화면 위에 남지 않게(호로관 승리 장면 결함).
-    // 선택 커서(흰 테두리)는 원작 승리 장면에서 남는지 확인하지 않아 그대로 둔다.
     this.popupLock = false;
     this.hideUnitPopup();
     this.battleInfoPanelSlot = null;
@@ -3383,9 +3389,12 @@ export class PixiRenderer implements SceneRenderer {
     // 가장자리에서 스크롤되는 동안에는 왼쪽 단추가 칸을 고르지 않는다(누르고 있으면 8칸씩 옮긴다).
     const edge = this.edgeDir();
     if (edge.dx !== 0 || edge.dy !== 0) return;
-    this.battleHover = cell;
-    this.drawBattleCursor();
-    this.refreshBattleInfo();
+    // 커서는 입력 루프 안에서만 놓는다(`0x455fe3`) — 연출·대사·결과 화면을 넘기는 클릭은 칸을 찍지 않는다.
+    if (this.mapLoopActive()) {
+      this.battleHover = cell;
+      this.drawBattleCursor();
+      this.refreshBattleInfo();
+    }
     if (ui.mode === 'idle') {
       this.playSe(0, 1); // `0x450435`: 평상시 왼쪽 단추는 부대든 빈 칸이든 먼저 SE00
       if (s.unitAt(cell.x, cell.y)) this.trySelectBattleUnit(cell.x, cell.y);

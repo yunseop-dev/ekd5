@@ -87,6 +87,7 @@ describe('퇴각수: 퇴장 경로마다', () => {
     expect([b.rec(0), b.rec(2)]).toEqual([[0, 1], [0, 0]]);
     expect(b.s.unitOfPerson(2)!.status).toBe(UnitStatus.OnMap);
     expect(b.r.dialogTexts).not.toContain('패배 본문');
+    expect(b.r.calls.filter((c) => c.method === 'endBattle').map((c) => c.args)).toEqual([['lose']]); // 루프 끝 정리 `0x450c43` 은 이 길에서도 돈다
   });
 
   it('일기토 뒤 진 동료는 대본의 0x53 으로 물러나며 한 번 센다(일기토 op 자체는 세지 않는다)', async () => {

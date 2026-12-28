@@ -3,12 +3,14 @@
 // - 목표 유닛이 가려는 칸은 점수 0(전역 `0x4BD3B0`, `0x43d0f8`)
 // - 모드 4(공격 안 하는 추적)는 경로가 없으면 `0x43c8b9` 로 가서 칸 평가만 한다(대기 아님)
 // - 「칠 수 있는 적」은 공격 격자(`0x43c37a` 앞부분)로 찾는다 — 공격 범위가 없는 병과는 적을 찾지 못한다
+// - 공격 점수·실제로 치는 유닛·범위 책략 점수: 원작 함수를 에뮬레이터로 돌려 값이 같은 것을 확인한 규칙들
 // - 자기 회복 책략은 제자리(또는 지금 칸이 사정 안인 칸)에서만 후보가 된다(`0x438726` 칸 점유 수집)
 import { describe, expect, it } from 'vitest';
 import { NodeGameFiles } from '../../src/data/fs.js';
 import { parseMaster, type Class, type Item, type MoveRow } from '../../src/data/master.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
-import { AiMode, planAiAction } from '../../src/battle/ai.js';
+import { attackCells } from '../../src/battle/attackRange.js';
+import { AiMode, attackScoreAgainst, planAiAction, tacticTargetScore } from '../../src/battle/ai.js';
 import { Rng } from '../../src/battle/rng.js';
 import { BattleSession } from '../../src/battle/session.js';
 import { emptyDeployRecord, Faction, type DeployRecord } from '../../src/battle/types.js';
@@ -44,6 +46,8 @@ interface Extra {
   tactics?: ReturnType<typeof parseMaster>['tactics'];
   level?: number;
   mpBase?: number;
+  moveTable?: MoveRow[];
+  enemyLeader?: number;
 }
 
 function makeSession(placed: Placed[], terrainFn?: (t: Uint8Array, w: number) => void, classOf: (p: number) => number = () => 3, extra: Extra = {}): BattleSession {
@@ -56,13 +60,13 @@ function makeSession(placed: Placed[], terrainFn?: (t: Uint8Array, w: number) =>
   const maxId = Math.max(...placed.map((p) => p.personId));
   return BattleSession.create({
     records,
-    setup: { turnLimit: 20, levelOffsetTag: 0, enemyLeader: null, allyLeader: 0, climate: 0, weatherStage: 1 },
+    setup: { turnLimit: 20, levelOffsetTag: 0, enemyLeader: extra.enemyLeader ?? null, allyLeader: 0, climate: 0, weatherStage: 1 },
     mapIndex: 0,
     grid: { w, h, terrain },
     persons: Array.from({ length: maxId + 1 }, (_, i) => ({ ...person(i, classOf(i)), level: extra.level ?? 1, mpBase: extra.mpBase ?? 10 })),
     classes: extra.classes ?? CLASSES,
     tactics: extra.tactics,
-    moveTable: MOVE_TABLE,
+    moveTable: extra.moveTable ?? MOVE_TABLE,
     items: ITEMS,
   });
 }
@@ -225,5 +229,152 @@ describe.skipIf(!hasDataDir)('자기 회복 책략은 지금 칸이 사정 안�
 
   it('요새가 4칸 안(지금 칸이 사정 안)이면 요새로 옮겨 자기 회복, 효과 중심은 옮긴 칸', async () => {
     expect(await plan(8)).toMatchObject({ moveTo: { x: 8, y: 2 }, action: 'tactic', targetSlot: 35, tacticId: 39, tacticCenter: { x: 8, y: 2 } });
+  });
+});
+
+describe('공격 점수(`0x43abc0`)', () => {
+  const pair: Placed[] = [
+    { slot: 0, personId: 0, x: 5, y: 5, faction: Faction.Player },
+    { slot: 36, personId: 1, x: 6, y: 5, faction: Faction.Enemy },
+  ];
+  const score = (s: BattleSession, from?: { x: number; y: number }): number => {
+    const u = s.unitOfPerson(1)!;
+    return attackScoreAgainst(s, AiMode.Aggressive, u, s.unitOfPerson(0)!, s.setup.enemyLeader, from ?? { x: u.x, y: u.y });
+  };
+
+  it('다친 대상은 HP×100/최대 의 몫이 40 이하인지로 본다(40.5% 는 다친 것, 41% 는 아님)', () => {
+    const at = (hp: number): number => {
+      const s = makeSession(pair);
+      Object.assign(s.units[0]!, { hp, maxHp: 2000 });
+      return score(s);
+    };
+    expect(at(819)).toBe(at(800));
+    expect(at(820)).toBeLessThan(at(819));
+  });
+
+  it('예상 피해의 공격자 지형 효과는 옮겨 갈 칸이 아니라 지금 서 있는 칸 것이다(`0x43dd5b` → `0x4419ae`)', () => {
+    const FORT = 5;
+    const table = MOVE_TABLE.map((r) => ({ ...r, terrainEffect: r.terrainEffect.map((_, t) => (t === FORT ? 30 : 10)) }));
+    const at = (fortX: number, from: { x: number; y: number }): number => {
+      const s = makeSession([pair[0]!, { ...pair[1]!, x: 9 }], (t, w) => { t[5 * w + fortX] = FORT; }, undefined, { moveTable: table });
+      Object.assign(s.unitOfPerson(0)!, { maxHp: 600, hp: 600 });
+      return score(s, from);
+    };
+    const step = { x: 6, y: 5 };
+    expect(at(6, step)).toBe(at(12, step));
+    expect(at(9, step)).toBeGreaterThan(at(12, step));
+  });
+});
+
+describe('AI 공격 실행(`0x43cbeb`)', () => {
+  it('우군도 적 총대장에 +8 을 준다(`0x43ad67`) — 같은 조건이면 총대장을 고른다', () => {
+    const pick = (enemyLeader: number): number | null => {
+      const s = makeSession(
+        [
+          { slot: 0, personId: 0, x: 15, y: 15, faction: Faction.Player },
+          { slot: 16, personId: 1, x: 5, y: 5, faction: Faction.Ally },
+          { slot: 35, personId: 4, x: 14, y: 2, faction: Faction.Enemy }, // 슬롯 35 는 늘 +8 이라 멀리 둔다
+          { slot: 40, personId: 2, x: 5, y: 4, faction: Faction.Enemy },
+          { slot: 41, personId: 3, x: 5, y: 6, faction: Faction.Enemy },
+        ],
+        undefined,
+        undefined,
+        { enemyLeader },
+      );
+      const u = s.unitOfPerson(1)!;
+      u.aiMode = AiMode.StationaryAttackOnly;
+      const target = planAiAction(s, u.slot, RNG).targetSlot;
+      return target === null ? null : s.units[target]!.personId;
+    };
+    expect(pick(2)).toBe(2);
+    expect(pick(3)).toBe(3);
+  });
+
+  it('점수가 0 이어도(책략을 못 쓰는 책략가) 옆의 적을 때리고, 여럿이면 공격 범위 순서의 마지막 유닛', () => {
+    const s = makeSession(
+      [
+        { slot: 0, personId: 0, x: 5, y: 4, faction: Faction.Player },
+        { slot: 1, personId: 1, x: 5, y: 6, faction: Faction.Player },
+        { slot: 36, personId: 2, x: 5, y: 5, faction: Faction.Enemy },
+      ],
+      undefined,
+      (p) => (p === 2 ? 24 : 3),
+    );
+    const u = s.unitOfPerson(2)!;
+    u.aiMode = AiMode.StationaryAttackOnly;
+    for (const t of [0, 1]) expect(attackScoreAgainst(s, u.aiMode, u, s.units[t]!, null, { x: 5, y: 5 })).toBe(0);
+    const both = planAiAction(s, u.slot, RNG);
+    const order = attackCells(1, 5, 5, 16, 16).map((c) => s.unitAt(c.x, c.y)?.slot).filter((x) => x !== undefined);
+    expect(both).toEqual({ moveTo: null, action: 'attack', targetSlot: order.at(-1) });
+    const other = both.targetSlot === 0 ? 1 : 0;
+    s.units[both.targetSlot!]!.hp = 0;
+    expect(planAiAction(s, u.slot, RNG)).toMatchObject({ action: 'attack', targetSlot: other });
+    s.units[other]!.hp = 0;
+    expect(planAiAction(s, u.slot, RNG).action).toBe('wait');
+  });
+
+  it('공격 안 하는 추적(내부 모드 4)은 옆에 적이 있어도 치지 않는다', () => {
+    const s = makeSession([
+      { slot: 0, personId: 0, x: 5, y: 4, faction: Faction.Player },
+      { slot: 36, personId: 1, x: 5, y: 5, faction: Faction.Enemy },
+    ]);
+    const u = s.unitOfPerson(1)!;
+    Object.assign(u, { aiMode: AiMode.ChaseTargetNoAttack, aiTargetPerson: 0xffff, aiTargetX: 5, aiTargetY: 5 });
+    expect(planAiAction(s, u.slot, RNG).action).toBe('wait');
+  });
+});
+
+describe.skipIf(!hasDataDir)('회복 책략 점수(`0x43b8de`, 필요한지는 `0x43c2e4`)', () => {
+  async function field(hp: Record<number, number>, soldier = false) {
+    const m = parseMaster(await new NodeGameFiles(DATA_DIR).read('DATA.E5'));
+    const id = soldier ? 0xae : 1;
+    const s = makeSession(
+      [
+        { slot: 0, personId: 0, x: 14, y: 14, faction: Faction.Player },
+        { slot: 1, personId: 4, x: 14, y: 13, faction: Faction.Player },
+        { slot: 36, personId: id, x: 5, y: 5, faction: Faction.Enemy },
+        { slot: 37, personId: id + 1, x: 5, y: 6, faction: Faction.Enemy },
+        { slot: 38, personId: id + 2, x: 5, y: 7, faction: Faction.Enemy },
+      ],
+      undefined,
+      (p) => (p === id ? 29 : 3),
+      { tactics: m.tactics, level: 40, mpBase: 100 },
+    );
+    for (const k of [0, 1, 2]) Object.assign(s.unitOfPerson(id + k)!, { maxHp: 1000, hp: hp[k] ?? 1000 });
+    return { s, id };
+  }
+  /** k = 시전자(0)·다친 부대(1·2). */
+  const score = ({ s, id }: Awaited<ReturnType<typeof field>>, tactic: number, k: number): number => {
+    const u = s.unitOfPerson(id + k)!;
+    return tacticTargetScore(s, s.unitOfPerson(id)!, u, tactic, { x: u.x, y: u.y });
+  };
+
+  it('이름 있는 장수는 HP 2/5 이하, 병사는 1/5 이하일 때만 점수가 있다', async () => {
+    expect(score(await field({ 1: 400 }), 39, 1)).toBeGreaterThanOrEqual(50);
+    expect(score(await field({ 1: 401 }), 39, 1)).toBe(0);
+    expect(score(await field({ 1: 200 }, true), 39, 1)).toBeGreaterThanOrEqual(50);
+    expect(score(await field({ 1: 201 }, true), 39, 1)).toBe(0);
+  });
+
+  it('범위 회복(41)은 범위 안 다친 부대마다 더하고, 시전자는 옮겨 갈 칸이 아니라 지금 칸에 있는 것으로 센다', async () => {
+    const alone = score(await field({ 1: 300 }), 41, 1);
+    expect(score(await field({ 1: 300, 2: 500 }), 41, 1)).toBeGreaterThan(alone);
+    expect(score(await field({ 1: 300, 0: 500 }), 41, 1)).toBeGreaterThan(alone);
+    expect(score(await field({ 1: 300, 0: 600 }), 41, 1)).toBe(alone);
+  });
+
+  it('혼란(32) 명중이 35 미만이면 범위 보너스도 없이 0(`0x43bbe4`)', async () => {
+    const f = await field({});
+    const [u, mate, caster] = [f.s.unitOfPerson(0)!, f.s.unitOfPerson(4)!, f.s.unitOfPerson(f.id)!];
+    const at = (level: number): number => {
+      Object.assign(u, { x: 5, y: 9, maxHp: 1000, hp: 1000 });
+      Object.assign(mate, { x: 5, y: 10, maxHp: 1000, hp: 1000 }); // 범위 안의 다른 부대 = 보너스 +3
+      u.level = level;
+      return tacticTargetScore(f.s, caster, u, 32, { x: u.x, y: u.y });
+    };
+    u.aptitudes = [100, 100, 100, 100, 100];
+    expect(at(1)).toBe(33);
+    u.aptitudes = [255, 255, 255, 255, 255];
+    expect(at(99)).toBe(0);
   });
 });

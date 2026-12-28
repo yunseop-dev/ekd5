@@ -65,7 +65,7 @@ describe('AI 책략 점수', () => {
     const t = s.units[0]!;
     c.x = t.x + dx;
     c.y = t.y + dy;
-    return tacticTargetScore(s, c, t, id, { x: t.x, y: t.y }, { x: c.x, y: c.y });
+    return tacticTargetScore(s, c, t, id, { x: t.x, y: t.y });
   };
   it('포박(35)·주박(36): 8방향 이웃이 아니면 +10(`0x43baaf` → `0x45cfc3`)', () => {
     for (const id of [35, 36]) {

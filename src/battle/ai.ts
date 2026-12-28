@@ -74,12 +74,13 @@ function attackPatternOf(session: BattleSession, unit: BattleUnit, stats: Combat
 
 /**
  * Ai_AttackScore(0x43abc0) 근사: 예상 피해(랜덤 없이 PhysDamage) 기반 점수 + 보정. from = 공격할 칸(후보 칸).
- * 지형 효과와 "대상이 그 칸에 반격할 수 있으면 −1" 은 후보 칸 기준이다(formula-notes 0.11 "그 칸") — 예전에는 현재 칸을 썼다.
+ * 후보 칸을 쓰는 것은 "대상이 그 칸에 반격할 수 있으면 −1" 뿐이다(`0x43aef4`~`0x43af1d`). 예상 피해의 공격자 지형 효과는 공격자가 **지금
+ * 서 있는 칸** 것이다 — `0x43dd5b` 의 `0x4419ae` 가 유닛 좌표(+0x06)를 읽는데, 그 값은 이동(`0x43ca46`) 때에야 바뀐다.
  */
 export function attackScoreAgainst(session: BattleSession, mode: number, attacker: BattleUnit, target: BattleUnit, enemyLeaderPerson: number | null, from: Cell = attacker): number {
   const aStats = statsOf(session, attacker);
   const tStats = statsOf(session, target);
-  const terrainA = session.terrainAt(from.x, from.y);
+  const terrainA = session.terrainAt(attacker.x, attacker.y);
   const effA = terrainA === null ? 10 : terrainEffect(attacker.classId, terrainA, session.getMoveTable());
   // 예상 피해(`0x43dd5b(대상, 0, 0)`): 난수 없이 구한다.
   const expected = (t: BattleUnit, stats: CombatStats): number => {
@@ -98,7 +99,7 @@ export function attackScoreAgainst(session: BattleSession, mode: number, attacke
   let score: number;
   if (dmg >= target.hp) score = 80;
   else if (dmg >= target.maxHp * 0.1) score = 16;
-  else if (target.hp <= target.maxHp * 0.4) score = 16;
+  else if (hpPercent(target) <= 40) score = 16; // 나눈 몫으로 본다(`0x43ace0`~`0x43aceb`: HP×100/최대 ≤ 40 → 40.9% 도 든다)
   else score = mode === AiMode.Aggressive ? 10 : 2;
 
   if ((target.ailments & Ailment.Confusion) !== 0) score += 8;
@@ -169,7 +170,8 @@ interface CellScore {
 function bestAttackFromCells(session: BattleSession, mode: number, unit: BattleUnit, cells: readonly Cell[], enemies: readonly BattleUnit[]): CellScore | null {
   const g = session.grid;
   if (!g) return null;
-  const leaderPerson = isAllySide(unit.slot) ? null : session.setup.enemyLeader; // 적 쪽 AI 기준 — 추정: 아군 총대장 보너스는 다루지 않는다
+  // 총대장 +8 은 적 총대장(`0x406990`) 또는 슬롯 35 뿐이고 어느 편이 치든 같은 비교다(`0x43ad67`~`0x43ad82`) — 우군 AI 가 받는다.
+  const leaderPerson = session.setup.enemyLeader;
   let best: CellScore | null = null;
   for (const cell of cells) {
     const stats = statsOf(session, unit);
@@ -628,6 +630,34 @@ export function planAiAction(session: BattleSession, unitSlot: number, _rng: Rng
   const unit = session.units[unitSlot];
   if (!unit || unit.status !== UnitStatus.OnMap) return WAIT_PLAN;
   if ((unit.ailments & Ailment.Confusion) !== 0) return WAIT_PLAN;
+  const plan = planByMode(session, unit);
+  if (plan.action === 'tactic' || unit.aiMode === AiMode.ChaseTargetNoAttack) return plan;
+  const targetSlot = strikeTarget(session, unit, plan.moveTo ?? unit, plan.targetSlot);
+  return targetSlot === null ? { moveTo: plan.moveTo, action: 'wait', targetSlot: null } : { moveTo: plan.moveTo, action: 'attack', targetSlot };
+}
+
+/**
+ * AI 공격 실행(`0x43cbeb`)이 실제로 치는 유닛. 책략을 고르지 않았으면 점수와 상관없이 늘 불리고(`0x43d47a`~`0x43d488`), 옮긴 칸에서 공격
+ * 범위를 다시 모아(`0x438726`) 계획한 대상이 있으면 그 유닛, 없으면 **목록의 마지막 유닛**을 친다(`0x439b1b`~`0x439b5b`). 그래서
+ * - 책략을 쓸 수 없는 책략가(공격 점수 75 미만은 0)도 옆에 적이 있으면 때린다.
+ * - 이동하면 칠 수 있는 적이 없어 제자리에 남은 유닛(내부 모드 3 등)도 지금 칸에서 닿는 적은 때린다.
+ */
+function strikeTarget(session: BattleSession, unit: BattleUnit, from: Cell, wanted: number | null): number | null {
+  const g = session.grid;
+  if (!g) return null;
+  let last: number | null = null;
+  for (const c of attackCells(attackPatternOf(session, unit, statsOf(session, unit)), from.x, from.y, g.w, g.h)) {
+    const u = session.unitAt(c.x, c.y);
+    if (!u || u.hp <= 0 || isAllySide(u.slot) === isAllySide(unit.slot)) continue;
+    if (u.slot === wanted) return wanted;
+    last = u.slot;
+  }
+  return last;
+}
+
+/** 옮겨 갈 칸과 행동을 고르는 부분(`0x43ceef`~`0x43d447`). */
+function planByMode(session: BattleSession, unit: BattleUnit): AiPlan {
+  const unitSlot = unit.slot;
 
   const enemies = enemiesOf(session, unit);
   if (enemies.length === 0 || !session.grid) return WAIT_PLAN;
@@ -827,12 +857,10 @@ function aiTargetSlot(session: BattleSession, caster: BattleUnit): number {
  * id 39~57 은 같은 편, 그 밖은 다른 편). 하나도 없으면 기본 점수 −4(최소 0). 갈래(mode)별로 유효 대상마다
  * 0 = +3(그 유닛이 시전자의 목표면 +3 더), 1 = HP 60% 미만이면 +5, 5 = 상태이상이 있으면 +3.
  */
-function areaBonus(session: BattleSession, caster: BattleUnit, id: number, center: Cell, base: number, mode: 0 | 1 | 5, casterCell: Cell): number {
+function areaBonus(session: BattleSession, caster: BattleUnit, id: number, center: Cell, base: number, mode: 0 | 1 | 5): number {
   const t = session.getTactics()[id]!;
-  const others = areaOthers(session, t.areaPattern, caster, center, (x, y) => {
-    if (x === casterCell.x && y === casterCell.y) return caster;
-    return x === caster.x && y === caster.y ? null : session.unitAt(x, y);
-  }).filter((u) => tacticFactionAllows(t, caster, u));
+  // 칸 점유(`0x437a24`)로 모으므로 시전자도 아직 지금 칸에 있다 — 옮겨 갈 칸이 아니라 지금 칸이 효과 범위 안이면 함께 센다.
+  const others = areaOthers(session, t.areaPattern, caster, center, (x, y) => session.unitAt(x, y)).filter((u) => tacticFactionAllows(t, caster, u));
   if (others.length === 0) return base > 4 ? base - 4 : 0;
   const goal = aiTargetSlot(session, caster);
   let sum = 0;
@@ -858,7 +886,7 @@ function areaBonus(session: BattleSession, caster: BattleUnit, id: number, cente
  * - 46·47: 5 + 상태이상이 부동만이면 25(대상 AI 가 제자리형 2·3 이면 없음), 금책만이면 책략가일 때 30, 혼란만이면 35.
  * 효과 범위가 1칸이 아니면(0x0D ≠ 0) 피해·혼란 = 갈래 0, 41·42 = 갈래 1, 46·47 = 갈래 5 로 areaBonus 를 더한다.
  */
-export function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: BattleUnit, id: number, center: Cell, casterCell: Cell): number {
+export function tacticTargetScore(session: BattleSession, caster: BattleUnit, target: BattleUnit, id: number, center: Cell): number {
   const kind = aiTacticKind(id);
   const t = session.getTactics()[id];
   if (!kind || !t || !aiValidTarget(session, caster, target, id)) return 0;
@@ -882,13 +910,15 @@ export function tacticTargetScore(session: BattleSession, caster: BattleUnit, ta
         if (needsHeal(caster)) score += 10;
       } else if ((id === 33 || id === 34) && hpPercent(target) >= 40) score += 8;
       else if ((id === 35 || id === 36) && Math.max(Math.abs(caster.x - target.x), Math.abs(caster.y - target.y)) !== 1) score += 10;
-      return hasArea ? areaBonus(session, caster, id, center, score, 0, casterCell) : score;
+      return hasArea ? areaBonus(session, caster, id, center, score, 0) : score;
     }
     case 'drainMp':
       return caster.mp <= Math.floor(caster.maxMp / 5) && target.mp >= 30 ? 20 : 0;
     case 'confuse':
-      if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly) >= 35) score = 15 + (hpPercent(target) >= 80 ? 15 : 0);
-      return hasArea ? areaBonus(session, caster, id, center, score, 0, casterCell) : score;
+      // 명중이 35 미만이면 범위 보너스도 붙지 않는다(`0x43bbe4` jb `0x43bc49`).
+      if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly) < 35) return 0;
+      score = 15 + (hpPercent(target) >= 80 ? 15 : 0);
+      return hasArea ? areaBonus(session, caster, id, center, score, 0) : score;
     case 'silence':
       if (!isMageFamily(familyOf(target.classId))) return 0;
       if (tacticHitChance(id, caster, target, cStats, tStats, swapToAlly) < 60) return 0;
@@ -897,7 +927,7 @@ export function tacticTargetScore(session: BattleSession, caster: BattleUnit, ta
       return needsHeal(target) ? 50 + (id === 40 ? 5 : id === 43 ? 10 : 0) : 0;
     case 'healArea':
       score = needsHeal(target) ? 50 : 0;
-      return hasArea ? areaBonus(session, caster, id, center, score, 1, casterCell) : score;
+      return hasArea ? areaBonus(session, caster, id, center, score, 1) : score;
     case 'restoreMp':
       return target.mp <= Math.floor(target.maxMp / 5) && caster.mp >= 30 ? 12 : 0;
     case 'cure': {
@@ -906,7 +936,7 @@ export function tacticTargetScore(session: BattleSession, caster: BattleUnit, ta
       if (a === Ailment.Immobile) score += target.aiMode === 2 || target.aiMode === 3 ? 0 : 25;
       else if (a === Ailment.Silence) score += isMageFamily(familyOf(target.classId)) ? 30 : 0;
       else if (a === Ailment.Confusion) score += 35;
-      return hasArea ? areaBonus(session, caster, id, center, score, 5, casterCell) : score;
+      return hasArea ? areaBonus(session, caster, id, center, score, 5) : score;
     }
     case 'recall': {
       // `0x43c0ae`~`0x43c225`: 제자리형(내부 모드 2·3)·풍수사 0, 군주·주술사 15, 포차 10~13, 책사 10, 그 밖 0~4(난수).
@@ -975,7 +1005,7 @@ export function bestTacticFromCells(session: BattleSession, unit: BattleUnit, ce
         } else if (u.x !== cell.x || u.y !== cell.y) targets.push({ u, at: { x: u.x, y: u.y }, center: { x: u.x, y: u.y } }); // 시전자가 그 칸으로 옮겨 가므로 거기엔 다른 유닛이 없다
       }
       for (const { u, at, center } of targets) {
-        let v = tacticTargetScore(session, unit, u, id, at, cell);
+        let v = tacticTargetScore(session, unit, u, id, at);
         if (v <= 0) continue;
         v = Math.min(v, 255) + (u.slot === goal ? 10 : 0);
         // 원작(`0x43b674`~`0x43b68e`)은 지금까지의 최고를 바이트로 들고 있다가 「바이트 < 새 값」이면 새 값의 낮은 8 비트를 담는다
@@ -1000,7 +1030,7 @@ export function bestTacticFromCells(session: BattleSession, unit: BattleUnit, ce
  * tacticTargetScore 를 밖에서 볼 수 있게 한 것(테스트·도구용). 시전자는 제자리, 효과 중심 = 대상 칸.
  */
 export function tacticScore(session: BattleSession, caster: BattleUnit, target: BattleUnit, tacticId: number, _rng?: Rng): number {
-  return tacticTargetScore(session, caster, target, tacticId, { x: target.x, y: target.y }, { x: caster.x, y: caster.y });
+  return tacticTargetScore(session, caster, target, tacticId, { x: target.x, y: target.y });
 }
 
 export { canCast, mpCost };

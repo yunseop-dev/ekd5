@@ -2,11 +2,15 @@
 // PixiRenderer 는 띄우지 않고 메서드만 가짜 this 로 부른다.
 import { Container, Graphics, Text } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cellToStage } from '../../src/scene/battleView.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 import { WEATHER_FRAME_MS, WeatherView } from '../../src/scene/weatherView.js';
 
 type Any = Record<string, any>;
 const proto = PixiRenderer.prototype as unknown as Any;
+const box = (visible: boolean): Any => ({ visible });
+/** 스크롤 (0,0) 일 때 칸의 무대 좌표. */
+const cellAt = (x: number, y: number): { x: number; y: number } => cellToStage(x, y, { x: 0, y: 0 });
 
 beforeEach(() => {
   vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40);
@@ -107,5 +111,60 @@ describe('책략 이름 자막', () => {
     expect(Math.round(await time(quick))).toBe(1000);
     expect(quick.strips).toEqual(['작열']);
     expect(Math.round(await time(make(1000)))).toBe(1000);
+  });
+});
+
+describe('전투가 끝난 직후(`0x450c43`)', () => {
+  it.each(['win', 'lose'] as const)('%s: 띠 라벨·날씨와 칸 커서를 비우고 스크롤은 그대로 둔다', (outcome) => {
+    const r = Object.create(proto) as Any;
+    const scroll = { x: 288, y: 768 };
+    Object.assign(r, {
+      battleSession: {},
+      battleStripReady: true,
+      battlePhaseToken: 1,
+      battleScroll: scroll,
+      battleHover: { x: 12, y: 21 },
+      battleCursorGfx: new Graphics().rect(0, 0, 48, 48).fill(0xffffff),
+      battleRangeGfx: new Graphics(),
+      battleArt: { areaFrame: () => null },
+      battleBanner: box(true),
+      battleInfoPanel: box(true),
+      closeBattleMenu: vi.fn(),
+      closeBattleConfirm: vi.fn(),
+      hideUnitPopup: vi.fn(),
+    });
+    r.endBattle(outcome);
+    expect(r.battleStripReady).toBe(false);
+    expect(r.battleSession).toBeNull(); // 전장 지도는 이것으로 숨는다(updateFrame)
+    expect(r.battleScroll).toBe(scroll);
+    expect(r.battleHover).toBeNull();
+    expect(r.battleCursorGfx.bounds.width).toBe(0);
+  });
+
+  it.each([['busy', null], ['idle', { x: 2, y: 1 }]] as const)('%s 에서 누른 왼쪽 단추의 칸 커서', (mode, hover) => {
+    const r = Object.create(proto) as Any;
+    Object.assign(r, {
+      battleViewVisible: true,
+      modalDepth: 0,
+      hudWindowOpen: false,
+      battleMenu: box(false),
+      battleConfirm: box(false),
+      battleHits: [],
+      battleHover: null,
+      bp: { mode },
+      battleSession: { unitAt: () => null },
+      battleGrid: () => ({ w: 20, h: 20 }),
+      battleScroll: { x: 0, y: 0 },
+      minimap: { contains: () => false },
+      canvasToStage: () => cellAt(2, 1),
+      edgeDir: () => ({ dx: 0, dy: 0 }),
+      drawBattleCursor: vi.fn(),
+      refreshBattleInfo: vi.fn(),
+      playSe: vi.fn(),
+      inspectTerrain: vi.fn(),
+    });
+    r.handleBattlePointerDown({ button: 0 });
+    expect(r.battleHover).toEqual(hover);
+    expect(r.drawBattleCursor).toHaveBeenCalledTimes(hover ? 1 : 0);
   });
 });
