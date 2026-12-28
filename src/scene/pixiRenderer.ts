@@ -3,10 +3,9 @@ import { Application, BufferImageSource, Container, Graphics, Rectangle, Sprite,
 import type { GameFiles } from '../data/fs.js';
 import { attackCells, attackEffectArea } from '../battle/attackRange.js';
 import { runAiPhase, itemUseReject, resolveItemUse, resolveTacticCast, type AiHooks, type TacticCastResult } from '../battle/battleActions.js';
-import { type AttackResult, attackCommand } from '../battle/combat.js';
+import { type AttackResult, type StrikeResult, attackCommand } from '../battle/combat.js';
 import { computeCombatStats, terrainEffect } from '../battle/combatStats.js';
-import { atkFrame, facingToward } from '../battle/facing.js';
-import { familyOf } from '../battle/family.js';
+import { atkFrame, facingToward, spcFacingFrame } from '../battle/facing.js';
 import { resolveConsumable, equipEffectValue, isBattleUsableItem, itemPowerAtLevel, statOf } from '../battle/items.js';
 import type { MoveRangeResult } from '../battle/move.js';
 import { MSG_RECALL_SELF, RECALL_TACTIC_ID, TacticEffect, mpCost, tacticCastReject, tacticFiltersByFaction, tacticNoCandidateMessage, tacticPickCell, tacticPicksAllies, tacticTargetCells, tacticTargetTerrainReject, terrainAllowsTarget } from '../battle/tactics.js';
@@ -103,11 +102,12 @@ import { attackDisplayStart, presentAttackExp, presentGrowth, presentStrikeResul
 import { NAME_TIP_H, NAME_TIP_STYLE, nameTipPosition, shouldShowHoverTip } from './hoverTip.js';
 import { applyCanvasClip, CLIENT_SIZE, visibleCanvasSize } from './hud/canvasClip.js';
 import { buildLootStrip, lootTileTexture } from './hud/lootStrip.js';
-import { poisonTintOn, scrollToCellCentered, strikeFrames } from './unitAnim.js';
+import { poisonTintOn, scrollToCellCentered } from './unitAnim.js';
 import { NARRATION_H, NARRATION_TEXT_Y, NARRATION_Y, NARRATION_DARKEN_STEP_MS, NARRATION_DIM_LEVELS, narrationPutChar, narrationStart, narrationVisibleText } from './narration.js';
 import type { BattleViewState, ResultGains, SceneRenderer, StartMenuChoice, TacticFxStep, TownViewState, TutorialDemo, UnitFxStep } from './renderer.js';
 import { presentTactic, presentTacticCaster, tacticDisplayStart } from '../vm/tacticFx.js';
-import { knockbackPx, presentStrikeWindup, strikeNumber, strikeReactionSe } from '../vm/attackFx.js';
+import { presentStrikeLead, swingSe } from '../vm/attackFx.js';
+import { type StrikeReaction, strikePlan } from './strikePlan.js';
 import type { BattleSession } from '../battle/session.js';
 import type { DuelCommand } from '../battle/duel.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
@@ -453,15 +453,6 @@ export class PixiRenderer implements SceneRenderer {
         const u = this.battleViewSession?.units[slot];
         const t = u ? this.battleFx.spcTexture(spriteSet(unitGfx(u.personId, classId ?? u.classId), u.faction), frame) : null;
         return t ? { texture: t, flip: false, size: CELL_PX } : null;
-      },
-      critWindup: (slot) => {
-        const u = this.battleViewSession?.units[slot];
-        if (!u) return null;
-        // 준비 그림: 궁병·궁기병(계열 2·4, `0x442203`)은 ATK 방향 둘째 장(+0x1000), 그 밖은 첫 장.
-        const fam = familyOf(u.classId);
-        const f = atkFrame(u.dir, fam === 2 || fam === 4 ? 1 : 0);
-        const t = this.battleFx.atkTexture(spriteSet(unitGfx(u.personId, u.classId), u.faction), f.frame);
-        return t ? { texture: t, flip: f.flip, size: 64 } : null;
       },
       reveal: (x, y) => this.glideBattleScroll(scrollToInclude({ x, y }, this.battleScroll)),
       cover: (slot, texture, flip) => {
@@ -4002,9 +3993,8 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
-   * 공격 결과 하나(반격 포함, 재귀)를 보여준다. 타격마다 PlayAnim `0x405aa4` 순서(vm/attackFx.ts): 바라보기 → (필살 대사) →
-   * 화면 맞춤 → (필살이면 SE33 + 준비 그림 하얗게) → 휘두름 → 반응(맞음 SPC 3 을 공격자 반대쪽으로 4px·필살 8px, SE35/36,
-   * 피해 0 이면 SE30/31) → 경험치. HP 0 이 된 유닛은 여기서 지우지 않는다 — 행동이 끝나면 controls.unitActionDone 이
+   * 공격 결과 하나(반격 포함, 재귀)를 보여준다. 타격마다 PlayAnim `0x405aa4` 순서(vm/attackFx.ts): 바라보기 → 화면 맞춤 → (필살 대사) →
+   * 27단계 공격 그림(strikePlan.ts) → 결과 창, 연속 공격이 끝나면 경험치. HP 0 이 된 유닛은 여기서 지우지 않는다 — 행동이 끝나면 controls.unitActionDone 이
    * 공용 퇴장 연출(`0x44ec5a` → `0x4438a5(0, 0)`: SE16 + 깜빡 2번)과 함께 지운다.
    */
   private async playAttackResult(result: AttackResult): Promise<void> {
@@ -4025,53 +4015,8 @@ export class PixiRenderer implements SceneRenderer {
     for (const strike of result.strikes) {
       const dir = facingToward(attacker.x, attacker.y, target.x, target.y);
       if (dir !== null) s.setDir(result.attackerSlot, dir);
-      await presentStrikeWindup(this.state, this, s, result.attackerSlot, strike);
-      await this.battleUnitFx({ kind: 'strikeSwing', slot: result.attackerSlot });
-      const numbers: (Text | null)[] = [];
-      if (strike.targetHpBefore <= 0) {
-        // 이미 쓰러진 대상을 친 연속 공격 2타째(`0x40517d`): 대상은 그대로 서 있고 SE07 만 난다.
-        this.playSe(7, 1);
-      } else {
-        // 반응 그림은 공격자를 돌아본 방향으로 만든다(`0x405ae9`~`0x405b2e`). 맞은 대상은 원래 방향으로 돌아가고, 막은(피해 0) 대상만
-        // 공격자를 본 채로 남는다(`0x4051df` 갈래 끝의 `0x4379c9(대상, 공격자)`).
-        const back = facingToward(target.x, target.y, attacker.x, attacker.y);
-        const oldDir = target.dir;
-        if (back !== null) s.setDir(result.targetSlot, back);
-        this.playSe(strikeReactionSe(strike), 1);
-        // 반응 단계(27단계 중 17, `0x404684`~`0x40475f`): HP 피해면 숫자(팔레트 0x12), 아니고 MP 피해면 숫자(0x45), 둘 다 0 이면
-        // (빗나감·막음) 효과음만 낸다. 「빗나감」「방어」「상태이상!」「필살!」 같은 글자는 원작에 없다 — 필살은 대사·SE33·하얗게·8px 밀림으로만 보인다.
-        const shown = strikeNumber(strike);
-        // 반응 그림(`0x4040e5`): 맞으면 SPC 3, 피해 0 이면 막기(SPC 0~2)를 대상 방향의 반대쪽으로 밀어 그린다 — 위를 보면 아래로, 오른쪽을 보면 왼쪽으로.
-        await this.showTacticPose(result.targetSlot, shown ? 3 : 2);
-        const k = knockbackPx(strike.critical || !shown); // 막기는 늘 8px(`0x404200`)
-        const push = [[0, k], [-k, 0], [0, -k], [k, 0]][target.dir] ?? [0, 0];
-        this.battleFx.nudgeOverride(result.targetSlot, push[0]!, push[1]!);
-        if (shown) {
-          numbers.push(this.drawCellNumber(target.x, target.y, shown.value, shown.mp));
-          s.setDir(result.targetSlot, oldDir);
-        }
-      }
-      // 함께 맞은 대상(`0x4044e6`, 17단계): 목록 순서대로 하나씩 4틱 뒤 반응 그림(밀림·돌아보기 없음) → 2틱 뒤 숫자와 효과음.
-      for (const o of strike.others) {
-        const u = s.units[o.targetSlot];
-        if (!u) continue;
-        await sleep((4 * 50) / devTimeScale);
-        if (o.targetHpBefore <= 0) continue; // 이미 쓰러진 대상은 서 있는 그림만 다시 그린다(`0x404618`)
-        const n = strikeNumber(o);
-        await this.showTacticPose(o.targetSlot, n ? 3 : 2);
-        await sleep((2 * 50) / devTimeScale);
-        if (n) numbers.push(this.drawCellNumber(u.x, u.y, n.value, n.mp));
-        this.playSe(strikeReactionSe({ ...o, critical: strike.critical }), 1); // 소리는 첫 대상의 필살 여부(+0x604)를 따른다
-      }
-      await sleep(8 * 50); // 17~24단계
-      for (const n of numbers) n?.destroy();
-      this.battleFx.clearOverride(result.attackerSlot);
-      this.battleFx.clearOverride(result.targetSlot);
-      for (const o of strike.others) {
-        // 25단계(`0x404769`): 함께 맞은 대상을 하나씩 4틱 간격으로 평소 그림으로 돌린다.
-        await sleep((4 * 50) / devTimeScale);
-        this.battleFx.clearOverride(o.targetSlot);
-      }
+      await presentStrikeLead(this.state, this, s, result.attackerSlot, strike);
+      await this.playStrike(s, attacker, strike);
       // 타격 뒤 결과 창(`0x405e18` `0x452964(대상, 공격자, −HP, −MP, 0, 0, 방어구 경험치, 1)`) → HP/MP 쓰기(`0x405e5d`·`0x405e9f`) →
       // 방어구 경험치 → 자동 콩. 모두 0 이면 창은 뜨지 않는다(적이 빗나간 경우 등).
       // 범위 공격이면 대상마다 목록 순서대로 되풀이하고 창은 4틱만 둔다(`0x405bef`).
@@ -4090,6 +4035,53 @@ export class PixiRenderer implements SceneRenderer {
     // 맞은 자세(SPC 3)·휘두른 자세(ATK)가 다음 공격/행동까지 그대로 남지 않게(결함 3): 공격자·대상 모두 여기서 지운다.
     this.battleFx.clearOverride(result.attackerSlot);
     this.battleFx.clearOverride(result.targetSlot);
+  }
+
+  /** 27단계 공격 그림(`0x404849`)을 strikePlan.ts 의 틱 표대로 그린다. */
+  private async playStrike(s: BattleSession, attacker: BattleUnit, strike: StrikeResult): Promise<void> {
+    if (!this.battleViewVisible) return;
+    const setOf = (u: BattleUnit): number => spriteSet(unitGfx(u.personId, u.classId), u.faction);
+    const hits = [strike, ...strike.others];
+    const numbers = new Map<number, Container>();
+    const main = s.units[strike.targetSlot]!;
+    const back = facingToward(main.x, main.y, attacker.x, attacker.y) ?? main.dir;
+    const react = (index: number, show: 'still' | StrikeReaction): void => {
+      const hit = hits[index]!;
+      const u = s.units[hit.targetSlot]!;
+      if (show === 'still') {
+        this.battleFx.clearOverride(u.slot);
+        // 25단계부터 남은 HP 로 지친 모습을 정한다(`0x4058d8`~ 비트 0x20 → `0x44486d`).
+        u.hp = hit.targetHpAfter;
+        numbers.get(index)?.destroy({ children: true });
+        numbers.delete(index);
+        return;
+      }
+      // 반응 그림은 공격자를 돌아본 방향으로 만든다(`0x405ae9`~`0x405b2e`): 위를 보면 아래로, 오른쪽을 보면 왼쪽으로 밀린다.
+      const dir = index === 0 ? back : u.dir;
+      const f = show.pose === 'hit' ? { frame: 3, flip: false } : spcFacingFrame(dir);
+      const [px, py] = [[0, 1], [-1, 0], [0, -1], [1, 0]][dir]!;
+      this.battleFx.setStrikePose(u.slot, setOf(u), 'spc', f.frame, f.flip, battleUnitKey(u), px! * show.push, py! * show.push, show.tone);
+    };
+    for (const step of strikePlan(strike, isArcherClass(attacker.classId), swingSe(attacker.classId))) {
+      if (step.clock) this.battleClock.advance();
+      if (step.attacker) {
+        const { frame, tone } = step.attacker;
+        if (frame === 'still') this.battleFx.clearOverride(attacker.slot);
+        else {
+          const f = atkFrame(attacker.dir, frame);
+          this.battleFx.setStrikePose(attacker.slot, setOf(attacker), 'atk', f.frame, f.flip, battleUnitKey(attacker), 0, 0, tone);
+        }
+      }
+      if (step.turnTarget) s.setDir(main.slot, back);
+      if (step.target) react(step.target.index, step.target.show);
+      if (step.number) {
+        const u = s.units[hits[step.number.index]!.targetSlot]!;
+        const t = this.drawCellNumber(u.x, u.y, step.number.value, step.number.mp);
+        if (t) numbers.set(step.number.index, t);
+      }
+      if (step.se !== undefined) this.playSe(step.se, 1);
+      if (step.ticks > 0) await sleep(step.ticks * 50);
+    }
   }
 
   /** 레벨업 표시(Person_LevelUp `0x407758`, 표시 1): fromLevel 다음 레벨부터 지금 레벨까지 레벨마다 돌기·SE 0x0b·띠·책략 습득 띠(vm/levelUpFx.ts). */
@@ -4635,17 +4627,6 @@ export class PixiRenderer implements SceneRenderer {
 
   async battleUnitFx(step: UnitFxStep): Promise<void> {
     if (!this.battleViewVisible) return;
-    if (step.kind === 'strikeRaise' || step.kind === 'strikeHold' || step.kind === 'strikeSwing') {
-      const u = this.battleViewSession?.units[step.slot];
-      if (!u) return;
-      if (step.kind !== 'strikeSwing') this.battleClock.advance(); // 0단계·8단계
-      if (step.kind === 'strikeRaise') await sleep(2 * 50);
-      const part = step.kind === 'strikeRaise' ? 'raise' : step.kind === 'strikeHold' ? 'hold' : 'swing';
-      const frames = strikeFrames(part, u.dir, isArcherClass(u.classId), step.kind === 'strikeRaise' ? step.se : undefined);
-      await this.battleFx.playFrames(step.slot, spriteSet(unitGfx(u.personId, u.classId), u.faction), frames, battleUnitKey(u), (set, frame) => this.battleUnitTexture(set, frame));
-      return;
-    }
-    if (step.kind === 'critWindup') this.battleClock.advance(); // 8단계
     await this.unitPresence.play(step);
   }
 

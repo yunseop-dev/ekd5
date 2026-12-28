@@ -16,7 +16,7 @@ import { type GameFiles, NodeGameFiles } from '../../src/data/fs.js';
 import { parseImsg } from '../../src/data/imsg.js';
 import { parseMaster } from '../../src/data/master.js';
 import type { UnitFxStep } from '../../src/scene/renderer.js';
-import { presentStrikeWindup, strikeReactionSe } from '../../src/vm/attackFx.js';
+import { presentStrikeLead, strikeReactionSe } from '../../src/vm/attackFx.js';
 import { checkBattleTriggers, runSection } from '../../src/vm/executor.js';
 import { setImsg } from '../../src/vm/imsgStore.js';
 import { itemGetCaption } from '../../src/vm/josa.js';
@@ -272,7 +272,7 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     expect(retreatLineImsgIndex(30)).toBeNull();
   });
 
-  it('필살: 필살 대사(조조 = IMSG[700]) → 화면 맞춤 → SE33 → 준비 그림 하얗게. 필살이 아니면 준비 그림으로 멈춤', async () => {
+  it('필살: 화면 맞춤(`0x457103`) → 필살 대사(조조 = IMSG[700]). 27단계 그림은 strikePlan.test.ts', async () => {
     const { state, session } = await prepareBattle('S_01.EEX');
     const sou = session.unitOfPerson(0)!;
     const strike = (critical: boolean, pick: number | null): StrikeResult => ({
@@ -280,15 +280,15 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
       targetHpBefore: 100, targetMpBefore: 0, targetHpAfter: 70, targetMpAfter: 0, armorExp: 0, armorLevelUp: null, armorItemExp: null, beanHeal: 0,
     });
     const r1 = new FakeRenderer();
-    await presentStrikeWindup(state, r1, session, sou.slot, strike(true, -1));
-    expect(r1.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, 'talk0', `scroll${sou.x},${sou.y}`, `fx:strikeRaise@${sou.slot}`, 'se33', `fx:critWindup@${sou.slot}`]);
-    expect(r1.calls[1]!.args[2]).toBe('받아라!\n이것이 하늘의 검이라는 것이다!');
-    // 대사 굴림(25%)이 빗나간 필살: 대사 없이 SE33 + 하얗게.
+    await presentStrikeLead(state, r1, session, sou.slot, strike(true, -1));
+    expect(r1.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, `scroll${sou.x},${sou.y}`, 'talk0']);
+    expect(r1.calls[2]!.args[2]).toBe('받아라!\n이것이 하늘의 검이라는 것이다!');
+    // 대사 굴림(25%)이 빗나간 필살: 대사 없음.
     const r2 = new FakeRenderer();
-    await presentStrikeWindup(state, r2, session, sou.slot, strike(true, null));
-    expect(r2.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, `fx:strikeRaise@${sou.slot}`, 'se33', `fx:critWindup@${sou.slot}`]);
+    await presentStrikeLead(state, r2, session, sou.slot, strike(true, null));
+    expect(r2.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`]);
     const r3 = new FakeRenderer();
-    await presentStrikeWindup(state, r3, session, sou.slot, strike(false, null));
-    expect(r3.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`, `fx:strikeRaise@${sou.slot}`, `fx:strikeHold@${sou.slot}`]);
+    await presentStrikeLead(state, r3, session, sou.slot, strike(false, null));
+    expect(r3.calls.map(brief)).toEqual([`scroll${sou.x},${sou.y}`]);
   });
 });

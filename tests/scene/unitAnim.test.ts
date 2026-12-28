@@ -1,6 +1,6 @@
 // unitAnim.ts 순수 계산(0x45976f 연출 표, 0x440c8f 상태 아이콘, 0x454724 맵 오브젝트, 0x45701f 화면 맞춤).
 import { describe, expect, it } from 'vitest';
-import { MARK_OFFSETS, mapObjectMarkOffset, poisonTintOn, scrollToCellCentered, statusIcon, strikeFrames, unitAnimPlan, unitAnimSkipsWaits } from '../../src/scene/unitAnim.js';
+import { MARK_OFFSETS, mapObjectMarkOffset, poisonTintOn, scrollToCellCentered, statusIcon, unitAnimPlan, unitAnimSkipsWaits } from '../../src/scene/unitAnim.js';
 import { swingSe } from '../../src/vm/attackFx.js';
 
 describe('UNIT_ANIM 연출 표', () => {
@@ -79,16 +79,7 @@ describe('상태 아이콘·불·화면 맞춤', () => {
   });
 });
 
-describe('물리 공격 27단계의 공격자 그림(`0x404849`)', () => {
-  it('2단계 첫 장 6틱(휘두름 소리) → 8단계 8틱 → 4틱 → 4장(1·1·1·2틱)', () => {
-    expect(strikeFrames('raise', 2, false, 32)).toMatchObject([{ ms: 300, se: 32 }]);
-    expect(strikeFrames('hold', 2, false)).toMatchObject([{ ms: 400 }]);
-    expect(strikeFrames('swing', 2, false).map((f) => f.ms)).toEqual([200, 50, 50, 50, 100]);
-    const first = strikeFrames('raise', 2, false)[0]!.frame;
-    expect(strikeFrames('hold', 2, false)[0]!.frame).toBe(first);
-    expect(strikeFrames('hold', 2, true)[0]!.frame).toBe(first + 1); // 궁병은 둘째 장
-  });
-
+describe('물리 공격의 휘두름 소리(`0x442242`)', () => {
   it('휘두름 소리: 계열 표 SE34·궁병 SE37·그 밖 SE32', () => {
     // 병과 0 군주, 3 보병, 6 궁병, 9 기병, 12 궁기병, 15 포차, 39 서량기병(계열 13)
     expect([0, 3, 6, 9, 12, 15, 39].map(swingSe)).toEqual([34, 34, 37, 32, 37, 32, 32]);

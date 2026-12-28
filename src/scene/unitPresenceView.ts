@@ -1,6 +1,6 @@
-// 유닛 등장·퇴장·아이템 획득·필살 준비 그림(Pixi). renderer.ts UnitFxStep 하나를 원작 프레임·틱대로 그린다(map 노트 11절).
+// 유닛 등장·퇴장·아이템 획득 그림(Pixi). renderer.ts UnitFxStep 하나를 원작 프레임·틱대로 그린다(map 노트 11절).
 // PixiRenderer 는 이 객체의 layer 를 유닛 층 바로 위에 두고, 매 프레임 hides(slot) 가 참인 유닛의 평소 그림을 숨긴다.
-// 효과음·화면 맞춤·사이 대기는 VM(src/vm/unitPresence.ts·itemGetFx.ts·attackFx.ts)이 부른다.
+// 효과음·화면 맞춤·사이 대기는 VM(src/vm/unitPresence.ts·itemGetFx.ts)이 부른다.
 import { BufferImageSource, Container, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { BattleSession } from '../battle/session.js';
 import { UnitStatus } from '../battle/types.js';
@@ -13,8 +13,6 @@ import { CELL_PX } from './battleView.js';
 const TICK = 50;
 /** 도구 사용 아이콘 그림의 sprites 키(사용자 칸 = 키 + 슬롯, 대상 칸 = 키 + 200 + 슬롯). 아이템 획득 아이콘(1000 + 슬롯)과 겹치지 않게. */
 const ITEM_USE_ICON_KEY = 2000;
-/** 필살 준비에서 밝힌 그림 여섯 장을 보이는 틱 수. */
-export const CRIT_TICKS: readonly number[] = [1, 1, 1, 1, 1, 8];
 
 function indexedToTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number): Texture {
   const rgba = toRGBA(indexed, pal, 0);
@@ -38,8 +36,6 @@ export interface UnitPresenceHooks {
   mov(slot: number, frame: number): FxFrame | null;
   /** classId 를 주면 그 병과의 세트(인수 변신의 옛·새 병과 그림). */
   spc(slot: number, frame: number, classId?: number): FxFrame | null;
-  /** 필살 준비 그림(UNIT_ATK 64×64, 방향 반영). */
-  critWindup(slot: number): FxFrame | null;
   /** 칸이 화면 밖이면 옮긴다(`0x456ef0`). */
   reveal(x: number, y: number): Promise<void>;
   /** 지형에 가린 그림(unitCover.ts, `0x45335c`). flip = 뒤집어 그린다. */
@@ -51,7 +47,7 @@ export interface UnitPresenceHooks {
   log(msg: string): void;
 }
 
-/** 단계 i 의 밝히기 양 i/2 + 1(`0x443fa5`·`0x404e01`·`0x41fe13`). 원작은 같은 버퍼를 고쳐 쓰므로 앞 결과에 거듭 더한다. */
+/** 단계 i 의 밝히기 양 i/2 + 1(`0x443fa5`·`0x41fe13`). 원작은 같은 버퍼를 고쳐 쓰므로 앞 결과에 거듭 더한다. */
 export function whitenLevels(count: number): number[] {
   return Array.from({ length: count }, (_, i) => (i >> 1) + 1);
 }
@@ -130,8 +126,6 @@ export class UnitPresenceView {
         return this.appearRise(step.slot);
       case 'itemIcon':
         return this.itemIcon(step.slot, step.itemId);
-      case 'critWindup':
-        return this.critWindup(step.slot);
       case 'classUpOld':
         return this.classUpFade(step.slot, step.classId, whitenLevels(16), true);
       case 'classUpNew':
@@ -410,25 +404,5 @@ export class UnitPresenceView {
     this.hidden.add(slot);
     const s = this.drawUnit(slot, f, c.x, c.y);
     this.whitened.push(...(await whiten(s, this.hooks.palette(), levels, cumulative, () => this.hooks.sleep(TICK))));
-  }
-
-  /**
-   * 필살 준비(`0x404c91`): 준비 그림(64×64, 칸 −8)을 그대로 1틱 → 6번 밝히며(`0x432970(i/2 + 1)` 거듭, `0x404de0`~`0x404e5d`) 5번째까지
-   * 1틱씩, 마지막 흰 그림은 `0x404ea6` 의 8틱 동안 남는다.
-   */
-  private async critWindup(slot: number): Promise<void> {
-    const c = this.cell(slot);
-    const f = this.hooks.critWindup(slot);
-    if (!c || !f) {
-      await this.hooks.sleep(CRIT_TICKS.reduce((n, t) => n + t, 1) * TICK);
-      return;
-    }
-    this.hidden.add(slot);
-    const s = this.drawUnit(slot, f, c.x - 8, c.y - 8);
-    await this.hooks.sleep(TICK);
-    this.whitened.push(...(await whiten(s, this.hooks.palette(), whitenLevels(CRIT_TICKS.length), true, (i) => this.hooks.sleep(CRIT_TICKS[i]! * TICK))));
-    this.undraw(slot);
-    this.flushWhitened();
-    this.hidden.delete(slot);
   }
 }

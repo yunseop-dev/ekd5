@@ -89,8 +89,8 @@ export interface TownViewState {
 }
 
 /**
- * 유닛 등장·퇴장·아이템 획득·필살 준비의 renderer 고유 그림 단계(map 노트 11절). 효과음·화면 맞춤·사이 대기는 VM
- * (src/vm/unitPresence.ts, src/vm/itemGetFx.ts, src/vm/attackFx.ts)이 따로 부르고, 이 단계는 그림과 그 안의 틱 대기만 맡는다.
+ * 유닛 등장·퇴장·아이템 획득의 renderer 고유 그림 단계(map 노트 11절). 효과음·화면 맞춤·사이 대기는 VM
+ * (src/vm/unitPresence.ts, src/vm/itemGetFx.ts)이 따로 부르고, 이 단계는 그림과 그 안의 틱 대기만 맡는다.
  * 1틱 = 50 ms.
  * - withdrawBlink: 공용 퇴장 `0x443b0b(0)` — (지움 3틱 · 그림 3틱) × 2 뒤 지운 채로 둔다
  * - withdrawTurn: `0x443b0b(1)` 앞부분 — 앞모습 정지(UNIT_MOV 6)를 4틱
@@ -99,10 +99,6 @@ export interface TownViewState {
  * - withdrawFadeAway: `0x443b0b(2)` 뒷부분 — 지친 모습을 16틱 동안 점점 하얗게, 이어서 16틱 동안 배경으로 사라지게
  * - appearRise: 인형 등장 `0x4590ce`/`0x45b181` — 유닛 그림 위쪽 4i 줄을 칸 아래에 붙여(땅에서 솟음) i = 1..12, 1틱씩
  * - itemIcon: `0x45b8fb` — ITEM.E5[itemId](32×32)를 칸 (+8, +7 − i)에 i = 0..7 1틱씩(1px 씩 올라감), 끝나면 5틱 남긴 뒤 지운다
- * - strikeRaise: 물리 공격 0~7단계(`0x404849`) — 2틱 뒤 ATK 방향 첫 장 + 휘두름 소리 se, 6틱
- * - strikeHold: 필살이 아닌 8단계(`0x404e64`) — critWindup 과 같은 준비 그림으로 8틱
- * - strikeSwing: 8~16단계 — 4틱 뒤 ATK 방향 4장(1·1·1·2틱). 마지막 장은 그대로 남는다
- * - critWindup: 필살 준비 `0x404c91` — 공격 준비 그림(ATK 방향 첫 장, 궁병·궁기병은 둘째 장)을 1틱 보인 뒤 6번 밝혀(5번째까지 1틱씩, 마지막 8틱) 하얗게
  * - reveal: 칸이 화면 밖이면 화면을 옮긴다(`0x456ef0`)
  */
 export type UnitFxStep =
@@ -113,10 +109,6 @@ export type UnitFxStep =
   | { kind: 'withdrawFadeAway'; slot: number }
   | { kind: 'appearRise'; slot: number }
   | { kind: 'itemIcon'; slot: number; itemId: number }
-  | { kind: 'critWindup'; slot: number }
-  | { kind: 'strikeRaise'; slot: number; se: number }
-  | { kind: 'strikeHold'; slot: number }
-  | { kind: 'strikeSwing'; slot: number }
   /** 인수 변신 앞(`0x41fdc5`~`0x41fe87`): 옛 병과 SPC 4 를 16틱 동안 점점 하얗게(`0x432970((i >> 1) + 1)` 거듭). */
   | { kind: 'classUpOld'; slot: number; classId: number }
   /** 인수 변신 뒤(`0x41fe9a`~`0x41ff90`): 새 병과 SPC 4 를 16틱 동안 `0x432970((16 − i) >> 1)` — 하얀 데서 원래 색으로. 그림은 classUpEnd 까지 남는다. */
@@ -292,9 +284,10 @@ export interface SceneRenderer {
   battleEntered?(): void;
   /**
    * 결과 창 `0x452964(대상, 상대, −HP, −MP, 경험치, 무기, 방어구, 1)`. dHp·dMp 는 오른 양(피해는 음수), 유닛의 HP/MP 는 이미 바뀐
-   * 값이고 레벨·경험치는 아직 옛 값이다(vm/resultFx.ts). 모두 0 이면 창이 없다. hold = 마지막 인자(기본 1): 다 찬 창을 8틱 둔다. 선택 구현.
+   * 값이고 레벨·경험치는 아직 옛 값이다(vm/resultFx.ts). 모두 0 이면 창이 없다. hold = 마지막 인자(기본 1): 다 찬 창을 8틱 둔다. other = 상대 유닛 슬롯(없으면 null).
+   * 선택 구현.
    */
-  battleResultPopup?(slot: number, dHp: number, dMp: number, gains: ResultGains, hold?: boolean): Promise<void>;
+  battleResultPopup?(slot: number, dHp: number, dMp: number, gains: ResultGains, hold?: boolean, other?: number | null): Promise<void>;
   /** 장비 레벨업 창(`0x4087df` 뒷부분, 화면 가운데 256×96). level = 오른 뒤 레벨. 선택 구현. */
   battleEquipWindow?(info: { itemId: number; level: number; personName: string }): Promise<void>;
   /**
