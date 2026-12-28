@@ -125,7 +125,7 @@ export function resolveTacticCast(
       const before = growthSnapshot(caster);
       result.casterExpGained = bestExp;
       result.casterLevelUps = addExp(caster, bestExp);
-      if (result.casterLevelUps > 0) session.refreshMaxHpMp(caster);
+      if (result.casterLevelUps > 0) session.refreshMaxHpMp(caster, false);
       growth = { before, after: growthSnapshot(caster) };
     }
     const weaponBefore = caster.equip.weaponExp;
@@ -397,7 +397,8 @@ export function itemUseEffective(item: Item, target: Pick<BattleUnit, 'classId' 
 }
 
 /**
- * 능력 열매(`0x41f687`~`0x41f8fd`): 자질 +power(상한 50), 지금 능력치 +power(상한 255), 그 능력 단계 한 번 상승(`0x441aef(k, 1)`).
+ * 능력 열매(`0x41f687`~`0x41f8fd`): 자질 +n(상한 50), 지금 능력치 +n(상한 255), 그 능력 단계 한 번 상승(`0x441aef(k, 1)`).
+ * n = 아이템 위력(+0x15) ÷ 2 다(`0x41f5e7` `0x420320` → `sar eax,1`) — 위력 2 인 열매가 자질 1 을 올린다.
  * 자질은 능력치에 이미 들어 있으므로(능력치 = 자질 + 누적 성장) 상한에 걸려 덜 오른 만큼만 성장에 더한다.
  */
 function raiseAptitude(session: BattleSession, u: BattleUnit, k: number, power: number): void {
@@ -445,10 +446,15 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
     target.ailments &= ~eff.clearAilments & 0xff;
     res.clearedAilments = eff.clearAilments;
   }
-  if (eff.grantExp && target.personId <= EXP_ELIGIBLE_MAX_ID) {
-    res.grantedExp = eff.grantExp;
-    res.levelUps = addExp(target, eff.grantExp);
-    if (res.levelUps > 0) session.refreshMaxHpMp(target);
+  if (eff.grantExp) {
+    if (target.personId <= EXP_ELIGIBLE_MAX_ID) {
+      res.grantedExp = eff.grantExp;
+      res.levelUps = addExp(target, eff.grantExp);
+      if (res.levelUps > 0) session.refreshMaxHpMp(target, false);
+    }
+    // 레벨 상승 도구(`0x41f929`~`0x41fa26`)는 레벨이 올랐든 아니든 끝에 HP·MP 를 최대치로 쓴다(`0x41f9f8` → `0x44182e`·`0x44186f`).
+    target.hp = target.maxHp;
+    target.mp = target.maxMp;
   }
   if (eff.classUp && canClassUp(target.classId, target.level)) {
     const classes = session.getClasses();
@@ -475,7 +481,7 @@ export function resolveItemUse(session: BattleSession, itemId: number, targetSlo
       });
     }
   }
-  if (eff.statAptitudeIndex !== undefined) raiseAptitude(session, target, eff.statAptitudeIndex, item.power);
+  if (eff.statAptitudeIndex !== undefined) raiseAptitude(session, target, eff.statAptitudeIndex, item.power >> 1);
   return res;
 }
 

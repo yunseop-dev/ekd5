@@ -83,12 +83,12 @@ function decayBuffs(session: BattleSession, u: BattleUnit, regenStatus: boolean,
   }
 }
 
-/** 독(0x44ffb8): max(maxHP/10, 1) 피해, 단 HP ≤ 피해면 HP−1(독으로는 죽지 않음). 돌려주는 값 = 깎인 HP. */
+/** 독(0x44ffb8): max(maxHP/10, 1) 피해, 단 HP ≤ 피해면 피해 = HP−1 이라 HP 1 이 남는다(독으로는 죽지 않음). 돌려주는 값 = 깎인 HP. */
 function poisonTick(u: BattleUnit): number {
   if ((u.ailments & Ailment.Poison) === 0) return 0;
   const before = u.hp;
   const d = Math.max(Math.floor(u.maxHp / 10), 1);
-  u.hp = u.hp <= d ? Math.max(u.hp - 1, 1) : u.hp - d;
+  u.hp = u.hp <= d ? Math.min(u.hp, 1) : u.hp - d;
   return Math.max(before - u.hp, 0);
 }
 
@@ -162,7 +162,7 @@ export function runTurnStart(session: BattleSession, side: 'ally' | 'enemy'): Tu
     let growth: { before: GrowthSnapshot; after: GrowthSnapshot } | null = null;
     if (exp > 0) {
       const g = growthSnapshot(u);
-      if (addExp(u, exp) > 0) session.refreshMaxHpMp(u);
+      if (addExp(u, exp) > 0) session.refreshMaxHpMp(u, false);
       growth = { before: g, after: growthSnapshot(u) };
     }
     const itemExpBefore = { weapon: u.equip.weaponExp, armor: u.equip.armorExp };

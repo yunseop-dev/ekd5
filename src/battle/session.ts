@@ -371,18 +371,19 @@ export class BattleSession {
   /**
    * 레벨이 바뀐 유닛의 최대 HP/MP 를 다시 계산한다(Person_LevelUp `0x407758` 이 AddStat(5/6) 으로 장수의
    * HP·MP 기본값을 올리고, 전투 유닛의 최대치는 그 값 + 장비로 그때그때 계산된다 — formula-notes 0.3/0.6).
-   * 현재 HP·MP 는 그대로 두되, 오르기 전에 가득이었으면 새 최대치로 채운다(LEVEL_UP op `0x416fc7~0x417074` 의
-   * "HP == 최대" 검사 [확인]; 경험치 레벨업 쪽 처리 순서는 [추정]).
+   * fill(기본)이면 오르기 전에 가득이었던 HP·MP 를 새 최대치로 채운다 — LEVEL_UP op(`0x416fc7~0x417074`)의 "HP == 최대" 검사다.
+   * 경험치로 오른 레벨(`0x408d42` → `0x407758`)은 장수의 기본값만 올리고 유닛의 HP·MP(+0x10·+0x14)를 쓰지 않는다 [확인] —
+   * 이 경로는 fill = false 로 부른다(최대치만 오르고 지금 HP·MP 는 그대로).
    */
-  refreshMaxHpMp(u: BattleUnit): void {
+  refreshMaxHpMp(u: BattleUnit, fill = true): void {
     if (u.personId === NO_PERSON || !this.classes[u.classId]) return;
     const equip = buildEquipment(u.equip, this.items);
     const g = (k: number) => unitGrowth(u, this.classes, k);
     // `0x4075bb`/`0x4075ea`: min(기본 + 장비 보정, 500/250) — 장비 보정을 더한 뒤 자른다.
     const maxHp = Math.min(Math.min(u.hpBase + g(5), 500) + equipBonus(5, equip), 500);
     const maxMp = Math.min(Math.min(u.mpBase + g(6), 250) + equipBonus(6, equip), 250);
-    if (u.hp >= u.maxHp) u.hp = maxHp;
-    if (u.mp >= u.maxMp) u.mp = maxMp;
+    if (fill && u.hp >= u.maxHp) u.hp = maxHp;
+    if (fill && u.mp >= u.maxMp) u.mp = maxMp;
     u.maxHp = maxHp;
     u.maxMp = maxMp;
   }

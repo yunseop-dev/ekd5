@@ -487,7 +487,7 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
   if (gainsExp && attacker.personId !== NO_PERSON) {
     const before = growthSnapshot(attacker);
     attackerLevelUps = addExp(attacker, attackerExp);
-    if (attackerLevelUps > 0) session.refreshMaxHpMp(attacker);
+    if (attackerLevelUps > 0) session.refreshMaxHpMp(attacker, false);
     attackerGrowth = { before, after: growthSnapshot(attacker) };
   } else attackerExp = 0;
   const weaponExpBefore = attacker.equip.weaponExp;

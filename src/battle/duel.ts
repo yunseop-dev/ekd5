@@ -130,6 +130,6 @@ export function finishDuel(session: BattleSession, duel: DuelState): DuelExpResu
   if (!right || right.faction !== Faction.Player || duel.exp <= 0) return null;
   const before = growthSnapshot(right);
   const levelUps = addExp(right, duel.exp);
-  if (levelUps > 0) session.refreshMaxHpMp(right);
+  if (levelUps > 0) session.refreshMaxHpMp(right, false);
   return { slot: right.slot, personId: right.personId, exp: duel.exp, levelUps, growth: { before, after: growthSnapshot(right) } };
 }

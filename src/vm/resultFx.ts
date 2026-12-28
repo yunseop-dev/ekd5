@@ -22,10 +22,8 @@ function writeDisplay(u: BattleUnit, { weaponExp, armorExp, ...rest }: DisplaySt
   if (armorExp !== undefined) u.equip.armorExp = armorExp;
 }
 
-/** 경험치 쓰기 뒤 값으로 맞춘다. HP/MP 가 가득이었으면 새 최대치까지 찬다(session.refreshMaxHpMp 와 같은 규칙). */
+/** 경험치 쓰기 뒤 값으로 맞춘다. 레벨이 올라도 HP/MP 는 그대로다(`0x407758` 은 최대치만 올린다). */
 function applyGrowth(u: BattleUnit, after: GrowthSnapshot): void {
-  if (u.hp >= u.maxHp) u.hp = after.maxHp;
-  if (u.mp >= u.maxMp) u.mp = after.maxMp;
   Object.assign(u, after);
 }
 
@@ -39,7 +37,7 @@ export async function withDisplayState(s: BattleSession, start: ReadonlyMap<numb
     if (!u) continue;
     finals.push([u, { hp: u.hp, mp: u.mp, level: u.level, exp: u.exp, maxHp: u.maxHp, maxMp: u.maxMp, weaponExp: u.equip.weaponExp, armorExp: u.equip.armorExp }]);
     writeDisplay(u, v);
-    // 가득 찬 채 레벨이 오르면 모델 HP/MP 는 이미 새 최대치다 — 레벨업 전 창에 「250/244」로 보이지 않게 옛 최대치로 자른다.
+    // 레벨이 오른 뒤에 채운 모델 HP/MP(레벨 상승 도구)가 옛 최대치 창에 「250/244」로 보이지 않게 옛 최대치로 자른다.
     if (v.maxHp !== undefined) u.hp = Math.min(u.hp, v.maxHp);
     if (v.maxMp !== undefined) u.mp = Math.min(u.mp, v.maxMp);
   }
