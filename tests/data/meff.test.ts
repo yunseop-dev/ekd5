@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { load } from '../../src/data/ls12.js';
-import { fxSoundAt, fxStepBlend, fxStepMs, parseFxAnim } from '../../src/data/meff.js';
+import { fxSoundAt, fxStepMs, parseFxAnim } from '../../src/data/meff.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
 const read = (name: string) => new Uint8Array(readFileSync(`${DATA_DIR}/${name}`));
@@ -30,7 +30,6 @@ describe.skipIf(!hasDataDir)('MEFF/MCALL 형식(실제 데이터)', () => {
     ]);
     expect(fxSoundAt(a, 0)).toBe(true);
     expect(fxSoundAt(a, 1)).toBe(false);
-    expect(fxStepBlend(a.steps[3]!)).toEqual({ alpha: 1, blend: 'normal' });
   });
 
   it('MCALL05.E5 = 주작: 300×300 그림 30장·마스크 12장, 30단계 2틱, 효과음 SE_M_12, 앞 20단계는 마스크로 나타남', () => {

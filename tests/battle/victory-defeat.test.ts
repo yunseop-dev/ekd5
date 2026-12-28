@@ -262,6 +262,8 @@ describe('전투 조건(합성 세션)', () => {
     expect(s.unitOfPerson(0)!.status).toBe(UnitStatus.Retreated);
     expect(s.unitOfPerson(32)!.status).toBe(UnitStatus.OnMap);
     expect(s.result).toBe(BattleResult.Lose);
+    // 턴 번호는 올랐지만(`0x450f16`) 띠는 다시 쓰지 않아(`0x450de5` 에 이르지 않음) 「4/3」이 아니라 「3/3」으로 남는다.
+    expect([s.turn, s.shownTurn]).toEqual([3, 2]);
     expect(renderer.calls.filter((c) => c.method === 'runBattleAiPhase').map((c) => c.args[0])).toEqual(['ally', 'enemy', 'ally', 'enemy', 'ally', 'enemy']);
   });
 

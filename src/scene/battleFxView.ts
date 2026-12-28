@@ -1,14 +1,16 @@
 // 전투 연출 화면(Pixi): 맵 오브젝트(불), 상태 아이콘, UNIT_ANIM 프레임 덮어쓰기, MEFF/MCALL 효과 재생, 강조 테두리.
 // PixiRenderer 의 전투 화면이 이 객체 하나를 들고 매 프레임 sync* 를 부르고, 연출 메서드는 그대로 위임한다.
 // 근거·순서: unitAnim.ts(프레임 표), data/meff.ts(효과 포맷), ekd5-battle-notes-map.md 「전투 연출 op」.
-import { BufferImageSource, Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { BufferImageSource, Container, type Filter, Graphics, Sprite, Texture } from 'pixi.js';
 import type { BattleSession } from '../battle/session.js';
 import { type Direction, UnitStatus } from '../battle/types.js';
 import type { GameFiles } from '../data/fs.js';
 import { type RGB, toRGBA } from '../data/gfx.js';
 import { load } from '../data/ls12.js';
-import { type FxAnim, fxSoundAt, fxStepBlend, fxStepMs, parseFxAnim } from '../data/meff.js';
+import { colorCube, encodeFxStep, fxIsPlainCopy, palette4 } from '../data/fxBlend.js';
+import { type FxAnim, fxSoundAt, fxStepMs, parseFxAnim } from '../data/meff.js';
 import { CELL_PX } from './battleView.js';
+import { createFxBlendFilter, cubeTexture } from './fxBlendFilter.js';
 import { type UnitAnimFrame, mapObjectMarkOffset, statusIcon, unitAnimPlan } from './unitAnim.js';
 
 /** UNIT_ANIM 이 지금 덮어쓰고 있는 유닛 모습. 칸 왼쪽 위 기준 오프셋(64×64 공격 그림은 −8). */
@@ -38,10 +40,9 @@ function makeTexture(indexed: Uint8Array, pal: RGB[], w: number, h: number): Tex
   return new Texture({ source });
 }
 
-function paletteFromBrg(p: Uint8Array): RGB[] {
-  const out: RGB[] = [];
-  for (let i = 0; i < 256; i++) out.push([p[i * 3 + 1] ?? 0, p[i * 3 + 2] ?? 0, p[i * 3] ?? 0]);
-  return out;
+/** fxBlend.ts 가 부호화한 그림. 네 바이트가 색이 아니라 값이라 알파를 곱하지 않고 올린다. */
+function makeEncodedTexture(bytes: Uint8Array, w: number, h: number): Texture {
+  return new Texture({ source: new BufferImageSource({ resource: bytes, width: w, height: h, scaleMode: 'nearest', alphaMode: 'premultiplied-alpha' }) });
 }
 
 export class BattleFxView {
@@ -53,6 +54,9 @@ export class BattleFxView {
   private readonly fxLayer = new Container();
   private readonly highlightGfx = new Graphics();
   private pal: RGB[] = [];
+  private pal4: Uint8Array = new Uint8Array(768);
+  /** 효과 혼합 셰이더(지금 팔레트의 색 큐브를 문다). 섞는 단계를 처음 그릴 때 만든다. */
+  private blendFilter: { filter: Filter; cube: Texture } | null = null;
   private mark: Uint8Array | null = null;
   private spc: Uint8Array[] | null = null;
   private atk: Uint8Array[] | null = null;
@@ -78,6 +82,10 @@ export class BattleFxView {
   /** 전투 시작: 팔레트를 바꾸고 화면 상태를 비운다(그림 파일은 처음 한 번만 읽는다). */
   async begin(pal: RGB[]): Promise<void> {
     this.pal = pal;
+    this.pal4 = palette4(pal);
+    this.blendFilter?.filter.destroy();
+    this.blendFilter?.cube.destroy(true);
+    this.blendFilter = null;
     this.reset();
     for (const t of this.tex.values()) t.destroy(true);
     this.tex.clear();
@@ -322,6 +330,14 @@ export class BattleFxView {
     await this.playFx(this.fxLayer, this.summon.anim, `mcall:${this.summon.n}`, x * CELL_PX + CELL_PX / 2, y * CELL_PX + CELL_PX / 2, false);
   }
 
+  private fxFilter(): Filter {
+    if (!this.blendFilter) {
+      const cube = cubeTexture(colorCube(this.pal4), this.pal);
+      this.blendFilter = { filter: createFxBlendFilter(cube), cube };
+    }
+    return this.blendFilter.filter;
+  }
+
   /**
    * 효과 재생 공통(`0x4021bc`/`0x403374`): 단계마다 그림·위치·혼합을 바꾸고 단계 시간만큼 기다린다.
    * skippable(MEFF 만, 소환 MCALL 은 아님 — `0x403374` 는 입력을 보지 않는다): 재생이 시작된 뒤 클릭이 한 번이라도
@@ -340,13 +356,15 @@ export class BattleFxView {
         if (fxSoundAt(anim, i) && anim.se < 37) this.hooks.playSe(100 + anim.se, 1);
         const frame = anim.frames[st.frame];
         if (frame) {
-          const palIdx = st.palette < anim.palettes.length ? st.palette : -1;
-          sprite.texture = this.cached(`${key}:${st.frame}:${palIdx}`, () =>
-            makeTexture(frame, palIdx >= 0 ? paletteFromBrg(anim.palettes[palIdx]!) : this.pal, anim.w, anim.h),
-          );
-          const b = fxStepBlend(st);
-          sprite.alpha = b.alpha;
-          sprite.blendMode = b.blend;
+          if (fxIsPlainCopy(anim, st)) {
+            sprite.texture = this.cached(`${key}:${st.frame}`, () => makeTexture(frame, this.pal, anim.w, anim.h));
+            sprite.filters = [];
+          } else {
+            sprite.texture = this.cached(`${key}:${st.frame}:${st.palette}:${st.mode}:${st.b2}:${st.b3}`, () =>
+              makeEncodedTexture(encodeFxStep(anim, st, this.pal4), anim.w, anim.h),
+            );
+            sprite.filters = [this.fxFilter()];
+          }
           sprite.visible = true;
           sprite.position.set(cx + st.dx, cy + st.dy);
         } else {

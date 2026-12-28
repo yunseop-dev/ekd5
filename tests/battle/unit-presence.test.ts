@@ -211,6 +211,21 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     ]);
   });
 
+  it('숨은 유닛에 온 0x31·0x53 은 아무 일도 하지 않는다(`0x4438b6` 상태 2 만) — S_44 상륙 전 장소 격파의 나무인형 5~8', async () => {
+    const { state, session, battleTriggers } = await prepareBattle('S_44.EEX');
+    session.startPhase(0);
+    const dolls = [418, 419, 420, 421].map((id) => session.unitOfPerson(id)!);
+    const zhangZhao = session.unitOfPerson(88)!;
+    expect(dolls.map((u) => u.status)).toEqual([1, 1, 1, 1]);
+    zhangZhao.hp = 0;
+    const renderer = new FakeRenderer();
+    await checkBattleTriggers(battleTriggers, { state, renderer });
+    expect(state.flags[57]).toBe(true); // @0x5684~ 0x31 ×4 를 지난 본문 끝
+    expect(zhangZhao.status).toBe(UnitStatus.Retreated);
+    expect(dolls.map((u) => u.status)).toEqual([1, 1, 1, 1]);
+    expect(renderer.calls.map(brief).filter((c) => c.startsWith('fx:withdrawTurn'))).toEqual([]);
+  });
+
   it('HP 0 일괄 퇴장: 아군 장수는 퇴각 대사(IMSG[650 + 장수]) → 화면 밖이면 옮김 → SE16 → 깜빡 2번, 적 병사는 대사 없이', async () => {
     const { state, session } = await prepareBattle('S_01.EEX');
     const renderer = new FakeRenderer();
