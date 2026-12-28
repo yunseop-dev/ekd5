@@ -670,7 +670,7 @@ export class BattleSession {
   /** 유닛 퇴장. dead = 사망(상태 4), 아니면 퇴각(상태 3). 빈/이미 퇴장 슬롯은 무시. */
   withdraw(slot: number, dead: boolean): boolean {
     const u = this.units[slot];
-    if (!u || !this.present(u) || isGone(u.status)) return false;
+    if (!u || u.status !== UnitStatus.OnMap) return false;
     u.status = dead ? UnitStatus.Dead : UnitStatus.Retreated;
     return true;
   }

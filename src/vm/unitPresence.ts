@@ -44,36 +44,37 @@ export interface WithdrawHow {
 }
 
 /**
- * 맵 위 유닛 하나를 연출과 함께 퇴장시킨다(`0x4438a5`). 맵 위가 아니면(숨김 유닛의 이야기상 퇴장 등) 연출 없이 모델만 바꾼다.
+ * 맵 위 유닛 하나를 연출과 함께 퇴장시킨다(`0x4438a5`). 맵 위(상태 2)가 아니면 아무 일도 하지 않는다
+ * (`0x4438b6` cmp 2 → `0x443aca`). S_44 에서 상륙 전에 장소를 물리치면 아직 숨은 나무인형 5~8 에 0x31 이 온다 —
+ * 원작은 숨김(상태 1)으로 남는다. 퇴각(3)으로 적으면 재등장(0x55, 상태 3 만)의 대상이 된다.
  * dead = 모델 상태(사망 4 / 퇴각 3). 원작 퇴장 루틴은 방식과 상관없이 늘 상태 3(퇴각)을 적으므로(`0x4439d1` push 3 →
  * `0x4452c0` Unit_SetState — 상태 4 를 적는 호출처는 없다) 원작 경로의 호출부는 모두 false 를 넘긴다.
  */
 export async function withdrawWithFx(state: GameState, r: SceneRenderer, s: BattleSession, u: BattleUnit, how: WithdrawHow, dead: boolean): Promise<boolean> {
-  if (u.status === UnitStatus.OnMap) {
-    if (how.story) {
-      await r.battleUnitFx?.({ kind: 'reveal', x: u.x, y: u.y });
-      r.playSe(6, 1);
-      await r.battleUnitFx?.({ kind: 'withdrawTurn', slot: u.slot });
-      r.playSe(17, 1);
-      await r.battleUnitFx?.({ kind: 'withdrawSink', slot: u.slot });
+  if (u.status !== UnitStatus.OnMap) return false;
+  if (how.story) {
+    await r.battleUnitFx?.({ kind: 'reveal', x: u.x, y: u.y });
+    r.playSe(6, 1);
+    await r.battleUnitFx?.({ kind: 'withdrawTurn', slot: u.slot });
+    r.playSe(17, 1);
+    await r.battleUnitFx?.({ kind: 'withdrawSink', slot: u.slot });
+  } else {
+    // 퇴각 대사(`0x443ad0`): 유닛 +0x20 ≠ 0(`0x4452a0`) 이고 진영 0(`0x4420b5`) 일 때만. +0x20 은 배치 때 켜지고
+    // (`0x4447b3`) UNIT_STORY_EXIT(0x1b, `0x416055`)가 끈다 — BattleUnit.retreatLine(없으면 켜짐).
+    const idx = u.faction === Faction.Player && u.retreatLine !== false ? retreatLineImsgIndex(u.personId) : null;
+    const line = idx === null ? null : imsgLine(state, idx);
+    if (line) await battleTalk(state, r, u.personId, state.personName(u.personId), line);
+    if (how.center) {
+      await r.battleScrollTo(u.x, u.y);
+      await r.battleUnitFx?.({ kind: 'withdrawFadeBlink', slot: u.slot });
+      r.playSe(22, 1);
+      await r.battleUnitFx?.({ kind: 'withdrawFadeAway', slot: u.slot });
     } else {
-      // 퇴각 대사(`0x443ad0`): 유닛 +0x20 ≠ 0(`0x4452a0`) 이고 진영 0(`0x4420b5`) 일 때만. +0x20 은 배치 때 켜지고
-      // (`0x4447b3`) UNIT_STORY_EXIT(0x1b, `0x416055`)가 끈다 — BattleUnit.retreatLine(없으면 켜짐).
-      const idx = u.faction === Faction.Player && u.retreatLine !== false ? retreatLineImsgIndex(u.personId) : null;
-      const line = idx === null ? null : imsgLine(state, idx);
-      if (line) await battleTalk(state, r, u.personId, state.personName(u.personId), line);
-      if (how.center) {
-        await r.battleScrollTo(u.x, u.y);
-        await r.battleUnitFx?.({ kind: 'withdrawFadeBlink', slot: u.slot });
-        r.playSe(22, 1);
-        await r.battleUnitFx?.({ kind: 'withdrawFadeAway', slot: u.slot });
-      } else {
-        await r.battleUnitFx?.({ kind: 'reveal', x: u.x, y: u.y });
-        r.playSe(16, 1);
-        await r.battleUnitFx?.({ kind: 'withdrawBlink', slot: u.slot });
-      }
-      state.countRetreat(u.personId);
+      await r.battleUnitFx?.({ kind: 'reveal', x: u.x, y: u.y });
+      r.playSe(16, 1);
+      await r.battleUnitFx?.({ kind: 'withdrawBlink', slot: u.slot });
     }
+    state.countRetreat(u.personId);
   }
   return s.withdraw(u.slot, dead);
 }
