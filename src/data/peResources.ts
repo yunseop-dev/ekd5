@@ -56,6 +56,17 @@ function parseSections(d: Uint8Array): Section[] {
   return sections;
 }
 
+/** 가상 주소 → 파일 안 위치를 구하는 함수를 만든다. 파일에 내용이 없는 주소는 null. PE 가 아니면 던진다. */
+export function peVaToOffset(d: Uint8Array): (va: number) => number | null {
+  const sections = parseSections(d);
+  const imageBase = u32(d, u32(d, 0x3c) + 24 + 28);
+  return (va) => {
+    const rva = va - imageBase;
+    const s = sections.find((x) => rva >= x.virtualAddress && rva < x.virtualAddress + x.sizeOfRawData);
+    return s ? s.pointerToRawData + (rva - s.virtualAddress) : null;
+  };
+}
+
 function readDir(d: Uint8Array, rsrcFileBase: number, local: number): DirEntry[] {
   const numNamed = u16(d, rsrcFileBase + local + 12);
   const numId = u16(d, rsrcFileBase + local + 14);

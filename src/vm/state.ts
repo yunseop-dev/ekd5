@@ -2,6 +2,7 @@
 import type { BattleSession, PersonProgress } from '../battle/session.js';
 import type { BattleSetup, DeployRecord } from '../battle/types.js';
 import type { BattleGrid } from '../data/battleMap.js';
+import type { TutorialText } from '../data/tutorialText.js';
 import type { BattleSnapshot } from './battleSnapshot.js';
 import type { TownSnapshot } from './townSnapshot.js';
 import { autoEquipFor, initialEquipExp, itemCategory, scriptEquipLevel, scriptEquipToItemId } from '../battle/items.js';
@@ -122,6 +123,8 @@ export class GameState {
   battleResume: BattleSnapshot | null = null;
   /** 마을 자유 행동 중 저장을 불러온 직후: gameLoop 이 그 R 파일을 열고 runFile 이 자유 행동 섹션부터 잇는다. */
   townResume: TownSnapshot | null = null;
+  /** 허자장 튜토리얼 글(EKD5.EXE 에서 읽는다, gameLoop). null = 못 읽음 → 그 장면을 건너뛴다. */
+  tutorialText: TutorialText | null = null;
   /** 戦前処理 중 배치 레코드 빌더(BATTLE_INIT 0x44 가 만든다). 세션으로 굳으면 null. */
   battleDeploy: BattleDeployBuilder | null = null;
   /**

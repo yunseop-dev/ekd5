@@ -17,6 +17,7 @@ import { FADE_FULL } from '../data/fxBlend.js';
 import { load } from '../data/ls12.js';
 import { parseMaster } from '../data/master.js';
 import { extractBitmapResource, extractIconResource, imageListMaskedRgba } from '../data/peResources.js';
+import { readExeOnce } from '../data/exeFile.js';
 import { conditionsMenuText } from './conditionsText.js';
 import { messageBox, openLoadDialog, openSaveDialog, type SaveDialogStore } from './saveDialog.js';
 import { APP_TITLE, GAME_OVER_PICTURE, GAME_OVER_SE, GAME_OVER_TEXT, GAME_OVER_WAIT_MS, LOGO_PICTURE_Y, START_MENU_BGM, StartMenuItem, TITLE_PICTURE, openStartMenuWindow } from './gameOverScreen.js';
@@ -795,11 +796,7 @@ export class PixiRenderer implements SceneRenderer {
   /** EKD5.EXE 를 한 번 읽어 둔다(버튼 그림·커서 공용). 없으면 null. */
   private async readExe(): Promise<Uint8Array | null> {
     if (this.exeBytes === undefined) {
-      try {
-        this.exeBytes = await this.files.read('EKD5.EXE');
-      } catch {
-        this.exeBytes = null;
-      }
+      this.exeBytes = await readExeOnce(this.files);
     }
     return this.exeBytes ?? null;
   }
@@ -1743,14 +1740,8 @@ export class PixiRenderer implements SceneRenderer {
   private async getButtonTexture(resId: number): Promise<Texture | null> {
     if (this.buttonTextureCache.has(resId)) return this.buttonTextureCache.get(resId)!;
     try {
-      if (this.exeBytes === undefined) {
-        try {
-          this.exeBytes = await this.files.read('EKD5.EXE');
-        } catch {
-          this.exeBytes = null;
-        }
-      }
-      const bmp = this.exeBytes ? extractBitmapResource(this.exeBytes, resId, 1042) : null;
+      const exe = await this.readExe();
+      const bmp = exe ? extractBitmapResource(exe, resId, 1042) : null;
       if (!bmp) {
         this.buttonTextureCache.set(resId, null);
         return null;

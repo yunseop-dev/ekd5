@@ -3,9 +3,11 @@
 // 돌린다. 승패는 전투 모델·트리거가 정하고(COND_VICTORY/COND_DEFEAT 본문의 대사·플래그·SET_NEXT_SCENARIO·전리품이
 // 그대로 반영된다), 디버그 "즉시 승리/패배"는 renderer 가 BattlePhaseControls.forceOutcome 으로 건다.
 import { loadHexzmap } from '../data/battleMap.js';
+import { readExeOnce } from '../data/exeFile.js';
 import type { GameFiles } from '../data/fs.js';
 import { parseImsg } from '../data/imsg.js';
 import { parseMaster } from '../data/master.js';
+import { parseTutorialText } from '../data/tutorialText.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import type { DebugHooks } from '../vm/executor.js';
 import { BattleDefeatSignal, GameEndSignal, runFile } from '../vm/executor.js';
@@ -177,6 +179,7 @@ async function ending(files: GameFiles, renderer: SceneRenderer, state: GameStat
 
 /** 시나리오 번호 state.scenarioN부터 실행한다. 되돌아갈 다음 번호가 없으면(halt) 멈춘다. */
 export async function runGameLoop(files: GameFiles, renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks = {}): Promise<void> {
+  state.tutorialText = parseTutorialText(await readExeOnce(files));
   for (;;) {
     // 전투·마을 한복판 저장을 불러온 경우는 그때 돌리던 파일을 다시 연다(state.scenarioN 은 저장 때 값 그대로).
     const n = state.battleResume?.fileScenarioN ?? state.townResume?.fileScenarioN ?? state.scenarioN;

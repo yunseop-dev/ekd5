@@ -22,7 +22,7 @@ import { setImsg } from '../../src/vm/imsgStore.js';
 import { itemGetCaption } from '../../src/vm/josa.js';
 import { GameState } from '../../src/vm/state.js';
 import { isRiseAppear, withdrawZeroHpWithFx } from '../../src/vm/unitPresence.js';
-import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
+import { DATA_DIR, hasDataDir, skipReason, originalTutorialText } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
 
 class StopAtR01 implements GameFiles {
@@ -151,7 +151,7 @@ describe.skipIf(!hasDataDir)('유닛 등장·퇴장 연출(실데이터)', () =>
     expect(i).toBeGreaterThan(0);
     expect(seq.slice(i - 2, i + 3)).toEqual(['fx:reveal', 'se6', `fx:withdrawTurn@${slot}`, 'se17', `fx:withdrawSink@${slot}`]);
     // 등장(0x4c 모드 0) 도 SE15 + 4틱이었다.
-    const iTalk = renderer.calls.findIndex((c) => c.method === 'showDialog' && c.args[0] === 157 && String(c.args[2]).startsWith('드디어'));
+    const iTalk = renderer.calls.findIndex((c) => c.method === 'showDialog' && c.args[0] === 157 && c.args[2] === originalTutorialText()(0x496cf0));
     expect(seq.slice(iTalk - 4, iTalk)).toEqual(['scroll9,0', 'se15', 'wait200', 'scroll9,0']);
   });
 

@@ -5,7 +5,7 @@ import { runGameLoop } from '../../src/app/gameLoop.js';
 import { Ailment, Faction, TERRAIN_FIRE, UnitStatus } from '../../src/battle/types.js';
 import { type GameFiles, NodeGameFiles } from '../../src/data/fs.js';
 import { GameState } from '../../src/vm/state.js';
-import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
+import { DATA_DIR, hasDataDir, skipReason, originalTutorialText } from '../helpers.js';
 import { FakeRenderer } from '../vm/fakeRenderer.js';
 
 class StopAtR01 implements GameFiles {
@@ -85,7 +85,7 @@ describe.skipIf(!hasDataDir)('S_00 전투 연출(헤드리스)', () => {
     expect(calls.filter((c) => c.method === 'playSe' && c.args[0] === 6).length).toBeGreaterThan(10);
     // 黄巾賊混乱의 황건적11 "부, 불이다!" = 연출 8(두리번), 장비 불 지르기 = 연출 6(휘두름).
     // 허자장 튜토리얼(0x10)의 몸짓(UNIT_ANIM)은 세지 않는다 — 튜토리얼 첫 대사 앞까지만.
-    const iTutorial = calls.findIndex((c) => c.method === 'showDialog' && c.args[2] === '드디어 시작이군요.\n조조님.');
+    const iTutorial = calls.findIndex((c) => c.method === 'showDialog' && c.args[2] === originalTutorialText()(0x496cf0));
     const anims = calls.slice(0, iTutorial).filter((c) => c.method === 'battleUnitAnim').map((c) => c.args[1]);
     expect(anims).toContain(8);
     expect(anims).toContain(6);

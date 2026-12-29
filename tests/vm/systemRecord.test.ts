@@ -1,10 +1,11 @@
-// 공용 기록(SVCMN.E5S `0x41c730`/`0x41c804`)과 허자장의 깬 기록·보물도감 완성 이벤트(`0x43699f`·`0x436ed3`). 합성 세션, 데이터 없이.
-import { describe, expect, it } from 'vitest';
+// 공용 기록(SVCMN.E5S `0x41c730`/`0x41c804`)과 허자장의 깬 기록·보물도감 완성 이벤트(`0x43699f`·`0x436ed3`). 합성 세션과 지어낸 글, 데이터 없이.
+import { describe, expect, it, vi } from 'vitest';
 import { MemoryStorage } from '../../src/app/saveStorage.js';
 import { deserializeGameState, serializeGameState } from '../../src/app/saveData.js';
 import { BattleSession } from '../../src/battle/session.js';
 import { type DeployRecord, Faction, emptyDeployRecord } from '../../src/battle/types.js';
 import type { Item } from '../../src/data/master.js';
+import { TUTORIAL_TEXT_HASHES } from '../../src/data/tutorialText.js';
 import { bagCount } from '../../src/town/inventory.js';
 import { runTutorial } from '../../src/vm/battleTalk.js';
 import { GameState } from '../../src/vm/state.js';
@@ -14,6 +15,15 @@ import { FakeRenderer } from './fakeRenderer.js';
 const item = (name: string, type: number, uniqueFlag: number): Item => ({ name, type, uniqueFlag, price: 1, icon: 0, power: 1, powerGrowth: 0, specialEffectCode: 255, specialEffectValue: 0, raw: new Uint8Array(25) });
 const ITEMS = [item('철검', 0, 0), item('의천검', 0, 1), item('보검', 0, 1), item('태평요술서', 0x14, 1)];
 
+/** 지어낸 튜토리얼 글: 대사·띠 글은 주소가 드러나는 짧은 말, 선택지는 원작처럼 「1.…\n2.…」 한 문자열. */
+const L = (va: number): string => `글${va.toString(16)}`;
+const MENUS = new Map([0x496ccc, 0x496e94, 0x4980fc, 0x498274, 0x4983f0, 0x498638].map((va) => [va, va === 0x4983f0 ? 3 : 2]));
+const option = (va: number, i: number): string => `${L(va)}-${i}`;
+const menu = (va: number): string => Array.from({ length: MENUS.get(va)! }, (_, i) => option(va, i)).join('/');
+const FAKE_TEXT = new Map(
+  TUTORIAL_TEXT_HASHES.map(([va]) => [va, MENUS.has(va) ? Array.from({ length: MENUS.get(va)! }, (_, i) => `${i + 1}.${option(va, i)}`).join('\n') : L(va)]),
+);
+
 function setup(record: SystemRecord): { state: GameState; r: FakeRenderer } {
   const records = Array.from({ length: 115 }, emptyDeployRecord);
   const rec = (personId: number, x: number, y: number, faction: Faction): DeployRecord => ({ ...emptyDeployRecord(), personId, x, y, faction });
@@ -22,6 +32,7 @@ function setup(record: SystemRecord): { state: GameState; r: FakeRenderer } {
   const state = new GameState();
   state.loadItems(ITEMS);
   state.record = record;
+  state.tutorialText = FAKE_TEXT;
   state.battle = BattleSession.create({
     records,
     setup: { turnLimit: 20, levelOffsetTag: 52, enemyLeader: null, allyLeader: 0, climate: 0, weatherStage: 1 },
@@ -95,9 +106,7 @@ describe('허자장 — 깬 기록이 있을 때(`0x43699f`)', () => {
   it('처음 하는 게임이면 첫출진 대사뿐이고 아무것도 주지 않는다', async () => {
     const t = setup(new SystemRecord());
     const lines = await play(t, [1]);
-    expect(lines.some((l) => l.includes('첫출진이라고 나중에'))).toBe(true);
-    expect(lines.some((l) => l.includes('요술') || l.includes('보물'))).toBe(false);
-    expect(lines.at(-1)).toBe('그럼 저는 떠나겠습니다.\n흐흐흐.');
+    expect(lines).toEqual([L(0x496cf0), L(0x496d0c), L(0x496d44), L(0x496d88), menu(0x496e94), L(0x496ee0), L(0x496f30), L(0x496c90)]);
   });
 
   it('한 번 깼으면 레벨 +1, 두 번이면 +2(띠는 마지막 레벨 한 번)', async () => {
@@ -106,8 +115,10 @@ describe('허자장 — 깬 기록이 있을 때(`0x43699f`)', () => {
       const cao = t.state.battle!.units[0]!;
       const before = cao.level;
       const lines = await play(t, [1, 0]);
-      expect(lines).toContain('아니, 실례했습니다.\n아무래도 첫출진이 아닌 것 같군요.');
-      expect(lines).toContain(`조조님의 Lv을 ${n} 올릴 수\n있게 되었습니다.`);
+      expect(lines).toContain(L(0x496e18));
+      // 횟수마다 글의 주소가 다르다.
+      expect(lines).toContain(L(n === 1 ? 0x4980a4 : 0x49821c));
+      expect(lines).toContain(menu(n === 1 ? 0x4980fc : 0x498274));
       expect(cao.level).toBe(before + n);
       expect(lines.filter((l) => l.startsWith('띠:'))).toHaveLength(1);
       expect(t.state.gold).toBe(0);
@@ -120,9 +131,9 @@ describe('허자장 — 깬 기록이 있을 때(`0x43699f`)', () => {
       const cao = t.state.battle!.units[0]!;
       const before = cao.level;
       const lines = await play(t, [1, pick]);
-      expect(lines).toContain('6정도 올려 주오./3정도 올려 주오./그럴 필요는 없소.');
+      expect(lines).toContain(menu(0x4983f0));
       expect([cao.level - before, t.state.gold]).toEqual([up, gold]);
-      expect(lines.at(-2)).toBe('조조님이 앞으로 어떤 인생을\n걸어 갈 것인지\n매우 기대하고 있습니다.');
+      expect(lines.at(-2)).toBe(L(0x4984f0));
     }
   });
 });
@@ -132,7 +143,7 @@ describe('허자장 — 보물도감을 완성했을 때(`0x436ed3`)', () => {
     const t = setup(complete());
     const lines = await play(t, [1, 0]);
     expect([0, 1, 2, 3].map((id) => bagCount(t.state, id))).toEqual([0, 1, 1, 1]);
-    expect(lines.slice(-2)).toEqual(['띠:모든 보물을 손에 넣었다!', '그럼 저는 떠나겠습니다.\n흐흐흐.']);
+    expect(lines.slice(-2)).toEqual([`띠:${L(0x4986b4)}`, L(0x496c90)]);
     expect(t.state.gold).toBe(0);
   });
 
@@ -140,7 +151,32 @@ describe('허자장 — 보물도감을 완성했을 때(`0x436ed3`)', () => {
     const t = setup(complete());
     t.state.gold = 980000;
     const lines = await play(t, [1, 1]);
-    expect(lines).toContain('띠:금 30000을 손에 넣었다!');
+    expect(lines).toContain(`띠:${L(0x498740)}`);
     expect([t.state.gold, bagCount(t.state, 1)]).toEqual([999999, 0]);
+  });
+});
+
+describe('허자장 — EKD5.EXE 의 글을 읽지 못할 때', () => {
+  it('장면을 건너뛰고 경고 한 줄을 남기며, 게임 상태는 모두 거절한 것과 같다', async () => {
+    const all = complete();
+    for (const i of [0, 1, 2]) all.addEnding(i);
+    const one = cleared(0);
+    const two = cleared(0, 1);
+    for (const record of [new SystemRecord(), one, two, cleared(0, 1, 2), complete(), all]) {
+      const snapshot = (t: ReturnType<typeof setup>) => [t.state.gold, t.state.battle!.units.map((u) => [u.x, u.y, u.dir, u.level, u.exp, u.hp, u.mp]), [0, 1, 2, 3].map((id) => bagCount(t.state, id))];
+      const declined = setup(record);
+      // 선택지가 뜨는 차례대로 마지막 항목(= 사양)을 고른다.
+      declined.r.showChoice = async (lines: string[]) => lines.length - 1;
+      await runTutorial(declined.state, declined.r);
+
+      const skipped = setup(record);
+      skipped.state.tutorialText = null;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await runTutorial(skipped.state, skipped.r);
+      expect(warn).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+      expect(skipped.r.calls.filter((c) => ['showDialog', 'showChoice', 'showMessage'].includes(c.method))).toEqual([]);
+      expect(snapshot(skipped)).toEqual(snapshot(declined));
+    }
   });
 });
