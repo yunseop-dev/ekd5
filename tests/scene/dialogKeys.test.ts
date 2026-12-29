@@ -1,5 +1,6 @@
 // 대화상자 키보드(Esc·Enter)·제목 없는 정보 창(167·285)·목록 창(282/242) 크기와 스크롤 — 원작 대화상자 관리자·`0x467fcd`·`0x471abc`·`0x470931`.
-import { Container, Text, type FederatedPointerEvent } from 'pixi.js';
+import { Container, EventBoundary, FederatedPointerEvent, Text, updateRenderGroupTransforms } from 'pixi.js';
+import 'pixi.js/events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoveRow, Tactic } from '../../src/data/master.js';
 import { openGeneralInfo } from '../../src/scene/battleUi/generalInfo.js';
@@ -8,7 +9,7 @@ import { openItemInfo } from '../../src/scene/itemInfo.js';
 import { messageBox } from '../../src/scene/saveDialog.js';
 import { openTacticInfo, tacticInfoData } from '../../src/scene/tacticInfo.js';
 import { compareTerrains, openTerrainListWindow, terrainEffectCell, terrainListIcons, terrainMoveCell } from '../../src/scene/terrainList.js';
-import { confirmBox, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogSound } from '../../src/scene/town/winKit.js';
+import { confirmBox, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogPointer, setDialogSound } from '../../src/scene/town/winKit.js';
 
 // 글자 폭 재기는 캔버스가 필요하다.
 beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
@@ -90,17 +91,6 @@ describe('제목 없는 정보 창(167·285)', () => {
     expect(infoWindowPosition({ x: 320, y: 480 }, 200, 100)).toEqual({ x: 320, y: 380 });
   });
 
-  it('열 때 SE00, 오른쪽 단추로 닫으면 SE01(`0x470931`)', async () => {
-    const se: number[] = [];
-    setDialogSound((n) => se.push(n));
-    const stage = new Container();
-    const p = openItemInfo(itemHost(stage), ITEM);
-    const frame = (stage.children[0] as Container).children[1] as Container;
-    frame.emit('rightclick' as 'pointerdown', { stopPropagation: () => undefined } as unknown as FederatedPointerEvent);
-    expect(await settled(p)).toBe(true);
-    expect(se).toEqual([0, 1]);
-  });
-
   it('책략 정보: 설명은 IMSG 150 + 번호, 범위 번호 0xFF 는 16·1 로 바꾼다(`0x40c372`·`0x471d89`·`0x471eb2`)', async () => {
     const t = { name: '선풍', effectType: 3, targetFaction: 0, rangePattern: 0xff, areaPattern: 0xff, mpCost: 6, animation: 2, learnLevel: [], raw: new Uint8Array() } as Tactic;
     const imsg: string[] = [];
@@ -112,6 +102,94 @@ describe('제목 없는 정보 창(167·285)', () => {
     expect(areas).toEqual(['HITAREA.E5:16', 'EFFAREA.E5:1']);
     dispatchDialogKey('Escape');
     expect(await settled(p)).toBe(true);
+  });
+});
+
+describe('정보 창의 마우스 닫기(`0x470931`·`0x4704da`)', () => {
+  // Pixi 의 히트 검사·버블링을 그대로 탄다. 캔버스 없이 글자 히트 검사는 할 수 없어 늘 빗나간 것으로 둔다.
+  beforeEach(() => {
+    let proto = Text.prototype as object;
+    while (!Object.prototype.hasOwnProperty.call(proto, 'containsPoint')) proto = Object.getPrototypeOf(proto) as object;
+    vi.spyOn(proto as Text, 'containsPoint').mockReturnValue(false);
+  });
+  type Point = { x: number; y: number };
+  const INSIDE = { x: 120, y: 73 };
+  const OUTSIDE = { x: 620, y: 460 };
+  const setup = (count = 1) => {
+    const se: number[] = [];
+    const stage = new Container();
+    stage.eventMode = 'static';
+    stage.hitArea = { contains: () => true };
+    stage.enableRenderGroup();
+    setDialogPointer({ x: 100, y: 100 });
+    const windows = Array.from({ length: count }, () => openItemInfo(itemHost(stage), ITEM));
+    setDialogSound((n) => se.push(n));
+    const boundary = new EventBoundary(stage);
+    const send = (type: 'pointerdown' | 'pointerup', p: Point, button: number): void => {
+      updateRenderGroupTransforms(stage.renderGroup, true);
+      const e = new FederatedPointerEvent(boundary);
+      Object.assign(e, { type, button, pointerId: 1, pointerType: 'mouse', nativeEvent: {} });
+      e.global.set(p.x, p.y);
+      boundary.mapEvent(e);
+    };
+    const click = (p: Point, button: number): void => {
+      send('pointerdown', p, button);
+      send('pointerup', p, button);
+    };
+    /** 맨 위 창의 「확인」 단추 가운데. */
+    const ok = (): Point => {
+      updateRenderGroupTransforms(stage.renderGroup, true);
+      const walk = (c: Container): Container[] => [c, ...c.children.flatMap((k) => walk(k as Container))];
+      const view = walk(stage.children.at(-1) as Container).find((c) => c.cursor === 'pointer')!;
+      return view.toGlobal({ x: 10, y: 8 });
+    };
+    return { se, stage, windows, send, click, ok };
+  };
+
+  it('열 때 SE00', () => {
+    const se: number[] = [];
+    setDialogSound((n) => se.push(n));
+    void openItemInfo(itemHost(new Container()), ITEM);
+    expect(se).toEqual([0]);
+  });
+
+  it.each(['안', '바깥', '「확인」 위'])('창 %s 오른쪽 단추 = 닫힘 + SE01 한 번', async (where) => {
+    const t = setup();
+    t.click(where === '안' ? INSIDE : where === '바깥' ? OUTSIDE : t.ok(), 2);
+    expect(await settled(t.windows[0]!)).toBe(true);
+    expect(t.se).toEqual([1]);
+    expect(t.stage.children).toHaveLength(0);
+  });
+
+  it.each([INSIDE, OUTSIDE])('왼쪽 단추로는 안 닫힌다 %o', async (p) => {
+    const t = setup();
+    t.click(p, 0);
+    expect(await settled(t.windows[0]!)).toBe(false);
+    expect(t.se).toEqual([]);
+  });
+
+  it('「확인」 왼쪽 단추 = 소리 없이 닫힘. 그 앞의 빗나간 오른쪽 뗌이 소리를 남기지 않는다', async () => {
+    const t = setup();
+    t.send('pointerup', t.ok(), 2);
+    t.click(t.ok(), 0);
+    expect(await settled(t.windows[0]!)).toBe(true);
+    expect(t.se).toEqual([]);
+  });
+
+  it.each(['바깥', '「확인」 위'])('창이 겹치면 %s 오른쪽 단추는 맨 위 하나만 닫는다', async (where) => {
+    const t = setup(2);
+    t.click(where === '바깥' ? OUTSIDE : t.ok(), 2);
+    expect(await settled(t.windows[1]!)).toBe(true);
+    expect(await settled(t.windows[0]!)).toBe(false);
+    expect(t.se).toEqual([1]);
+  });
+
+  it('창이 열리기 전에 누른 오른쪽 단추의 뗌에는 닫히지 않는다(전투 목록은 누르는 순간 연다)', async () => {
+    const t = setup(0);
+    t.send('pointerdown', OUTSIDE, 2);
+    const p = openItemInfo(itemHost(t.stage), ITEM);
+    for (const at of [OUTSIDE, INSIDE, t.ok()]) t.send('pointerup', at, 2);
+    expect(await settled(p)).toBe(false);
   });
 });
 
