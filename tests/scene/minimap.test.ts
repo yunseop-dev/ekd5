@@ -1,8 +1,8 @@
 // 「전장 지도」 계산(vid-hud D18). SMLMAP = 배경의 1/8(칸 6px).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Faction, NO_PERSON, UnitStatus } from '../../src/battle/types.js';
 import { MinimapView, minimapCloseRect } from '../../src/scene/hud/minimapView.js';
-import { clipHoles, screenInStage } from '../../src/scene/hud/minimapWindow.js';
+import { clipHoles, MinimapWindow, screenInStage } from '../../src/scene/hud/minimapWindow.js';
 import { DEFAULT_SETTINGS, saveSettings } from '../../src/scene/hud/gameSettings.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 import type { BattleViewState } from '../../src/scene/renderer.js';
@@ -64,6 +64,32 @@ describe('minimapWindow 순수 계산', () => {
     expect(cover(75, 75)).toBe(1);
     expect(cover(75, 15)).toBe(0);
     expect(rects.reduce((n, [, , w, h]) => n + w * h, 0)).toBe(50 * 50 * 2 - 30 * 30);
+  });
+});
+
+describe('minimapWindow 오른쪽 단추', () => {
+  it('창 위에서 누르고 뗀 오른쪽 단추만 알린다(가운데 단추·누름만으로는 아니다)', () => {
+    const els: EventTarget[] = [];
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const el = Object.assign(new EventTarget(), { style: {}, setAttribute: () => undefined, appendChild: () => undefined, getContext: () => ({}) });
+        els.push(el);
+        return el;
+      },
+    });
+    vi.stubGlobal('window', new EventTarget());
+    try {
+      const right = vi.fn();
+      new MinimapWindow({} as HTMLCanvasElement, {} as MinimapView, { scroll: () => ({ x: 0, y: 0 }), units: () => [] }, () => undefined, right);
+      const send = (type: string, button: number): boolean => els[0]!.dispatchEvent(Object.assign(new Event(type), { button }));
+      send('pointerdown', 2);
+      send('auxclick', 1);
+      expect(right).not.toHaveBeenCalled();
+      send('auxclick', 2);
+      expect(right).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

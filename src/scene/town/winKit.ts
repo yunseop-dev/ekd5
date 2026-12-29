@@ -168,6 +168,16 @@ export function infoWindowPosition(cursor: { x: number; y: number }, w: number, 
   return { x: Math.round(Math.max(0, Math.min(screenW - w, x))), y: Math.round(y) };
 }
 
+/** 열려 있는 정보 창들(나중에 연 것이 뒤). cancel = 오른쪽 단추로 닫기(SE01). */
+let infoWindows: { root: Container; cancel: () => void }[] = [];
+
+/** 맨 위 정보 창 하나를 오른쪽 단추로 닫은 것처럼 닫는다(캔버스 밖 창 위의 오른쪽 단추용). 열린 것이 없으면 false. */
+export function cancelTopInfoWindow(): boolean {
+  const top = infoWindows.findLast((w) => !w.root.destroyed);
+  top?.cancel();
+  return top !== undefined;
+}
+
 /**
  * 제목 없는 정보 창(167·285, `0x470931`): 열 때 SE00, 창 안팎(게임 화면) 오른쪽 단추 = 취소 + SE01, 바탕을 왼쪽 단추로 끌면 창이 움직인다.
  * 창 밖 오른쪽 단추: 원작은 소유자 창을 다시 켜 두고(`0x470a94`) 소유자 필터(`0x4704da`)가 0x205 를 받으면 정보 창에
@@ -198,11 +208,15 @@ export function makeInfoWindow(stage: Container, wDlu: number, hDlu: number, clo
   frame.on('pointerupoutside', drop);
   // rightclick 은 누름과 뗌이 모두 이 창 안일 때만 온다 — 누르는 순간 창을 여는 전투 목록의 그 뗌에는 닫히지 않는다.
   win.root.eventMode = 'static';
-  win.root.on('rightclick', (e: FederatedPointerEvent) => {
-    e.stopPropagation();
+  const cancel = (): void => {
     playDialogSound(1);
     close();
+  };
+  win.root.on('rightclick', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    cancel();
   });
+  infoWindows = [...infoWindows.filter((w) => !w.root.destroyed), { root: win.root, cancel }];
   return win;
 }
 

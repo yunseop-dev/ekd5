@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attackCells } from '../../src/battle/attackRange.js';
 import { buildActionMenu, buildTableWindow } from '../../src/scene/battleUi/menus.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
+import { makeInfoWindow, setDialogSound } from '../../src/scene/town/winKit.js';
 
 // 글자 폭 재기는 캔버스가 필요하다.
 beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
@@ -237,5 +238,63 @@ describe('대상 고르기 우클릭 취소 소리(`0x45731d` → `0x4576c7` SE0
 
   it('이동할 칸 고르기·평상시에는 소리가 없다', () => {
     for (const mode of ['selected', 'idle']) expect(press(mode).playSe, mode).not.toHaveBeenCalled();
+  });
+});
+
+describe('전장 지도 위 입력', () => {
+  const setup = (mode: string | null, change: Any = {}): Any => {
+    const r = fake(mode ?? 'idle');
+    Object.assign(r, { battleViewVisible: true, modalDepth: 0, hudWindowOpen: false, victoryWindowOpen: false, freeRoamSession: null, playSe: vi.fn(), battleCancel: vi.fn() }, change);
+    if (mode === null) r.bp = null;
+    return r;
+  };
+  const rightClick = (r: Any): unknown[] => {
+    proto.handleMinimapRightClick.call(r);
+    return [r.playSe.mock.calls, r.battleCancel.mock.calls.length];
+  };
+
+  it('오른쪽 단추: 행동 메뉴·책략·도구 목록이 떠 있으면 SE01 과 함께 한 단계 취소(`0x470635`·`0x47059a`)', () => {
+    for (const mode of ['menu', 'tactic-pick', 'item-pick']) {
+      const r = setup(mode);
+      r.battleMenu.visible = true;
+      expect(rightClick(r), mode).toEqual([[[1, 1]], 1]);
+    }
+  });
+
+  it('오른쪽 단추: 창이 없는 상태(평상시·이동할 칸·대상 고르기)와 차례 밖에서는 아무 일도 없다(`0x462381`)', () => {
+    for (const mode of ['idle', 'selected', 'inspect', 'terrain', 'attack', 'tactic-target', 'item-target', 'busy', null]) expect(rightClick(setup(mode)), String(mode)).toEqual([[], 0]);
+  });
+
+  it('오른쪽 단추: 확인 상자나 다른 대화상자가 떠 있으면 아무 일도 없다(필터를 걸지 않는 창)', () => {
+    const confirm = setup('idle');
+    confirm.battleConfirm.visible = true;
+    expect(rightClick(confirm)).toEqual([[], 0]);
+    const modal = setup('menu', { modalDepth: 1 });
+    modal.battleMenu.visible = true;
+    expect(rightClick(modal)).toEqual([[], 0]);
+  });
+
+  it('오른쪽 단추: 정보 창이 떠 있으면 그 창만 닫고 뒤의 목록은 남긴다', () => {
+    const se: number[] = [];
+    const win = makeInfoWindow(new Container(), 100, 100, () => win.destroy());
+    setDialogSound((n) => se.push(n));
+    const r = setup('tactic-pick', { modalDepth: 1 });
+    r.battleMenu.visible = true;
+    expect(rightClick(r)).toEqual([[], 0]);
+    expect(win.root.destroyed).toBe(true);
+    expect(se).toEqual([1]);
+    r.modalDepth = 0;
+    expect(rightClick(r)).toEqual([[[1, 1]], 1]); // 다음 오른쪽 단추가 목록을 취소한다
+  });
+
+  it('왼쪽 끌기: 부대를 고르기 전에만 받는다(`0x44bf57`)', () => {
+    const accepts = (mode: string | null, change?: Any): boolean => proto.minimapAcceptsInput.call(setup(mode, change)) as boolean;
+    expect(accepts('idle')).toBe(true);
+    expect(accepts('idle', { modalDepth: 1, hudWindowOpen: true })).toBe(true); // 환경 설정·장수 정보 등은 끄지 않는다
+    expect(accepts('idle', { modalDepth: 1, hudWindowOpen: true, victoryWindowOpen: true })).toBe(false); // 승리조건(`0x44be81`)
+    for (const mode of ['terrain', 'inspect', 'selected', 'moving', 'menu', 'attack', 'tactic-pick', 'tactic-target', 'item-pick', 'item-target', 'busy', null]) expect(accepts(mode), String(mode)).toBe(false);
+    const confirm = setup('idle');
+    confirm.battleConfirm.visible = true;
+    expect(proto.minimapAcceptsInput.call(confirm)).toBe(false);
   });
 });
