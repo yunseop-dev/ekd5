@@ -214,3 +214,28 @@ describe('아군 선택(`0x43f772` → `0x4559bc`)', () => {
     expect(painted[0].frames.length).toBeGreaterThan(0);
   });
 });
+
+describe('대상 고르기 우클릭 취소 소리(`0x45731d` → `0x4576c7` SE01)', () => {
+  const press = (mode: string): Any => {
+    const r = fake(mode);
+    Object.assign(r, { battleViewVisible: true, modalDepth: 0, closeTerrain: null, battleViewSession: null, battleInfoPanelSlot: null });
+    r.canvasToStage = () => ({ x: 0, y: 0 });
+    r.battleGrid = () => null;
+    r.playSe = vi.fn();
+    r.battleCancel = vi.fn();
+    proto.handleBattlePointerDown.call(r, { button: 2 } as PointerEvent);
+    return r;
+  };
+
+  it('공격·책략·도구 대상 고르기는 SE01 을 한 번 낸다', () => {
+    for (const mode of ['attack', 'tactic-target', 'item-target']) {
+      const r = press(mode);
+      expect(r.playSe.mock.calls, mode).toEqual([[1, 1]]);
+      expect(r.battleCancel, mode).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('이동할 칸 고르기·평상시에는 소리가 없다', () => {
+    for (const mode of ['selected', 'idle']) expect(press(mode).playSe, mode).not.toHaveBeenCalled();
+  });
+});

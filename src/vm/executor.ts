@@ -17,7 +17,6 @@ import { presentBattleItemGet } from './itemGetFx.js';
 import { storeItem } from './storeItem.js';
 import { itemGetCaption } from './josa.js';
 import { execUnitPresenceOp, withdrawTurnLimitWithFx, withdrawZeroHpWithFx } from './unitPresence.js';
-import { rememberActor } from './unitRefs.js';
 import { resolvePersonMoveTarget } from './personMove.js';
 import { scriptMoveUnit } from '../battle/scriptMove.js';
 import { turnStartWeather } from '../battle/weather.js';
@@ -60,7 +59,7 @@ export interface DebugHooks {
  * - 플레이어 페이즈는 "턴 종료"를 누르면 resolve 한다.
  */
 export interface BattlePhaseControls {
-  /** actorSlot = 방금 행동을 끝낸 유닛(ITEM_GET 받는 사람 0x403 기억용, vm/unitRefs.ts). 생략 가능. */
+  /** actorSlot = 방금 행동을 끝낸 유닛(그 유닛의 트리거를 HP 0 퇴장 앞에 한 번 본다). 생략 가능. */
   unitActionDone(actorSlot?: number): Promise<void>;
   readonly ended: boolean;
   /** 디버그 "즉시 승리/패배". 부른 뒤 renderer 는 페이즈를 끝내면 된다 — 루프가 예전 스텁과 같은 방식으로 마무리한다. */
@@ -743,7 +742,6 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       // 트리거(마지막 대사 → UNIT_WITHDRAW 마지막 인자 1 = 하얗게 사라짐 → ITEM_GET)가 먼저 나온다. actorSlot 이 없으면(옛 호출)
       // 첫 검사를 건너뛴다.
       if (actorSlot !== undefined) {
-        rememberActor(session, actorSlot);
         if (session.units[actorSlot]?.status === UnitStatus.OnMap) await check();
       }
       await withdrawZeroHpWithFx(state, renderer);
