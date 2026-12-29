@@ -143,7 +143,7 @@ import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battle
 import { loadSmlmap } from '../data/battleMap.js';
 import { LoadGameSignal } from '../vm/loadGame.js';
 import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
-import { confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setRowPattern, setWindowPattern } from './town/winKit.js';
+import { cancelTopInfoWindow, confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setRowPattern, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -370,11 +370,10 @@ export class PixiRenderer implements SceneRenderer {
       units: () => this.battleViewSession?.units ?? [],
       setScroll: (x, y) => this.setBattleScroll(x, y),
       screen: () => this.minimapWindow.screen(),
-      // 원작 전투 상태 +0x520: 아군 차례(`0x450130`) 동안만 1 — 대상 고르기 중에도 받는다.
-      acceptsInput: () => this.bp !== null,
+      acceptsInput: () => this.minimapAcceptsInput(),
     };
     this.minimap = new MinimapView(minimapHost);
-    this.minimapWindow = new MinimapWindow(this.app.canvas as HTMLCanvasElement, this.minimap, minimapHost, () => audioSettings.unlock());
+    this.minimapWindow = new MinimapWindow(this.app.canvas as HTMLCanvasElement, this.minimap, minimapHost, () => audioSettings.unlock(), () => this.handleMinimapRightClick());
     this.unitPopup = new UnitPopupView({
       icon: (name) => this.hudAssets.markIcon(name),
       barTile: (kind) => this.battleArt.barTile(kind),
@@ -1519,6 +1518,15 @@ export class PixiRenderer implements SceneRenderer {
     };
   }
 
+  /**
+   * 전장 지도의 흰 사각형을 잡을 수 있는가. 원작은 아군 차례(전투 상태 +0x520)이고 `0x44bf57` 이 켠 동안만 받는다(`0x462479`~`0x462493`).
+   * 메뉴·툴바와 같은 스위치라 부대·빈 칸을 누른 때부터 행동 뒤 이벤트까지(`0x450424`~`0x450507`, `0x450642`~`0x450733`), 턴 종료
+   * 확인(`0x4505e7`~`0x450617`), 승리조건 상자(`0x44be81`~`0x44befb`) 동안 꺼진다. 환경 설정·장수 정보 같은 다른 창은 끄지 않는다.
+   */
+  private minimapAcceptsInput(): boolean {
+    return this.modeInput().playerInput && !this.victoryWindowOpen;
+  }
+
   /** 툴바 위 포인터 다운. true 면 게임 쪽으로 넘기지 않는다. */
   private hudPointerDown(e: PointerEvent): boolean {
     const p = this.canvasToStage(e);
@@ -1691,10 +1699,15 @@ export class PixiRenderer implements SceneRenderer {
         // `0x44be6c`: 0x19 가 보관한 글을 제목 「승리조건」 메시지 상자(`0x476d79`, RT_DIALOG 339)로 보인다. 비었거나 250바이트
         // 이상이면 「현재는 표시할 수 없습니다.」(`0x49897c`). 0x1a 의 큰 글자 화면을 다시 띄우지 않는다.
         void this.runHudWindow(async () => {
-          await messageBox(this.app.stage, { title: '승리조건', text: conditionsMenuText(this.conditionsText), buttons: ['OK'], icon: await this.messageIcon(), align: 'left' }).answer;
-          // 상자를 닫으면 목표 지역이 정해져 있고 계속 표시(B+8)인 전투만 다시 세 번 깜빡인다(`0x44beed` → `0x45c0c7(0)`).
-          const area = this.battleSession ? targetAreaOf(this.battleSession) : null;
-          if (area?.persistent) await this.battleTargetArea(area);
+          this.victoryWindowOpen = true;
+          try {
+            await messageBox(this.app.stage, { title: '승리조건', text: conditionsMenuText(this.conditionsText), buttons: ['OK'], icon: await this.messageIcon(), align: 'left' }).answer;
+            // 상자를 닫으면 목표 지역이 정해져 있고 계속 표시(B+8)인 전투만 다시 세 번 깜빡인다(`0x44beed` → `0x45c0c7(0)`).
+            const area = this.battleSession ? targetAreaOf(this.battleSession) : null;
+            if (area?.persistent) await this.battleTargetArea(area);
+          } finally {
+            this.victoryWindowOpen = false;
+          }
         });
         return;
       }
@@ -1703,6 +1716,8 @@ export class PixiRenderer implements SceneRenderer {
 
   private findIdleCursor = 0;
   private conditionsText = '';
+  /** 「승리조건」 상자부터 뒤따르는 목표 지역 깜빡임까지(`0x44be81`~`0x44befb`). */
+  private victoryWindowOpen = false;
 
   /** 환경설정 값 반영(BGM·효과음 끄기). */
   private applyGameSettings(): void {
@@ -4120,6 +4135,18 @@ export class PixiRenderer implements SceneRenderer {
     ui.actionCells = null;
     this.openBattleMenu();
     this.updateBattleHud();
+  }
+
+  /**
+   * 전장 지도 위 오른쪽 단추: 맨 위의 제목 없는 창 하나만 취소한다. 원작에서 이 창들(정보 167·285, 행동 메뉴 279, 목록 282·242)만
+   * 열릴 때 지도 창에도 필터를 걸어(`0x470a94` → `0x470635`) 오른쪽 단추를 취소로 받는다(`0x470573` → `0x47059a`). 다른 대화상자나
+   * 창이 없을 때(평상시·이동할 칸·대상 고르기)는 지도 프로시저(`0x462381`)가 오른쪽 단추를 보지 않아 아무 일도 없다.
+   */
+  private handleMinimapRightClick(): void {
+    if (cancelTopInfoWindow()) return;
+    if (!this.battleViewVisible || this.modalDepth > 0 || !this.battleMenu.visible || this.battleConfirm.visible) return;
+    this.playSe(1, 1);
+    this.battleCancel();
   }
 
   /** 우클릭/Esc: 한 단계 뒤로(공격 범위 → 메뉴 → 이동 전 자리 → 선택 해제, 확인 창 닫기). */

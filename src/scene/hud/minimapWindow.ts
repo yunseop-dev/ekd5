@@ -81,7 +81,7 @@ export class MinimapWindow {
   /** 그림이 바뀔 때마다 올려 다시 그리게 한다. */
   private art = 0;
 
-  constructor(game: HTMLCanvasElement, view: MinimapView, host: Pick<MinimapHost, 'scroll' | 'units'>, onPress: () => void) {
+  constructor(game: HTMLCanvasElement, view: MinimapView, host: Pick<MinimapHost, 'scroll' | 'units'>, onPress: () => void, onRightClick: () => void) {
     this.game = game;
     this.view = view;
     this.host = host;
@@ -94,6 +94,10 @@ export class MinimapWindow {
     Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', imageRendering: 'pixelated' });
     this.el.appendChild(this.canvas);
     this.el.addEventListener('contextmenu', (e) => e.preventDefault());
+    // 오른쪽 단추는 이 창 위에서 누르고 뗐을 때만(auxclick) 알린다 — 전투 목록은 누르는 순간 정보 창을 열어, 그 뗌이 여기로 와도 닫지 않게.
+    this.el.addEventListener('auxclick', (e) => {
+      if (e.button === 2) onRightClick();
+    });
     this.el.addEventListener('pointerdown', (e) => {
       onPress();
       if (e.button !== 0) return;

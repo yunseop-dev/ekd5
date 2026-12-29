@@ -9,7 +9,7 @@ import { openItemInfo } from '../../src/scene/itemInfo.js';
 import { messageBox } from '../../src/scene/saveDialog.js';
 import { openTacticInfo, tacticInfoData } from '../../src/scene/tacticInfo.js';
 import { compareTerrains, openTerrainListWindow, terrainEffectCell, terrainListIcons, terrainMoveCell } from '../../src/scene/terrainList.js';
-import { confirmBox, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogPointer, setDialogSound } from '../../src/scene/town/winKit.js';
+import { cancelTopInfoWindow, confirmBox, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogPointer, setDialogSound } from '../../src/scene/town/winKit.js';
 
 // 글자 폭 재기는 캔버스가 필요하다.
 beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
@@ -182,6 +182,19 @@ describe('정보 창의 마우스 닫기(`0x470931`·`0x4704da`)', () => {
     expect(await settled(t.windows[1]!)).toBe(true);
     expect(await settled(t.windows[0]!)).toBe(false);
     expect(t.se).toEqual([1]);
+  });
+
+  it('캔버스 밖 창(전장 지도)의 오른쪽 단추도 맨 위 하나만 SE01 과 함께 닫는다(`0x47059a`)', async () => {
+    while (cancelTopInfoWindow()); // 앞 테스트가 열어 둔 창
+    const t = setup(2);
+    expect(cancelTopInfoWindow()).toBe(true);
+    expect(await settled(t.windows[1]!)).toBe(true);
+    expect(await settled(t.windows[0]!)).toBe(false);
+    expect(t.se).toEqual([1]);
+    expect(cancelTopInfoWindow()).toBe(true);
+    expect(await settled(t.windows[0]!)).toBe(true);
+    expect(cancelTopInfoWindow()).toBe(false);
+    expect(t.se).toEqual([1, 1]);
   });
 
   it('창이 열리기 전에 누른 오른쪽 단추의 뗌에는 닫히지 않는다(전투 목록은 누르는 순간 연다)', async () => {
