@@ -130,6 +130,8 @@ export function resolveTacticCast(
 
   const result: TacticCastResult = { casterSlot, tacticId, targets: [], casterExpGained: 0, casterLevelUps: 0, weatherChangedTo: null, mpPaid };
   if (!tactic) return result;
+  // 시전을 시작할 때(`0x427879`) 진영을 보지 않고 「1027」로 적는다(`0x4279c5`~`0x4279d6`). 도구는 이 길을 지나지 않는다.
+  session.lastActor = caster.personId;
   const casterBefore = { hp: caster.hp, mp: caster.mp };
   /** 대상별로 구한 값 중 최댓값 하나씩만 준다(+0x2d0·+0x2d4). */
   let bestExp = 0;

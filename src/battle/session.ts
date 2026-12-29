@@ -154,6 +154,11 @@ export class BattleSession {
    * 다시 쓴다. 턴 번호는 그 앞(`0x450f16`)에서 오르므로 제한 턴을 넘긴 퇴각과 턴 시작 날씨 변화 동안에는 지난 턴이 그대로 보인다.
    */
   shownTurn = 0;
+  /**
+   * ITEM_GET 받는 사람 1027(0x403)의 장수 번호(객체 `0x4c0568` +4). 전투 시작에는 없음(`0x457fbf`). 아군·우군의 물리 공격
+   * 시작(`0x4066d4`~`0x4066ef`, combat.ts)과 모든 책략 시전(`0x4279c5`~`0x4279d6`, battleActions.ts)만 고쳐 쓴다.
+   */
+  lastActor: number | null = null;
   phase: BattlePhase = 0;
   result: BattleResult = BattleResult.Running;
   /** 출진 장수 레벨 절사 평균 + 보정(L0). 디버그 표시용. */

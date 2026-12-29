@@ -378,6 +378,8 @@ function resolveAttackInternal(session: BattleSession, attackerSlot: number, tar
   const attacker = session.units[attackerSlot]!;
   const target = session.units[targetSlot]!;
   const isCounter = counterDepth > 0;
+  // 공격을 시작할 때(`0x40655c`) 아군·우군(슬롯 < 35, `0x406a90`)만 「1027」로 적는다 — 빗나감과 무관, 반격도 같은 길이다.
+  if (isAllySide(attackerSlot)) session.lastActor = attacker.personId;
   const targets = attackTargets(session, attackerSlot, targetSlot).map((slot) => session.units[slot]!);
   const area = attackEffectArea(attacker.classId, statsOf(attacker, m).equipment) !== 0;
   const gainsExp = isPlayerArmy(attacker);

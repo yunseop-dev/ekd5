@@ -58,7 +58,7 @@ interface S00Run {
   pos: Record<number, { x: number; y: number; slot: number; status: number }>;
 }
 
-/** S_00 을 2턴 아군 페이즈까지 돌리고(튜토리얼은 거절), 그때 장보·장량 HP 를 0 으로 해 조조 행동 끝으로 트리거를 돌린다. */
+/** S_00 을 2턴 아군 페이즈까지 돌리고(튜토리얼은 거절), 그때 장보·장량 HP 를 0 으로 해(조조가 공격한 것으로) 조조 행동 끝으로 트리거를 돌린다. */
 async function runS00(): Promise<S00Run> {
   const state = new GameState();
   state.scenarioN = 1;
@@ -74,6 +74,7 @@ async function runS00(): Promise<S00Run> {
         }),
       );
       for (const id of [146, 147]) session.unitOfPerson(id)!.hp = 0;
+      session.lastActor = 0; // 조조의 공격으로 쓰러뜨린 셈 — ITEM_GET 의 받는 사람 1027(`0x4066d4`)
       await controls.unitActionDone(session.unitOfPerson(0)!.slot);
     },
   });

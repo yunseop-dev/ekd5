@@ -3367,8 +3367,10 @@ export class PixiRenderer implements SceneRenderer {
         this.onBattleTurnEnd();
         return;
       }
-      // 제목 없는 창(행동 메뉴 279·목록 282/242)의 오른쪽 단추 취소는 SE01(`0x470931` → `0x46f29c`).
-      if (this.battleMenu.visible && !this.battleConfirm.visible) this.playSe(1, 1);
+      // 제목 없는 창(행동 메뉴 279·목록 282/242)의 오른쪽 단추 취소는 SE01(`0x470931` → `0x46f29c`). 공격·책략·도구의
+      // 대상 고르기(창이 숨은 상태)를 그만둘 때도 SE01(`0x45731d` → `0x4576be`~`0x4576c7`).
+      const picking = TARGET_MODES.has(this.bp?.mode ?? '');
+      if ((this.battleMenu.visible || picking) && !this.battleConfirm.visible) this.playSe(1, 1);
       this.battleCancel();
       return;
     }
