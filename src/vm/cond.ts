@@ -156,23 +156,25 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
     }
     case 0x25: {
       // COND_UNIT_AT(유닛, x, y): 그 칸의 맵 위 유닛이 지정과 맞는가(0x45d36a, 0x400~0x402 특수값).
+      // 지정이 무엇이든(장수·누구나·아군·적군) 먼저 HP > 0 을 본다(`0x45d422`) — 반격으로 HP 0 이 되고 아직 퇴장하지 않은 유닛은 세지 않는다.
       const b = state.battle;
       if (b === null) return false;
       const u = b.unitAt(tagVal(args[1]!), tagVal(args[2]!));
       const ref = tagVal(args[0]!);
-      const ok = u !== null && b.matchesRef(u, ref);
+      const ok = u !== null && u.hp > 0 && b.matchesRef(u, ref);
       // 특수값으로 맞춘 유닛을 기억해 둔다(ITEM_GET 받는 사람 0x400~0x402 → `0x45800b`, vm/unitRefs.ts) [추정].
       if (ok && ref >= 0x400 && ref <= 0x402) rememberMatchedUnit(b, u.personId);
       return ok;
     }
     case 0x26: {
       // COND_UNIT_IN_AREA(유닛, x1, y1, x2, y2): 지정과 맞는 맵 위 유닛이 사각형(양 끝 포함) 안에 있는가(0x45d49e).
+      // 0x25 와 같이 HP > 0 인 유닛만 본다(`0x45d574`). 유닛 수 조건 0x41(`0x44e93d`)에는 이 검사가 없다.
       const b = state.battle;
       if (b === null) return false;
       const [x1, y1, x2, y2] = [tagVal(args[1]!), tagVal(args[2]!), tagVal(args[3]!), tagVal(args[4]!)];
       return b
         .onMapUnitsMatching(tagVal(args[0]!))
-        .some((u) => u.x >= Math.min(x1, x2) && u.x <= Math.max(x1, x2) && u.y >= Math.min(y1, y2) && u.y <= Math.max(y1, y2));
+        .some((u) => u.hp > 0 && u.x >= Math.min(x1, x2) && u.x <= Math.max(x1, x2) && u.y >= Math.min(y1, y2) && u.y <= Math.max(y1, y2));
     }
     case 0x2e: {
       // COND_ADJACENT(유닛A, 유닛B, 태그38): 주변 8칸 인접(`0x45cfc3`). 셋째 인자(1: 158회, 0: 70회 — 전부 장수끼리)는
