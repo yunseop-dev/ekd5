@@ -6,7 +6,7 @@ import type { Class, Item } from '../data/master.js';
 import { canPersonClassEquip, itemKind } from '../town/items.js';
 import { itemAttrName } from '../town/shop.js';
 import { equipEffectLines } from './town/personPanel.js';
-import { C, bar, button, dx, dy, groupBox, label, makeInfoWindow, sunken, wrapByWidth } from './town/winKit.js';
+import { C, bar, dx, dy, groupBox, infoOkButton, label, makeInfoWindow, sunken, wrapByWidth } from './town/winKit.js';
 
 /** 「장비 가능 부대」 13칸(1472~1484). 칸 번호 = 병과 계열(`0x406ca6`). */
 export const CLASS_FAMILY_LABELS = ['군주계', '보병계', '궁병계', '기병계', '궁기병계', '포차계', '무도가계', '적병계', '책사계', '풍수사계', '도사계', '기마책사계', '무희계'] as const;
@@ -88,6 +88,6 @@ export function openItemInfo(host: ItemInfoHost, d: ItemInfoData | null): Promis
       .forEach((l, i) => b.addChild(label(l, dx(4) + 4, dy(68) + 3 + i * 13)));
     groupBox(b, dx(138), dy(5), dx(62), dy(119), '장비 가능 부대');
     d.families.forEach((on, i) => b.addChild(label(CLASS_FAMILY_LABELS[i]!, dx(142), dy(16 + 8 * i), { align: 'center', w: dx(54), color: on ? C.text : C.disabled })));
-    button(b, dx(155), dy(128), dx(45), dy(13), '확인', close);
+    infoOkButton(win, dx(155), dy(128), dx(45), dy(13), close);
   });
 }
