@@ -16,7 +16,7 @@ import type { DialogFocus } from './dialogFocus.js';
 import type { TownScreenHost } from './host.js';
 import { equipStatsPanel, facePanel } from './personPanel.js';
 import { EQUIP_FULL_TEXT, merchantSay } from './shopWidgets.js';
-import { TITLE_H, alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, sunken, type Button, type Combo, type ListRow } from './winKit.js';
+import { TITLE_H, alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, playDialogSound, sunken, type Button, type Combo, type ListRow } from './winKit.js';
 
 function previewWith(host: TownScreenHost, personId: number, row: ItemRow): PersonEquip | null {
   const state = host.state;
@@ -63,7 +63,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
         preview = null;
         list.setRows(toRows());
         drawRight();
-      });
+      }, true);
       const sheet = personSheet(state, pid);
       right.addChild(label('Lv', dx(347), dy(8)), label(String(sheet.level), dx(359), dy(8), { align: 'right', w: dx(9) }));
       facePanel(host, right, 256, 22, pid);
@@ -83,7 +83,11 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
         hit.cursor = 'pointer';
         hit.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
+          if (e.button === 2) return; // 오른쪽 단추는 해제가 아니라 아이템 정보다(`0x46c88b`, 아직 없음)
           const r = unequipItem(state, pid, slot);
+          // 풀었으면 SE01(`0x46dfd5`), 창고가 꽉 찼으면 SE00 뒤 알림(`0x46dfb9`), 빈 칸은 조용하다(`0x46df9a`).
+          if (r.ok) playDialogSound(1);
+          else if (r.reason === EQUIP_FULL_TEXT) playDialogSound(0);
           // 빈 칸이 없으면 창고 담당 장수가 알린다(`0x46a414`). 말풍선 자리는 구입 창과 같게 둔다 [추정].
           if (r.reason === EQUIP_FULL_TEXT) {
             const y = Math.round(host.stage.toLocal(win.body.getGlobalPosition()).y - 3 - TITLE_H + 37);
@@ -122,7 +126,8 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
       },
       onActivate: (r) => {
         const res = equipItem(state, roster[personIdx]!, r.itemId, r.level, r.exp);
-        if (!res.ok) void alertBox(host.stage, '장비', res.reason ?? '');
+        if (res.ok) playDialogSound(9); // `0x46dd83`(장비했을 때만)
+        else void alertBox(host.stage, '장비', res.reason ?? '');
         refresh();
       },
       onInfo: (r) => void openItemInfo(host, itemInfoData(state.items, state.classes, state.imsg, r.itemId, r.level, r.exp ?? 0)),

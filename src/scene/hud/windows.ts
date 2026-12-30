@@ -13,7 +13,7 @@ import { GENERAL_COLUMNS, type GeneralRow, battleGeneralRows, compareGenerals, g
 import type { GameState } from '../../vm/state.js';
 import { treasureIds } from '../../vm/systemRecord.js';
 import type { FocusControl } from '../town/dialogFocus.js';
-import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, sunken, tabs, type ListView } from '../town/winKit.js';
+import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, playDialogSound, sunken, tabs, type ListView } from '../town/winKit.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import { DEFAULT_SETTINGS, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
 
@@ -84,6 +84,7 @@ function radioGroup(parent: Container, items: { x: number; y: number; text: stri
     c.hitArea = new Rectangle(0, 0, 60, 16);
     c.on('pointertap', (e: FederatedPointerEvent) => {
       e.stopPropagation();
+      if (e.button === 2) return;
       go(i);
     });
     parent.addChild(c);
@@ -279,11 +280,15 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
     };
     let current: ListView<GeneralRow> | null = null;
     draw(true);
+    let allies = true;
     let side: ((id: string, group: number) => FocusControl[]) | null = null;
     if (host.battle) {
       side = radioGroup(win.body, [{ x: dx(13), y: dy(161), text: '아군' }, { x: dx(53), y: dy(161), text: '적군' }], 0, (i) => {
+        if (allies === (i === 0)) return;
+        allies = i === 0;
+        playDialogSound(0); // 편이 바뀔 때만(`0x47d067` → `0x47d070`)
         sorted = current?.sortedColumn() ?? null;
-        draw(i === 0);
+        draw(allies);
       });
     }
     const closeBtn = button(win.body, dx(343), dy(159), dx(50), dy(13), '닫음', close);

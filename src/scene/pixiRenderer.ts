@@ -1535,13 +1535,15 @@ export class PixiRenderer implements SceneRenderer {
     // 전장 지도 위 클릭은 그 창(minimapWindow.ts)이 받는다. 지도와 겹친 자리의 클릭이 캔버스로 오는 것은 그 위에 다른 창이 떠 구멍이
     // 난 때뿐이다: 행동 메뉴·목록·확인 상자는 나중에 열린 모달 대화상자라 먼저 받고, 유닛·지형 팝업 자리면 밑의 칸으로 새지 않게 막는다.
     const m = this.battleMenu;
-    const overMenu = m.visible && p.x >= m.x && p.x < m.x + this.battleMenuSize.w && p.y >= m.y && p.y < m.y + this.battleMenuSize.h;
+    // 전투를 한 번도 띄우지 않았으면 빈 메뉴가 (0, 0) 에 보임 상태로 있어 툴바 앞 세 단추를 가렸다 — 전투 화면일 때만 본다.
+    const overMenu = this.battleViewVisible && m.visible && p.x >= m.x && p.x < m.x + this.battleMenuSize.w && p.y >= m.y && p.y < m.y + this.battleMenuSize.h;
     if (this.battleViewVisible && !overMenu && !this.battleConfirm.visible && this.minimap.contains(p.x, p.y)) return true;
     if (overMenu) return false;
     // 툴바 단추 위만 가로챈다(띠의 빈 곳 클릭은 예전처럼 대사 넘김 — 개발 훅 advance() 가 (0,0) 을 누른다).
     const b = this.frame.hitButton(p.x, p.y);
     if (!b) return false;
     if (this.frame.isEnabled(b.cmd) && e.button === 0 && !this.hudWindowOpen) {
+      this.playSe(0, 1); // 툴바 창 처리 `0x465671`: 0x201 뒤 눌린 단추(TB_ISBUTTONPRESSED)가 있으면 `0x4657b3`. 메뉴 막대는 조용하다
       this.pressedCmd = b.cmd;
       this.frame.setPressed(b.cmd);
     }
@@ -4449,6 +4451,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 장수 일람의 줄 → 장수 정보(`0x47cfea`). 전투 밖에서는 조조와 동료를 장수 번호 순으로 넘긴다. */
   private async openGeneralInfoOf(row: GeneralRow): Promise<void> {
+    this.playSe(0, 1); // 장수 일람의 줄(`0x47cfea` → `0x47b99b`): 장수 정보 창이 안 떠 있을 때 SE00(`0x47b955`)
     if (row.slot !== undefined) return this.showGeneralInfo(row.slot);
     const order = rosterIds(this.state).sort((a, b) => a - b);
     const tex = new Map(await Promise.all(order.map(async (id) => [id, await this.townUnitTexture(id)] as const)));

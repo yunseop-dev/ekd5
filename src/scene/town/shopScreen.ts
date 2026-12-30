@@ -17,7 +17,7 @@ import type { TownScreenHost } from './host.js';
 import type { DialogFocus } from './dialogFocus.js';
 import { type ShopPersonPanel, shopPersonPanel } from './shopPersonPanel.js';
 import { EQUIP_FULL_TEXT, iconTabs, merchantBalloon, merchantConfirmBox, merchantQuantityBox, merchantSay } from './shopWidgets.js';
-import { C, TITLE_H, alertBox, button, dx, dy, groupBox, label, listView, makeWindow, sunken, tabs, type ListRow, type ListView, type Tabs } from './winKit.js';
+import { C, TITLE_H, alertBox, button, dx, dy, groupBox, label, listView, makeWindow, playDialogSound, sunken, tabs, type ListRow, type ListView, type Tabs } from './winKit.js';
 
 /** 상점 탭 이름(문자열 표 0x48fcc8 / 0x48fce0: "무기상", "도구상") [확인]. */
 export const SHOP_TAB_TITLES = ['무기상', '도구상'];
@@ -164,6 +164,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       if (!item) return;
       const price = buyPrice(item);
       if (price === null) return;
+      playDialogSound(0); // 살 수 있는 줄을 누르면(`0x46a4b1`·`0x46abd0` → `0x467374`)
       const merchant = shopKeepers(state.shops, state.scenarioN)?.merchant ?? 0;
       const o = frameOrigin();
       // 상인 말풍선(448×96, 얼굴 왼쪽): 영상 27s 에서 구입 창 틀 기준 (−5, +37) ≈ 대사창 왼쪽 자리 x 16 [추정: 자리].
@@ -207,6 +208,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
             balloon.destroy();
           }
           if (!ok) return;
+          playDialogSound(9); // 확인 상자 346 의 「구입」(`0x46fd9d`). 도구의 수치 입력 320 은 구입이면 내지 않는다(`0x47044e`).
           const r = buyItem(state, row.itemId, 1);
           if (!r.ok) await alertBox(host.stage, '구입', r.reason ?? '구입할 수 없습니다.');
         }
@@ -303,6 +305,7 @@ function sellWindow(host: TownScreenHost, unstored: UnstoredCopy | null): Promis
       const kind = itemKind(item);
       const unit = sellPrice(item, kind === 'weapon' || kind === 'armor' ? row.level : 0);
       if (unit === null) return;
+      playDialogSound(0); // `0x46d476`·`0x46d70d` → `0x467374`
       busy = true;
       try {
         const merchant = shopKeepers(state.shops, state.scenarioN)?.merchant ?? 0;
@@ -331,6 +334,9 @@ function sellWindow(host: TownScreenHost, unstored: UnstoredCopy | null): Promis
             balloon.destroy();
           }
         }
+        // 「매각」 단추: 장비 `0x46fdad`, 도구 `0x47046a`. 전투 중이거나 마을 단추판이 없으면(`0x46fa37`~`0x46fa4c`) 보통 예/아니오 상자(340)라 나지 않는다 —
+        // 창고가 가득 차 연 창은 그 경우다.
+        if (!unstored) playDialogSound(10);
         const r = row.unstored ? sellUnstored(state, row.itemId, row.level) : sellItem(state, row.itemId, qty, row.level, row.exp);
         sold = r.ok;
         if (!r.ok) await alertBox(host.stage, '매각', r.reason ?? '매각할 수 없습니다.');

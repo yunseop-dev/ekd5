@@ -536,6 +536,11 @@ export function listClientWidth(w: number, h: number, rowCount: number): number 
 /** Windows 기본 더블클릭 간격(GetDoubleClickTime 기본값 500ms). */
 export const DOUBLE_CLICK_MS = 500;
 
+/** 목록 머리 칸을 왼쪽 단추로 누르는 순간 SE00: 머리 컨트롤 창 처리 `0x4657f1` 이 0x201 을 받고 칸 위(`0x4658d9`)면 `0x465892` 가 낸다. */
+export function playHeaderSound(e: FederatedPointerEvent): void {
+  if (e.button !== 2) playDialogSound(0);
+}
+
 /**
  * 보고서 형식 리스트 뷰(원작 목록 창 공용 클래스 `0x490038`). 마우스를 올린 줄이 선택(onSelect, 벗어나면 null)되고, 왼쪽 단추를 한 번 누르면
  * 그 줄을 실행(onActivate), 오른쪽 단추를 누르면 정보(onInfo)다 — `0x466e64`(WM_SETCURSOR)·`0x4671f9`(WM_MOUSEMOVE) = 커서 밑 줄 선택,
@@ -577,8 +582,10 @@ export function listView<T>(
     const hg = raised(new Graphics(), cx, 0, col.width, HEAD_H);
     if (handlers.compare) {
       hg.eventMode = 'static';
+      hg.on('pointerdown', playHeaderSound);
       hg.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
+        if (e.button === 2) return;
         sortColumn(ci);
       });
     }
@@ -919,6 +926,7 @@ export function tabFocus(id: string, group: number | undefined, heads: Container
   };
 }
 
+/** 탭 상자. 다른 탭으로 바뀔 때 SE00(TCN_SELCHANGE: 소유 아이템 `0x46a2d8`·구입 `0x46cf90`·매각 `0x46da7f`·지형 `0x470f09`), 고른 탭을 다시 누르면 조용하다. */
 export function tabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], onChange: (i: number) => void): Tabs {
   const view = new Container();
   view.position.set(x, y);
@@ -930,6 +938,7 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
   const TAB_H = 18;
   const go = (i: number): void => {
     if (act === i) return;
+    playDialogSound(0);
     act = i;
     draw();
     onChange(i);
@@ -956,6 +965,7 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
       hc.hitArea = new Rectangle(0, 0, ww, hh);
       hc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
+        if (e.button === 2) return;
         go(i);
       });
       heads.addChild(hc);
@@ -984,11 +994,14 @@ export interface Combo {
   setIndex(i: number): void;
 }
 
-/** 펼침 목록 콤보의 초점: 화살표·Home·End 로 바로 바뀌고, 펼쳐져 있으면 Enter·Esc 로 접는다. */
+/**
+ * 펼침 목록 콤보의 초점: 화살표·Home·End 로 바로 바뀌고, 펼쳐져 있으면 Enter·Esc 로 접는다.
+ * cancelled = Esc 로 접었을 때(CBN_SELENDCANCEL).
+ */
 export function comboFocus(
   id: string,
   group: number | undefined,
-  o: { view: Container; w: number; h: number; count: number; index(): number; choose(i: number): void; isOpen(): boolean; close(): void; enabled?(): boolean },
+  o: { view: Container; w: number; h: number; count: number; index(): number; choose(i: number): void; isOpen(): boolean; close(): void; cancelled?(): void; enabled?(): boolean },
 ): FocusControl {
   return {
     id,
@@ -1001,6 +1014,7 @@ export function comboFocus(
     key: (key) => {
       if (o.isOpen() && (key === 'Enter' || key === 'Escape')) {
         o.close();
+        if (key === 'Escape') o.cancelled?.();
         return true;
       }
       const cur = o.index();
@@ -1014,7 +1028,14 @@ export function comboFocus(
   };
 }
 
-export function combo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: string[], index: number, onChange: (i: number) => void): Combo {
+/**
+ * 장수 콤보(1098)의 소리(`0x46beb8`): 펼칠 때(CBN_DROPDOWN) SE00, 다른 장수로 바뀔 때(CBN_SELENDOK, 같은 장수면 조용함) SE00,
+ * 고르지 않고 접을 때(CBN_SELENDCANCEL) SE01. 「앞/다음 장수로」 단추가 바꿀 때는 `0x46bb60` 이 창 핸들 0 으로 불러 단추 소리만 난다.
+ */
+export const PERSON_COMBO_SE = { open: 0, choose: 0, cancel: 1 } as const;
+
+/** sound = 구입·장비 창의 장수 콤보처럼 소리를 내는 콤보(환경설정의 콤보는 소리가 없다). */
+export function combo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: string[], index: number, onChange: (i: number) => void, sound = false): Combo {
   const view = new Container();
   view.position.set(x, y);
   const H = 20;
@@ -1034,16 +1055,19 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
     popup = null;
   };
   const choose = (i: number): void => {
+    if (sound) playDialogSound(PERSON_COMBO_SE.choose);
     cur = i;
     t.text = items[cur] ?? '';
     onChange(cur);
   };
   view.on('pointertap', (e: FederatedPointerEvent) => {
     e.stopPropagation();
+    if (e.button === 2) return;
     if (popup) {
       close();
       return;
     }
+    if (sound) playDialogSound(PERSON_COMBO_SE.open);
     const p = new Container();
     const pos = overlayHost.toLocal(view.toGlobal({ x: 0, y: H }));
     p.position.set(pos.x, pos.y);
@@ -1065,6 +1089,7 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
         const idx = i;
         rc.on('pointertap', (ev: FederatedPointerEvent) => {
           ev.stopPropagation();
+          if (ev.button === 2) return;
           close();
           if (idx !== cur) choose(idx);
         });
@@ -1084,7 +1109,7 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
   parent.addChild(view);
   return {
     view,
-    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close }),
+    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, cancelled: () => sound && playDialogSound(PERSON_COMBO_SE.cancel) }),
     setIndex(i: number) {
       cur = i;
       t.text = items[cur] ?? '';
