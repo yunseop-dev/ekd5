@@ -110,6 +110,17 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
       drawInfo();
     };
 
+    /** 장수를 왼쪽 단추로 누른다: 격자와 출진장수 칸이 같은 길이다(`0x461376`·`0x4614ff` → `0x45f85d`). 빼면 SE01, 넣으면 SE15, 강제·정원 초과는 조용하다. */
+    const pick = (id: number, e: FederatedPointerEvent): void => {
+      e.stopPropagation();
+      if (e.button === 2) return;
+      const next = toggleSortie(roster, selected, id);
+      if (next.length !== selected.length) playDialogSound(next.length < selected.length ? 1 : 15);
+      selected = next;
+      hovered = id;
+      drawAll();
+    };
+
     const drawGrid = (): void => {
       redrawName.clear();
       for (const c of grid.removeChildren()) c.destroy({ children: true });
@@ -140,12 +151,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         cell.cursor = forced ? 'default' : 'pointer';
         cell.hitArea = new Rectangle(0, 0, 56, 64);
         cell.on('pointerover', () => hover(id));
-        cell.on('pointertap', (e: FederatedPointerEvent) => {
-          e.stopPropagation();
-          selected = toggleSortie(roster, selected, id);
-          hovered = id;
-          drawAll();
-        });
+        cell.on('pointertap', (e: FederatedPointerEvent) => pick(id, e));
         grid.addChild(cell);
       });
     };
@@ -173,6 +179,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
           slot.eventMode = 'static';
           slot.hitArea = new Rectangle(0, 0, 48, 48);
           slot.on('pointerover', () => hover(id));
+          slot.on('pointertap', (e: FederatedPointerEvent) => pick(id, e));
         }
         lower.addChild(slot);
       }
@@ -229,7 +236,9 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     };
     // 결정(1)·취소(2): (284,287,57,14)·(345,287,57,14) DLU [확인].
     decideBtn = button(win.body, dx(284), dy(287), dx(57), dy(14), '결정', () => {
-      if (sortieCanDecide(roster, selected.length)) done([...selected]);
+      if (!sortieCanDecide(roster, selected.length)) return;
+      playDialogSound(5); // `0x4609a8`
+      done([...selected]);
     });
     decideBtn.setEnabled(sortieCanDecide(roster, selected.length));
     const cancelBtn = button(win.body, dx(345), dy(287), dx(57), dy(14), '취소', () => done(null));

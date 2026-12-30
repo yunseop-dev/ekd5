@@ -4,7 +4,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Federated
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, type Combo, type Tabs, C, WIN_FONT, button, comboFocus, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, raised, sunken, tabFocus, textWidth } from './winKit.js';
+import { type Button, type Combo, type Tabs, C, PERSON_COMBO_SE, WIN_FONT, button, comboFocus, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, playDialogSound, raised, sunken, tabFocus, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -22,6 +22,7 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
   const TAB_H = 21;
   const go = (i: number): void => {
     if (act === i) return;
+    playDialogSound(0); // `0x46cf90`(winKit tabs 와 같다)
     act = i;
     draw();
     onChange(i);
@@ -58,6 +59,7 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
       hc.hitArea = new Rectangle(0, 0, ww, hh);
       hc.on('pointertap', (e: FederatedPointerEvent) => {
         e.stopPropagation();
+        if (e.button === 2) return;
         go(i);
       });
       heads.addChild(hc);
@@ -117,6 +119,7 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
     popup = null;
   };
   const choose = (i: number): void => {
+    playDialogSound(PERSON_COMBO_SE.choose);
     cur = i;
     draw();
     onChange(cur);
@@ -125,11 +128,12 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
   view.hitArea = new Rectangle(0, 0, w, H);
   view.on('pointertap', (e: FederatedPointerEvent) => {
     e.stopPropagation();
-    if (!enabled) return;
+    if (!enabled || e.button === 2) return;
     if (popup) {
       close();
       return;
     }
+    playDialogSound(PERSON_COMBO_SE.open);
     const p = new Container();
     const pos = overlayHost.toLocal(view.toGlobal({ x: 0, y: H }));
     p.position.set(pos.x, pos.y);
@@ -154,6 +158,7 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
         const idx = i;
         rc.on('pointertap', (ev: FederatedPointerEvent) => {
           ev.stopPropagation();
+          if (ev.button === 2) return;
           close();
           if (idx !== cur) choose(idx);
         });
@@ -172,7 +177,7 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
   });
   parent.addChild(view);
   return {
-    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, enabled: () => enabled }),
+    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, cancelled: () => playDialogSound(PERSON_COMBO_SE.cancel), enabled: () => enabled }),
     setEnabled(v: boolean) {
       enabled = v;
       view.cursor = v ? 'pointer' : 'default';

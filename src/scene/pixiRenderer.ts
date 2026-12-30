@@ -1542,6 +1542,7 @@ export class PixiRenderer implements SceneRenderer {
     const b = this.frame.hitButton(p.x, p.y);
     if (!b) return false;
     if (this.frame.isEnabled(b.cmd) && e.button === 0 && !this.hudWindowOpen) {
+      this.playSe(0, 1); // 툴바 창 처리 `0x465671`: 0x201 뒤 눌린 단추(TB_ISBUTTONPRESSED)가 있으면 `0x4657b3`. 메뉴 막대는 조용하다
       this.pressedCmd = b.cmd;
       this.frame.setPressed(b.cmd);
     }
@@ -4449,6 +4450,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 장수 일람의 줄 → 장수 정보(`0x47cfea`). 전투 밖에서는 조조와 동료를 장수 번호 순으로 넘긴다. */
   private async openGeneralInfoOf(row: GeneralRow): Promise<void> {
+    this.playSe(0, 1); // 장수 일람의 줄(`0x47cfea` → `0x47b99b`): 장수 정보 창이 안 떠 있을 때 SE00(`0x47b955`)
     if (row.slot !== undefined) return this.showGeneralInfo(row.slot);
     const order = rosterIds(this.state).sort((a, b) => a - b);
     const tex = new Map(await Promise.all(order.map(async (id) => [id, await this.townUnitTexture(id)] as const)));
