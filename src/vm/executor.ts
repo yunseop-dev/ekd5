@@ -61,6 +61,11 @@ export interface DebugHooks {
 export interface BattlePhaseControls {
   /** actorSlot = 방금 행동을 끝낸 유닛(그 유닛의 트리거를 HP 0 퇴장 앞에 한 번 본다). 생략 가능. */
   unitActionDone(actorSlot?: number): Promise<void>;
+  /**
+   * 유닛을 골랐다가 행동 없이 놓았다(이동할 칸 고르기 취소·행동 메뉴 취소·조작할 수 없는 유닛 살펴보기 끝). 트리거만 한 번 본다 —
+   * HP 0 퇴장·둘째 검사·행동 끝 표시는 없다. 던지는 신호와 `ended` 는 unitActionDone 과 같게 다룬다.
+   */
+  unitDeselected(slot: number): Promise<void>;
   readonly ended: boolean;
   /** 디버그 "즉시 승리/패배". 부른 뒤 renderer 는 페이즈를 끝내면 된다 — 루프가 예전 스텁과 같은 방식으로 마무리한다. */
   forceOutcome(result: 'win' | 'lose'): void;
@@ -733,6 +738,10 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
   const check = async (): Promise<void> => {
     if (!ended()) await checkBattleTriggers(triggers, ctx, ended);
   };
+  /** `0x45d5f7(유닛)`: 그 유닛이 맵 위면 트리거를 한 번 본다. */
+  const checkAfterUnit = async (slot: number): Promise<void> => {
+    if (session.units[slot]?.status === UnitStatus.OnMap) await check();
+  };
   const controls: BattlePhaseControls = {
     async unitActionDone(actorSlot?: number) {
       // 추정: AI 행동 뒤 순서(HP 0 유닛 퇴장 0x44ec5a → 트리거 검사, map 노트 0.6)를 플레이어 행동에도 똑같이 쓴다.
@@ -741,11 +750,15 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
       // `0x45064d` HP 0 일괄 퇴장 → `0x450661` 트리거를 다시 본다. 그래서 적장을 쓰러뜨리면 퇴장 깜빡임보다 그 장수의
       // 트리거(마지막 대사 → UNIT_WITHDRAW 마지막 인자 1 = 하얗게 사라짐 → ITEM_GET)가 먼저 나온다. actorSlot 이 없으면(옛 호출)
       // 첫 검사를 건너뛴다.
-      if (actorSlot !== undefined) {
-        if (session.units[actorSlot]?.status === UnitStatus.OnMap) await check();
-      }
+      if (actorSlot !== undefined) await checkAfterUnit(actorSlot);
       await withdrawZeroHpWithFx(state, renderer);
       await check();
+    },
+    async unitDeselected(slot: number) {
+      // 유닛 처리 `0x43fef3` 은 행동했으면 1, 취소면 0 을 돌려주지만 `0x4504b7`(→ `0x45d5f7`)은 반환값과 상관없이 부른다.
+      // 0 이면 그 뒤(`0x45064d` HP 0 퇴장 → `0x450661` 트리거 → 남은 유닛 세기)를 건너뛴다(`0x45063a`). 편도 가리지 않아(`0x450337`
+      // 은 맵 위인지만 본다) 적·우군을 살펴보고 닫을 때도 같다.
+      await checkAfterUnit(slot);
     },
     get ended() {
       return ended();

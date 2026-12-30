@@ -222,7 +222,7 @@ interface BattleHitArea {
  *   ↔ attack(공격 범위, 클릭한 칸에 적이 있으면 즉시 실행)
  *   ↔ tactic-pick(책략 목록) → tactic-target(사정 범위 표시, 클릭하면 바로 시전)
  *   ↔ item-pick(주머니 목록) → item-target(아군 범위, 클릭하면 바로 사용)
- * → busy(실행·연출 중, 페이즈 루프가 markActionDone + unitActionDone 처리).
+ * → busy(실행·연출 중, 페이즈 루프가 markActionDone + unitActionDone 처리. 행동 없이 놓으면 unitDeselected 만 처리).
  */
 interface PlayerPhaseUi {
   mode: 'idle' | 'terrain' | 'inspect' | 'selected' | 'moving' | 'menu' | 'attack' | 'tactic-pick' | 'tactic-target' | 'item-pick' | 'item-target' | 'busy';
@@ -232,6 +232,8 @@ interface PlayerPhaseUi {
   origin: { x: number; y: number; dir: Direction; moveDone: boolean } | null;
   /** "대기"를 고른 유닛(페이즈 루프가 markActionDone + unitActionDone 처리). */
   pendingWait: number | null;
+  /** 행동 없이 놓은 유닛(취소·살펴보기 끝). 페이즈 루프가 unitDeselected(트리거 한 번)를 처리한 뒤 다시 입력을 받는다. */
+  pendingDeselect: number | null;
   endRequested: boolean;
   /** 「불러오기」에서 고른 슬롯. 입력 대기를 LoadGameSignal 로 끝낸다. */
   loadSlot: number | null;
@@ -3535,6 +3537,7 @@ export class PixiRenderer implements SceneRenderer {
       // `0x43f648`: 범위만 먼저 보이고 다음 클릭을 기다린다. 그 클릭은 어느 칸이든 문구를 띄우고 범위를 걷는 데 쓰인다(finishInspect).
       this.showUnitInfoAndRange(u);
       this.inspectMessage = refuse;
+      this.inspectSlot = u.slot;
       ui.mode = 'inspect';
       this.updateBattleHud();
       return;
@@ -3562,6 +3565,8 @@ export class PixiRenderer implements SceneRenderer {
 
   /** trySelectBattleUnit 이 범위를 보인 유닛의 문구(ui.mode = 'inspect' 동안). */
   private inspectMessage = '';
+  /** 그 유닛의 슬롯. */
+  private inspectSlot = 0;
 
   /**
    * 조작할 수 없는 유닛의 범위를 보인 뒤의 다음 클릭(`0x43f911` 표의 갈래 0·1·5·6): 왼쪽이면 SE02 + 띠 문구(범위는 그대로 보인다),
@@ -3574,7 +3579,17 @@ export class PixiRenderer implements SceneRenderer {
     this.playSe(show ? 2 : 1, 1);
     if (show) await this.showStripBanner(this.inspectMessage);
     if (this.bp !== ui) return;
+    this.releaseBattleUnit(this.inspectSlot);
+  }
+
+  /** 행동 없이 유닛을 놓는다: 선택을 풀고, 페이즈 루프가 트리거를 한 번 볼 때까지 입력을 막는다(`0x4504b7` → `0x45d5f7`). */
+  private releaseBattleUnit(slot: number): void {
+    const ui = this.bp;
+    if (!ui) return;
     this.deselectBattleUnit();
+    ui.mode = 'busy';
+    ui.pendingDeselect = slot;
+    this.updateBattleHud();
   }
 
   private deselectBattleUnit(): void {
@@ -4177,8 +4192,8 @@ export class PixiRenderer implements SceneRenderer {
       ui.origin = null;
       ui.mode = 'idle';
       this.trySelectBattleUnit(u.x, u.y);
-    } else if (ui.mode === 'selected') {
-      this.deselectBattleUnit();
+    } else if (ui.mode === 'selected' && ui.slot !== null) {
+      this.releaseBattleUnit(ui.slot);
     } else if (ui.mode === 'inspect') {
       void this.finishInspect(false);
     } else if (ui.mode === 'idle' && this.battleInfoPanelSlot !== null) {
@@ -4208,7 +4223,7 @@ export class PixiRenderer implements SceneRenderer {
   /**
    * 아군(플레이어) 페이즈: 배너 → 입력 대기 루프. 루프는 50ms 마다 controls.ended(동기 getter, 디버그 즉시 승패가
    * 비동기로 켤 수 있다)·"대기" 요청·"턴 종료" 요청을 확인한다. 대기 요청이면 markActionDone 후 unitActionDone 을
-   * 기다린다(던지는 신호는 잡지 않는다). 조작할 유닛이 다 끝나면 페이즈를 저절로 끝낸다.
+   * 기다린다(던지는 신호는 잡지 않는다). 행동 없이 놓은 유닛이면 unitDeselected 만 기다린다. 조작할 유닛이 다 끝나면 페이즈를 저절로 끝낸다.
    */
   async runBattlePlayerPhase(session: BattleSession, controls: BattlePhaseControls): Promise<void> {
     this.battleControls = controls;
@@ -4219,7 +4234,7 @@ export class PixiRenderer implements SceneRenderer {
     }
     if (!this.battleViewVisible) this.showBattleView(); // SCENE_SETUP 모드 3 없이 시작한 전투(대체 경로)
     const token = (this.battlePhaseToken += 1);
-    const ui: PlayerPhaseUi = { mode: 'busy', slot: null, range: null, origin: null, pendingWait: null, endRequested: false, loadSlot: null, tacticId: null, itemId: null, actionCells: null };
+    const ui: PlayerPhaseUi = { mode: 'busy', slot: null, range: null, origin: null, pendingWait: null, pendingDeselect: null, endRequested: false, loadSlot: null, tacticId: null, itemId: null, actionCells: null };
     this.bp = ui;
     try {
       // 턴 배너는 executor.runBattleSection 이 트리거 검사 전에 battleTurnBanner 로 띄운다(D13).
@@ -4252,6 +4267,15 @@ export class PixiRenderer implements SceneRenderer {
           // `0x431c4c(1, …)`)를 띄우고 그 답을 루프 종료 여부로 쓴다. 바로 끝내지 않는다 — 아니오면 아군 차례가 이어진다.
           // 환경설정(KANKYOU)에 이를 바꾸는 항목은 없다. 예전에는 확인 없이 바로 끝냈다.
           if (session.remainingCommandableAllies().length === 0) this.openBattleConfirm();
+          continue;
+        }
+        if (ui.pendingDeselect !== null) {
+          const slot = ui.pendingDeselect;
+          ui.pendingDeselect = null;
+          await controls.unitDeselected(slot);
+          if (controls.ended) break;
+          ui.mode = 'idle';
+          this.updateBattleHud();
           continue;
         }
         if (ui.loadSlot !== null) {
