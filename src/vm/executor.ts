@@ -16,6 +16,7 @@ import { resumeTown } from './townSnapshot.js';
 import { presentBattleItemGet } from './itemGetFx.js';
 import { storeItem } from './storeItem.js';
 import { itemGetCaption } from './josa.js';
+import { rememberHandledUnit } from './unitRefs.js';
 import { execUnitPresenceOp, withdrawTurnLimitWithFx, withdrawZeroHpWithFx } from './unitPresence.js';
 import { resolvePersonMoveTarget } from './personMove.js';
 import { scriptMoveUnit } from '../battle/scriptMove.js';
@@ -738,9 +739,12 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
   const check = async (): Promise<void> => {
     if (!ended()) await checkBattleTriggers(triggers, ctx, ended);
   };
-  /** `0x45d5f7(유닛)`: 그 유닛이 맵 위면 트리거를 한 번 본다. */
+  /** 그 유닛을 0x400~0x402 가 가리킬 유닛으로 적고(`0x4504a9`·`0x43ce6d`), `0x45d5f7(유닛)`: 맵 위면 트리거를 한 번 본다. */
   const checkAfterUnit = async (slot: number): Promise<void> => {
-    if (session.units[slot]?.status === UnitStatus.OnMap) await check();
+    const u = session.units[slot];
+    if (!u) return;
+    rememberHandledUnit(session, u.personId);
+    if (u.status === UnitStatus.OnMap) await check();
   };
   const controls: BattlePhaseControls = {
     async unitActionDone(actorSlot?: number) {

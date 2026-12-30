@@ -3,7 +3,6 @@ import type { Arg, Instruction } from '../data/eex.js';
 import { BattleResult } from '../battle/session.js';
 import type { SceneRenderer } from '../scene/renderer.js';
 import { GameState } from './state.js';
-import { rememberMatchedUnit } from './unitRefs.js';
 
 function tagVal(a: Arg): number {
   if (Array.isArray(a) && a.length === 2 && typeof a[0] === 'number') return a[1] as number;
@@ -160,11 +159,7 @@ export async function evalCond(instr: Instruction, state: GameState, renderer: S
       const b = state.battle;
       if (b === null) return false;
       const u = b.unitAt(tagVal(args[1]!), tagVal(args[2]!));
-      const ref = tagVal(args[0]!);
-      const ok = u !== null && u.hp > 0 && b.matchesRef(u, ref);
-      // 특수값으로 맞춘 유닛을 기억해 둔다(ITEM_GET 받는 사람 0x400~0x402 → `0x45800b`, vm/unitRefs.ts) [추정].
-      if (ok && ref >= 0x400 && ref <= 0x402) rememberMatchedUnit(b, u.personId);
-      return ok;
+      return u !== null && u.hp > 0 && b.matchesRef(u, tagVal(args[0]!));
     }
     case 0x26: {
       // COND_UNIT_IN_AREA(유닛, x1, y1, x2, y2): 지정과 맞는 맵 위 유닛이 사각형(양 끝 포함) 안에 있는가(0x45d49e).
