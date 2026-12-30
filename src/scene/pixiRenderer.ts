@@ -3391,7 +3391,7 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
       // 빈 칸 오른쪽 단추 = 「전부대의 명령을 종료하겠습니까?」(`0x450561` 유닛 없음 → 이벤트 6 → `0x4505b6`).
-      if (cell0 && !u0 && this.bp?.mode === 'idle' && this.battleInfoPanelSlot === null && !this.battleConfirm.visible) {
+      if (cell0 && !u0 && this.bp?.mode === 'idle' && !this.battleConfirm.visible) {
         this.onBattleTurnEnd();
         return;
       }
@@ -4207,10 +4207,6 @@ export class PixiRenderer implements SceneRenderer {
       this.releaseBattleUnit(ui.slot);
     } else if (ui.mode === 'inspect') {
       void this.finishInspect(false);
-    } else if (ui.mode === 'idle' && this.battleInfoPanelSlot !== null) {
-      // 다른 편 유닛을 살펴보던 정보 창을 Esc/우클릭으로 닫는다.
-      this.hideUnitInfoPanel();
-      this.battleRangeGfx.clear();
     }
   }
 
@@ -4272,6 +4268,7 @@ export class PixiRenderer implements SceneRenderer {
           ui.slot = null;
           ui.range = null;
           ui.origin = null;
+          this.hideUnitInfoPanel(); // 유닛을 고를 때 이미 닫혀(`0x43ff32`) 행동 뒤에는 남지 않는다(`0x4504bc`)
           this.updateBattleHud();
           // 행동 뒤마다 원작(`0x450677~0x450727`)은 슬롯 0~34 중 「행동 안 함(+0xd & 2 = 0)·혼란 아님(+0x1e & 8 = 0)·맵 위·
           // 사람 조작(AI 7)」 유닛을 세어 0 이면 턴 종료와 같은 확인 상자 「전부대의 명령을 종료하겠습니까?」(문자열 `0x498950`,
