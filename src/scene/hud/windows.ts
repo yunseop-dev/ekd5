@@ -246,8 +246,8 @@ export function openTreasureWindow(host: WindowHost): Promise<void> {
       top = Math.max(0, Math.min(rows - VIS, top + d));
       draw();
     };
-    button(b, sx, 2, 16, 16, '▲', () => scroll(-1));
-    button(b, sx, 2 + CH * VIS - 16, 16, 16, '▼', () => scroll(1));
+    button(b, sx, 2, 16, 16, '▲', () => scroll(-1), undefined, true);
+    button(b, sx, 2 + CH * VIS - 16, 16, 16, '▼', () => scroll(1), undefined, true);
     b.eventMode = 'static';
     b.on('wheel', (e: FederatedWheelEvent) => scroll(e.deltaY > 0 ? 1 : -1));
     b.addChild(label(`지금까지 발견한 보물: ${ids.filter((id) => found.has(id)).length} / ${ids.length}`, 8, CH * VIS + 12));

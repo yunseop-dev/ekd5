@@ -1831,7 +1831,7 @@ export class PixiRenderer implements SceneRenderer {
     c.cursor = 'pointer';
     c.on('pointerdown', (e) => {
       e.stopPropagation();
-      this.onTownButtonClick(spec.key);
+      if (e.button !== 2) this.onTownButtonClick(spec.key);
     });
     return c;
   }
@@ -1871,6 +1871,7 @@ export class PixiRenderer implements SceneRenderer {
     // 「처음 한 번」 표시(TownOrderFlags)만 소비돼 다음 클릭에도 대사가 안 나왔다(R_02 플레이, 재현: 대화 중 구입 클릭).
     // 원작은 대사창이 클릭을 기다리는 동안 버튼판을 누를 수 없다 [추정: 대사 대기 루프가 입력을 가져간다, 미확인].
     if (this.talkBusy || this.modalDepth > 0) return;
+    this.playSe(0, 1); // 대화상자 297 의 BS_BITMAP 누름 단추도 같은 길로 SE00(`0x41bc35` → `0x473da7`), 막힌 동안은 조용하다(`0x41c5b6`)
     if (key === 'sortie') {
       void this.openSortieDialog();
       return;
@@ -3375,6 +3376,8 @@ export class PixiRenderer implements SceneRenderer {
       return;
     }
     if (e.button === 2) {
+      // 턴 종료 확인(대화상자 340)은 상자 안팎 모두 오른쪽 단추에 반응하지 않는다(vtable `0x490528` +4 = 빈 함수 `0x41e970`, 주인 창은 꺼져 있다).
+      if (this.battleConfirm.visible) return;
       // 유닛 위 오른쪽 클릭 = 「장수 정보」 대화상자(D22, 영상 711s). 그 밖은 한 단계 취소.
       const g0 = this.battleGrid();
       const cell0 = g0 ? stageToCell(p.x, p.y, this.battleScroll, g0.w, g0.h) : null;
@@ -3391,7 +3394,7 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
       // 빈 칸 오른쪽 단추 = 「전부대의 명령을 종료하겠습니까?」(`0x450561` 유닛 없음 → 이벤트 6 → `0x4505b6`).
-      if (cell0 && !u0 && this.bp?.mode === 'idle' && !this.battleConfirm.visible) {
+      if (cell0 && !u0 && this.bp?.mode === 'idle') {
         this.onBattleTurnEnd();
         return;
       }
@@ -3399,7 +3402,7 @@ export class PixiRenderer implements SceneRenderer {
       // 대상 고르기(창이 숨은 상태)를 그만둘 때(`0x45731d` → `0x4576be`~`0x4576c7`)와 이동할 칸 고르기를 그만둘 때(`0x43f7be` →
       // `0x43f9dd`~`0x43f9e6`)도 SE01.
       const picking = this.bp?.mode === 'selected' || TARGET_MODES.has(this.bp?.mode ?? '');
-      if ((this.battleMenu.visible || picking) && !this.battleConfirm.visible) this.playSe(1, 1);
+      if (this.battleMenu.visible || picking) this.playSe(1, 1);
       this.battleCancel();
       return;
     }
@@ -4177,7 +4180,7 @@ export class PixiRenderer implements SceneRenderer {
     this.battleCancel();
   }
 
-  /** 우클릭/Esc: 한 단계 뒤로(공격 범위 → 메뉴 → 이동 전 자리 → 선택 해제, 확인 창 닫기). */
+  /** 우클릭/Esc: 한 단계 뒤로(공격 범위 → 메뉴 → 이동 전 자리 → 선택 해제). 확인 창은 Esc 로만 닫힌다. */
   private battleCancel(): void {
     const ui = this.bp;
     const s = this.battleSession;

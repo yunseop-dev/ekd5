@@ -218,8 +218,9 @@ describe('아군 선택(`0x43f772` → `0x4559bc`)', () => {
 
 describe('오른쪽 단추 취소 소리', () => {
   /** 유닛 위(onUnit)나 빈 칸에서 오른쪽 단추를 누른다. */
-  const press = (mode: string, onUnit = false): Any => {
+  const press = (mode: string, onUnit = false, confirm = false): Any => {
     const r = fake(mode);
+    r.battleConfirm.visible = confirm;
     const u = { slot: 0 };
     Object.assign(r, { battleViewVisible: true, modalDepth: 0, closeTerrain: null, battleInfoPanelSlot: null, battleScroll: { x: 0, y: 0 } });
     r.battleViewSession = { unitAt: () => (onUnit ? u : null) };
@@ -241,6 +242,13 @@ describe('오른쪽 단추 취소 소리', () => {
         expect(r.battleCancel, mode).toHaveBeenCalledTimes(1);
         expect(r.openGeneralInfoFor, mode).not.toHaveBeenCalled();
       }
+    }
+  });
+
+  it('턴 종료 확인 상자(340)가 떠 있으면 유닛 위든 빈 칸이든 아무 일도 없다(`0x41e970`)', () => {
+    for (const onUnit of [false, true]) {
+      const r = press('idle', onUnit, true);
+      for (const f of [r.playSe, r.battleCancel, r.onBattleTurnEnd, r.openGeneralInfoFor]) expect(f).not.toHaveBeenCalled();
     }
   });
 

@@ -5,7 +5,7 @@ import { attackCells } from '../battle/attackRange.js';
 import type { Tactic } from '../data/master.js';
 import { HIT_COLORS, hitAreaFromImage, hitAreaPixels, hitAreaRuns, type HitColor } from './battleUi/generalInfoModel.js';
 import { tacticEffectName } from './battleUi/menus.js';
-import { C, dx, dy, groupBox, infoOkButton, label, makeInfoWindow, sunken, wrapByWidth } from './town/winKit.js';
+import { C, button, dx, dy, groupBox, label, makeInfoWindow, sunken, wrapByWidth } from './town/winKit.js';
 
 /** 책략 설명 = IMSG 150 + 책략 번호, 번호 < 68 일 때만(`0x40c372`). */
 export const TACTIC_DESCRIPTION_BASE = 0x96;
@@ -104,6 +104,6 @@ export function openTacticInfo(host: TacticInfoHost, d: TacticInfoData | null): 
     };
     area('가능 범위', 4, 'HITAREA.E5', d.rangeImage, hitAreaPixels(attackCells(d.rangePattern, 3, 3, 7, 7)));
     area('영향 범위', 68, 'EFFAREA.E5', d.effectImage, null);
-    infoOkButton(win, dx(126), dy(131), dx(45), dy(13), close);
+    button(win.body, dx(126), dy(131), dx(45), dy(13), '확인', close);
   });
 }
