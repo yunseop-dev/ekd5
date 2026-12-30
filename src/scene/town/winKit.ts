@@ -564,6 +564,8 @@ export function listView<T>(
     compare?: (column: number, a: T, b: T) => number;
     /** 처음 정렬 상태(넘긴 줄이 이미 그 열로 정렬돼 있을 때). 없으면 0번 열. */
     initialSort?: SortedColumn;
+    /** 머리를 눌러 정렬한 뒤의 줄 순서와 정렬 상태. */
+    onSort?: (rows: T[], sorted: SortedColumn) => void;
     striped?: boolean;
   } = {},
 ): ListView<T> {
@@ -632,6 +634,7 @@ export function listView<T>(
     sorted = r.sorted;
     sel = picked ? rows.indexOf(picked) : -1;
     render();
+    handlers.onSort?.(rows.map((row) => row.data), sorted);
   };
   /** 다시 채운 줄도 지금 정렬대로 놓는다. */
   const inOrder = (next: ListRow<T>[]): ListRow<T>[] => {
