@@ -3238,14 +3238,21 @@ export class PixiRenderer implements SceneRenderer {
     this.rebuildBattleHits();
   }
 
-  /** 클릭 영역 목록을 지금 보이는 메뉴·창·버튼으로 다시 만든다(앞에 있는 것부터). */
+  /**
+   * 클릭 영역 목록을 지금 보이는 메뉴·창·버튼으로 다시 만든다(앞에 있는 것부터).
+   * 왼쪽 단추로 누르면 SE00: 눌린 단추를 그릴 때(`0x473a93` BM_GETSTATE → `0x473da7`), 고를 수 있는 목록 줄(`0x468337`·`0x469ed1` →
+   * `0x467374`), 정렬되는 머리 칸(`0x465892`). 키(Enter·Esc)는 단추를 누른
+   * 모양으로 만들지 않아 소리가 없다 [추정: Win32 표준 동작].
+   */
   private rebuildBattleHits(): void {
     const hits: BattleHitArea[] = [];
     if (this.battleConfirm.visible) {
       const ox = this.battleConfirm.x;
       const oy = this.battleConfirm.y;
       for (const b of this.confirmButtons) hits.push({ x: ox + b.x, y: oy + b.y, w: b.w, h: b.h, onClick: () => {
-        if (this.battleConfirmAccepts()) this.onBattleConfirm(b.yes);
+        if (!this.battleConfirmAccepts()) return;
+        this.playSe(0, 1);
+        this.onBattleConfirm(b.yes);
       } });
       // 확인 창이 떠 있는 동안 다른 곳은 누르지 못한다.
       hits.push({ x: 0, y: 0, w: CANVAS_W, h: CANVAS_H, onClick: () => undefined });
@@ -3264,7 +3271,10 @@ export class PixiRenderer implements SceneRenderer {
           y,
           w,
           h: (child as MenuChild).menuH ?? 26,
-          onClick: onClick ?? ((p) => {
+          onClick: onClick ? () => {
+            this.playSe(0, 1);
+            onClick();
+          } : ((p) => {
             const drag = p && onPress!(p.y - y);
             this.battleTableDrag = drag ? (yy) => drag(yy - y) : null;
             this.refreshBattleTable();
@@ -3369,7 +3379,8 @@ export class PixiRenderer implements SceneRenderer {
       const g0 = this.battleGrid();
       const cell0 = g0 ? stageToCell(p.x, p.y, this.battleScroll, g0.w, g0.h) : null;
       const u0 = cell0 && this.battleViewSession ? this.battleViewSession.unitAt(cell0.x, cell0.y) : null;
-      if (u0 && this.bp && (this.bp.mode === 'idle' || this.bp.mode === 'selected')) {
+      // 부대를 고르기 전(`0x450561`)에만 연다 — 이동할 칸을 고르는 동안의 오른쪽 단추는 유닛 위에서도 취소다(`0x456478`~`0x45649b`).
+      if (u0 && this.bp?.mode === 'idle') {
         void this.openGeneralInfoFor(u0.slot);
         return;
       }
@@ -3380,13 +3391,14 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
       // 빈 칸 오른쪽 단추 = 「전부대의 명령을 종료하겠습니까?」(`0x450561` 유닛 없음 → 이벤트 6 → `0x4505b6`).
-      if (cell0 && !u0 && this.bp?.mode === 'idle' && this.battleInfoPanelSlot === null && !this.battleConfirm.visible) {
+      if (cell0 && !u0 && this.bp?.mode === 'idle' && !this.battleConfirm.visible) {
         this.onBattleTurnEnd();
         return;
       }
       // 제목 없는 창(행동 메뉴 279·목록 282/242)의 오른쪽 단추 취소는 SE01(`0x470931` → `0x46f29c`). 공격·책략·도구의
-      // 대상 고르기(창이 숨은 상태)를 그만둘 때도 SE01(`0x45731d` → `0x4576be`~`0x4576c7`).
-      const picking = TARGET_MODES.has(this.bp?.mode ?? '');
+      // 대상 고르기(창이 숨은 상태)를 그만둘 때(`0x45731d` → `0x4576be`~`0x4576c7`)와 이동할 칸 고르기를 그만둘 때(`0x43f7be` →
+      // `0x43f9dd`~`0x43f9e6`)도 SE01.
+      const picking = this.bp?.mode === 'selected' || TARGET_MODES.has(this.bp?.mode ?? '');
       if ((this.battleMenu.visible || picking) && !this.battleConfirm.visible) this.playSe(1, 1);
       this.battleCancel();
       return;
@@ -3428,7 +3440,8 @@ export class PixiRenderer implements SceneRenderer {
         return;
       }
       if (cell.x === u.x && cell.y === u.y) {
-        // 제자리 = 이동하지 않고 행동 메뉴.
+        // 제자리 = 이동하지 않고 행동 메뉴. SE00(`0x43fadb`~`0x43fae4`).
+        this.playSe(0, 1);
         ui.origin = { x: u.x, y: u.y, dir: u.dir, moveDone: u.moveDone };
         this.battleRangeGfx.clear();
         ui.mode = 'menu';
@@ -4194,10 +4207,6 @@ export class PixiRenderer implements SceneRenderer {
       this.releaseBattleUnit(ui.slot);
     } else if (ui.mode === 'inspect') {
       void this.finishInspect(false);
-    } else if (ui.mode === 'idle' && this.battleInfoPanelSlot !== null) {
-      // 다른 편 유닛을 살펴보던 정보 창을 Esc/우클릭으로 닫는다.
-      this.hideUnitInfoPanel();
-      this.battleRangeGfx.clear();
     }
   }
 
@@ -4259,6 +4268,7 @@ export class PixiRenderer implements SceneRenderer {
           ui.slot = null;
           ui.range = null;
           ui.origin = null;
+          this.hideUnitInfoPanel(); // 유닛을 고를 때 이미 닫혀(`0x43ff32`) 행동 뒤에는 남지 않는다(`0x4504bc`)
           this.updateBattleHud();
           // 행동 뒤마다 원작(`0x450677~0x450727`)은 슬롯 0~34 중 「행동 안 함(+0xd & 2 = 0)·혼란 아님(+0x1e & 8 = 0)·맵 위·
           // 사람 조작(AI 7)」 유닛을 세어 0 이면 턴 종료와 같은 확인 상자 「전부대의 명령을 종료하겠습니까?」(문자열 `0x498950`,
@@ -4351,6 +4361,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 「장수 정보」 대화상자(166). 앞/다음 장수로 = 같은 편(아군·우군 함께) 맵 위 부대를 장수 번호 순으로(`0x47ba13`). */
   async openGeneralInfoFor(slot: number): Promise<void> {
     if (!this.battleViewSession?.units[slot] || this.modalDepth > 0) return;
+    this.playSe(0, 1); // 창이 안 떠 있을 때 SE00(`0x47b942`~`0x47b955`)
     this.hideUnitPopup();
     this.openModal();
     this.generalInfoOpen = true;
