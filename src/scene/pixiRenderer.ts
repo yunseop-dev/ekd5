@@ -1974,6 +1974,7 @@ export class PixiRenderer implements SceneRenderer {
       },
       sortieArt: (i) => this.hudAssets.sortieArt(i),
       commandIcon: (i) => this.hudAssets.commandIcon(i),
+      personInfo: (id, order) => this.openPartyInfo(id, order),
       dialogArt: () => ({ skin: this.dialogSkin, pal: this.windowPalette() }),
     };
   }
@@ -4451,12 +4452,28 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 장수 일람의 줄 → 장수 정보(`0x47cfea`). 전투 밖에서는 조조와 동료를 장수 번호 순으로 넘긴다. */
   private async openGeneralInfoOf(row: GeneralRow): Promise<void> {
+    if (row.slot === undefined) return this.openPartyInfo(row.id, rosterIds(this.state).sort((a, b) => a - b));
     this.playSe(0, 1); // 장수 일람의 줄(`0x47cfea` → `0x47b99b`): 장수 정보 창이 안 떠 있을 때 SE00(`0x47b955`)
-    if (row.slot !== undefined) return this.showGeneralInfo(row.slot);
-    const order = rosterIds(this.state).sort((a, b) => a - b);
+    return this.showGeneralInfo(row.slot);
+  }
+
+  private partyInfoOpen = false;
+  /** 전투 밖의 장수 정보(장수 일람의 줄, 출진 창의 오른쪽 단추). order = 앞/다음 장수 차례. */
+  private async openPartyInfo(personId: number, order: number[]): Promise<void> {
+    if (this.partyInfoOpen) return; // 그림을 읽는 사이의 두 번째 누름
+    this.partyInfoOpen = true;
+    try {
+      this.playSe(0, 1); // `0x47b955`
+      await this.showPartyInfo(personId, order);
+    } finally {
+      this.partyInfoOpen = false;
+    }
+  }
+
+  private async showPartyInfo(personId: number, order: number[]): Promise<void> {
     const tex = new Map(await Promise.all(order.map(async (id) => [id, await this.townUnitTexture(id)] as const)));
     await this.battleArt.loadIcons(); // 책략 탭의 책략 정보 창 그림(전투 밖에서도)
-    await openGeneralInfo({ ...this.generalInfoHost(), unitTexture: (id) => tex.get(id) ?? null }, (id) => partyInfoData(this.state, id), order, row.id);
+    await openGeneralInfo({ ...this.generalInfoHost(), unitTexture: (id) => tex.get(id) ?? null }, (id) => partyInfoData(this.state, id), order, personId);
   }
 
   private generalInfoOpen = false;

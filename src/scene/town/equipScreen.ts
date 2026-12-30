@@ -3,7 +3,7 @@
 // 앞의 장수로/다음 장수로. 아래 종료.
 // 콤보 줄은 「조조　　군웅」처럼 이름 + 병과(영상 2409s, D36) [확인].
 // 목록 줄에 마우스를 올리면 미리보기(`0x46a3bb`), 한 번 누르면 그 장수에게 장비(`0x46dcfb`, 원래 장비는 창고로), 오른쪽 단추 = 아이템 정보.
-// 장비할 수 없는 줄은 눌러도 아무 일도 없다. 오른쪽 장비 칸을 누르면 해제(창고로).
+// 장비할 수 없는 줄은 눌러도 아무 일도 없다. 오른쪽 장비 칸을 누르면 해제(창고로), 오른쪽 단추 = 아이템 정보.
 import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
 import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
 import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
@@ -83,7 +83,12 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
         hit.cursor = 'pointer';
         hit.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
-          if (e.button === 2) return; // 오른쪽 단추는 해제가 아니라 아이템 정보다(`0x46c88b`, 아직 없음)
+          if (e.button === 2) {
+            // 오른쪽 단추 = 낀 아이템의 정보, 빈 칸은 조용하다(`0x46c88b`).
+            const it = sheet[slot];
+            if (it) void openItemInfo(host, itemInfoData(state.items, state.classes, state.imsg, it.itemId, it.level, it.exp));
+            return;
+          }
           const r = unequipItem(state, pid, slot);
           // 풀었으면 SE01(`0x46dfd5`), 창고가 꽉 찼으면 SE00 뒤 알림(`0x46dfb9`), 빈 칸은 조용하다(`0x46df9a`).
           if (r.ok) playDialogSound(1);

@@ -2,7 +2,7 @@
 // 탭·콤보(`0x46a2d8`·`0x46beb8`), 목록 머리(`0x465892`), 장수 일람(`0x47d070`), 툴바(`0x4657b3`).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Container, Text, type FederatedPointerEvent } from 'pixi.js';
+import { Container, type Rectangle, Text, type FederatedPointerEvent } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseMaster } from '../../src/data/master.js';
 import { openGeneralListWindow, openItemListWindow } from '../../src/scene/hud/windows.js';
@@ -13,7 +13,7 @@ import type { TownScreenHost } from '../../src/scene/town/host.js';
 import { openBuyScreen, openForcedSellScreen, openSellScreen } from '../../src/scene/town/shopScreen.js';
 import { nameClassCombo } from '../../src/scene/town/shopWidgets.js';
 import { openSortieScreen } from '../../src/scene/town/sortieScreen.js';
-import { combo, dispatchDialogKey, listView, makeWindow, setDialogSound, tabs } from '../../src/scene/town/winKit.js';
+import { combo, dispatchDialogKey, dx, listView, makeWindow, setDialogSound, tabs } from '../../src/scene/town/winKit.js';
 import { bagCount, grantItem } from '../../src/town/inventory.js';
 import { itemKind } from '../../src/town/items.js';
 import { personSheet } from '../../src/town/personSheet.js';
@@ -56,6 +56,17 @@ const clickRow = (root: Container, row: number): void => {
   const body = all(root).find((c) => c.label === 'list-body')!;
   vi.spyOn(body, 'toLocal').mockReturnValue({ x: 5, y: row * 17 + 5 } as never);
   press(body);
+};
+
+/** 맨 위에 뜬 아이템 정보 창의 아이템 이름(없으면 null). */
+const infoTitle = (stage: Container): string | null => {
+  const texts = all(stage).filter((c): c is Text => c instanceof Text).map((t) => t.text);
+  const at = texts.indexOf('속성:');
+  return at < 0 ? null : texts.slice(0, at).filter((t) => !['Lv', 'Exp', 'MAX', ''].includes(t) && !/^\d+(\/100)?$/.test(t)).at(-1)!;
+};
+const closeInfo = (stage: Container): void => {
+  press(byText(stage, '확인'));
+  se.splice(0);
 };
 
 describe('공용 위젯 소리', () => {
@@ -142,10 +153,10 @@ describe('공용 위젯 소리', () => {
 
 describe('장수 선택', () => {
   const roster: SortieRoster = { candidates: [0, 1, 2, 3], forcedCount: 1, max: 2, skipDialog: false };
-  const open = async () => {
+  const open = async (extra: Partial<TownScreenHost> = {}) => {
     const state = new GameState();
     const stage = new Container();
-    const host = { stage, state, itemIcon: async () => null, faceTexture: () => undefined, unitTexture: async () => null, unitPalette: () => [], paletteColor: () => null } as TownScreenHost;
+    const host = { ...extra, stage, state, itemIcon: async () => null, faceTexture: () => undefined, unitTexture: async () => null, unitPalette: () => [], paletteColor: () => null } as TownScreenHost;
     let result: number[] | null | undefined;
     void openSortieScreen(host, roster).then((v) => (result = v));
     await flush();
@@ -175,6 +186,24 @@ describe('장수 선택', () => {
     press(byText(stage, '결정'));
     await flush();
     expect([take(), result()]).toEqual([[0, 5], [0, 1]]);
+  });
+
+  it('오른쪽 단추: 격자·출진장수 칸의 장수 정보를 후보 차례로 열고, 고른 장수는 그대로다. 빈 칸은 조용하다', async () => {
+    const personInfo = vi.fn(async () => undefined);
+    const { stage, result } = await open({ personInfo });
+    press(cells(stage)[1]!); // 1번을 넣는다
+    take();
+    const grid = cells(stage).length;
+    press(cells(stage)[2]!, 2); // 격자
+    press(cells(stage)[grid - 1]!, 2); // 출진장수 둘째 칸
+    expect(personInfo.mock.calls).toEqual([[2, [0, 1, 2, 3]], [1, [0, 1, 2, 3]]]);
+    expect([take(), cells(stage).length]).toEqual([[], grid]);
+    press(cells(stage)[1]!); // 빼면 출진장수 칸은 하나만 남고, 빈 칸은 듣지 않는다
+    expect(cells(stage).length).toBe(grid - 1);
+    press(cells(stage)[1]!);
+    press(byText(stage, '결정'));
+    await flush();
+    expect(result()).toEqual([0, 1]);
   });
 
   it('「취소」는 단추 SE00 뿐', async () => {
@@ -222,6 +251,23 @@ describe.skipIf(!hasDataDir)('상점·장비·일람(실제 DATA.E5)', () => {
     await flush();
     expect(take()).toEqual([0]);
     expect(bagCount(state, sheet0.tools[0]!)).toBe(1);
+  });
+
+  it('구입 창 장비 칸: 오른쪽 단추 = 아이템 정보, 왼쪽은 조용, 도구상 탭과 빈 칸은 듣지 않는다', async () => {
+    const { state, stage, host } = make();
+    void openBuyScreen(host);
+    await flush();
+    const slots = (): Container[] => all(stage).filter((c) => c.listenerCount('pointertap') && c.children.length === 0 && c.hitArea && c.label !== 'list-body' && Math.round((c.hitArea as Rectangle).width) === dx(79));
+    const sheet = personSheet(state, 0);
+    const worn = [sheet.weapon, sheet.armor, sheet.aux].filter((v) => v !== null);
+    expect(slots().length).toBe(worn.length);
+    press(slots()[0]!);
+    expect([take(), infoTitle(stage)]).toEqual([[], null]);
+    press(slots()[0]!, 2);
+    expect([take(), infoTitle(stage)]).toEqual([[0], state.items[worn[0]!.itemId]!.name]);
+    closeInfo(stage);
+    press(byText(stage, '도구상'));
+    expect(slots()).toEqual([]);
   });
 
   it('구입·장비의 장수 콤보: 펼침·고름 SE00, 「다음」 단추는 SE00 한 번', async () => {
@@ -279,12 +325,16 @@ describe.skipIf(!hasDataDir)('상점·장비·일람(실제 DATA.E5)', () => {
     await flush();
     const weapon = personSheet(state, 0).weapon;
     expect(weapon).toBeTruthy();
+    // 오른쪽 단추 = 낀 아이템의 정보(SE00), 해제하지 않는다. 닫은 뒤에는 그대로 해제된다.
     press(slotOf(0), 2);
-    expect([take(), !!personSheet(state, 0).weapon]).toEqual([[], true]);
+    expect([take(), !!personSheet(state, 0).weapon, infoTitle(stage)]).toEqual([[0], true, state.items[weapon!.itemId]!.name]);
+    closeInfo(stage);
+    expect(infoTitle(stage)).toBeNull();
     press(slotOf(0));
     expect([take(), !!personSheet(state, 0).weapon]).toEqual([[1], false]);
     press(slotOf(0));
-    expect(take()).toEqual([]);
+    press(slotOf(0), 2); // 빈 칸
+    expect([take(), infoTitle(stage)]).toEqual([[], null]);
     clickRow(stage, 0);
     expect([take(), !!personSheet(state, 0).weapon]).toEqual([[9], true]);
     const filler = state.items.findIndex((it) => it && itemKind(it) === 'weapon');
