@@ -326,6 +326,13 @@ describe('PixiRenderer', () => {
     expect([run(true, 0, false), run(false, 0, false), run(true, 2, false), run(true, 0, true)]).toEqual([[[0, 1]], [], [], []]);
   });
 
+  it('마을에서는 처음 상태(보임)로 남은 빈 전투 메뉴가 툴바 앞 단추를 가리지 않는다', () => {
+    const r = Object.create(proto) as Any;
+    Object.assign(r, { battleMenu: new Container(), battleMenuSize: { w: 83, h: 116 }, battleViewVisible: false, hudWindowOpen: false, playSe: vi.fn(), canvasToStage: () => ({ x: 20, y: 30 }) });
+    r.frame = { hitButton: () => ({ cmd: 104 }), isEnabled: () => true, setPressed: () => undefined };
+    expect([proto['hudPointerDown'].call(r, { button: 0 }), r.pressedCmd]).toEqual([true, 104]);
+  });
+
   it('장수 일람 줄에서 장수 정보를 열 때 SE00', async () => {
     const r = Object.create(proto) as Any;
     Object.assign(r, { playSe: vi.fn(), showGeneralInfo: vi.fn(async () => undefined) });
