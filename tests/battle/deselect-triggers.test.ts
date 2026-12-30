@@ -162,6 +162,29 @@ describe.skipIf(!hasDataDir)('행동 없이 유닛을 놓으면 트리거를 한
     }
   });
 
+  it('행동 메뉴 취소: 옮긴 뒤든 제자리든 자리·방향을 되돌리고 선택이 풀리며 트리거를 한 번 본다(`0x4402d9`~`0x440364`)', async () => {
+    for (const moved of [true, false]) {
+      const b = setup();
+      const { fired } = await play(b, [hpTrigger(b.mate.personId, [])], async (r, n) => {
+        const before = { x: b.sou.x, y: b.sou.y, dir: b.sou.dir, moveDone: false, actionDone: false };
+        select(r, b.sou);
+        r.bp.origin = { x: b.sou.x, y: b.sou.y, dir: b.sou.dir, moveDone: b.sou.moveDone };
+        if (moved) Object.assign(b.sou, { x: b.sou.x - 1, dir: 3, moveDone: true });
+        r.bp.mode = 'menu';
+        b.mate.hp = 40;
+        r.battleCancel();
+        expect(b.sou).toMatchObject(before);
+        expect(r.bp).toMatchObject({ mode: 'busy', slot: null, range: null, origin: null });
+        await idle(r);
+        expect(n()).toBe(1);
+        expect(r.bp).toMatchObject({ mode: 'idle', slot: null });
+        select(r, b.sou); // 같은 유닛을 다시 고를 수 있다
+        expect(r.bp).toMatchObject({ mode: 'selected', slot: b.sou.slot });
+      });
+      expect(fired, String(moved)).toBe(1);
+    }
+  });
+
   it('턴 종료 단추는 보지 않는다', async () => {
     const b = setup();
     const { fired } = await play(b, [hpTrigger(b.mate.personId, [])], async (r) => {

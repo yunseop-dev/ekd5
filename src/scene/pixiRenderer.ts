@@ -4182,16 +4182,14 @@ export class PixiRenderer implements SceneRenderer {
     } else if (ui.mode === 'attack' || ui.mode === 'tactic-pick' || ui.mode === 'item-pick') {
       this.backToBattleMenu();
     } else if (ui.mode === 'menu' && ui.slot !== null && ui.origin) {
-      // 이동 취소: 원래 자리·방향으로 되돌리고 다시 이동할 칸을 고르게 한다.
+      // 행동 메뉴 취소(`0x4402d9`~`0x440364`): 제자리에서 연 메뉴든 이동한 뒤든 같은 길로 원래 자리·방향으로 되돌리고 0 을 돌려준다.
+      // 선택도 풀려(`0x4504bc`) 부대 고르기로 돌아간다 — 이동할 칸 고르기로 되돌아가지 않는다.
       const u = s.units[ui.slot]!;
       u.x = ui.origin.x;
       u.y = ui.origin.y;
       u.dir = ui.origin.dir;
       u.moveDone = ui.origin.moveDone;
-      this.closeBattleMenu();
-      ui.origin = null;
-      ui.mode = 'idle';
-      this.trySelectBattleUnit(u.x, u.y);
+      this.releaseBattleUnit(u.slot);
     } else if (ui.mode === 'selected' && ui.slot !== null) {
       this.releaseBattleUnit(ui.slot);
     } else if (ui.mode === 'inspect') {
