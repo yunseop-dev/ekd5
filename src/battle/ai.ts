@@ -660,7 +660,8 @@ function planByMode(session: BattleSession, unit: BattleUnit): AiPlan {
   const unitSlot = unit.slot;
 
   const enemies = enemiesOf(session, unit);
-  if (enemies.length === 0 || !session.grid) return WAIT_PLAN;
+  // 맵 위에 적이 없어도 멈추지 않는다: `0x43ceef`~`0x43d447` 에 그런 검사가 없어 목표 칸으로 가고 회복 책략도 쓴다.
+  if (!session.grid) return WAIT_PLAN;
   const mode = unit.aiMode;
   const ctx: AiCtx = {
     session,

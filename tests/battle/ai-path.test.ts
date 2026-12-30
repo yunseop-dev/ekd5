@@ -65,6 +65,29 @@ describe('목표 좌표 추적(스크립트 4 → 내부 0)은 벽을 돌아가�
     expect(plan.moveTo).toEqual({ x: 8, y: 5 });
   });
 
+  it('맵 위에 적이 하나도 없어도 목표로 간다(`0x43ceef`~`0x43d447` 에 적 수 검사가 없다)', () => {
+    for (const mode of [4, 6]) {
+      const s = wallSession(mode);
+      s.units[0]!.status = 1;
+      const enemy = s.unitOfPerson(1)!;
+      enemy.aiTargetPerson = 0xffff;
+      enemy.aiTargetX = 4;
+      enemy.aiTargetY = 10;
+      expect(planAiAction(s, enemy.slot, RNG)).toEqual({ moveTo: { x: 8, y: 5 }, action: 'wait', targetSlot: null });
+    }
+  });
+
+  // S_17 식량대3: 목표 (12,21) 은 10 점, 그 너머 성 칸(지형 18) (11,21) 은 9 + 8 = 17 점이라 (13,21) 에서 목표를 지나쳐 선다. EXE 도 같다.
+  it('목표 바로 옆에 성·요새·마을 칸(지형 18~22, +8)이 있으면 목표가 아니라 그 칸에 선다(`0x43c5af`)', () => {
+    const s = wallSession(6, (t, w) => (t[5 * w + 5] = CASTLE));
+    const enemy = s.unitOfPerson(1)!;
+    enemy.aiTargetPerson = 0xffff;
+    enemy.aiTargetX = 6;
+    enemy.aiTargetY = 5;
+    enemy.x = 7;
+    expect(planAiAction(s, enemy.slot, RNG).moveTo).toEqual({ x: 5, y: 5 });
+  });
+
   it('공격 안 하는 추적(스크립트 6 → 내부 4)도 같은 경로를 따른다', () => {
     const s = wallSession(6);
     const enemy = s.unitOfPerson(1)!;
