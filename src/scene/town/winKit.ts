@@ -182,7 +182,7 @@ export function cancelTopInfoWindow(): boolean {
  * 제목 없는 정보 창(167·285, `0x470931`): 열 때 SE00, 창 안팎(게임 화면) 오른쪽 단추 = 취소 + SE01, 바탕을 왼쪽 단추로 끌면 창이 움직인다.
  * 창 밖 오른쪽 단추: 원작은 소유자 창을 다시 켜 두고(`0x470a94`) 소유자 필터(`0x4704da`)가 0x205 를 받으면 정보 창에
  * WM_COMMAND(2,0)(`0x47059a`)를 보낸다. 소리는 `0x46f3a6`. 뒤의 목록은 남는다.
- * 「확인」 왼쪽 단추·Esc·Enter 는 소리 없이 닫힌다(「확인」 위 오른쪽 단추는 infoOkButton).
+ * Esc·Enter 는 소리 없이 닫힌다.
  */
 export function makeInfoWindow(stage: Container, wDlu: number, hDlu: number, close: () => void): Win {
   const at = infoWindowPosition(dialogPointer, dx(wDlu) + 6, dy(hDlu) + 6);
@@ -218,21 +218,6 @@ export function makeInfoWindow(stage: Container, wDlu: number, hDlu: number, clo
   });
   infoWindows = [...infoWindows.filter((w) => !w.root.destroyed), { root: win.root, cancel }];
   return win;
-}
-
-/**
- * 정보 창의 「확인」 단추. 그 위의 오른쪽 단추는 닫으며 SE01 을 낸다 [추정: Win32 표준 동작]. 공용 button 은 뗌을 삼키고
- * 바로 onClick 을 불러 창이 rightclick 전에 사라지므로, 어느 단추였는지 잡기 단계에서 적어 둔다.
- */
-export function infoOkButton(win: Win, x: number, y: number, w: number, h: number, close: () => void): void {
-  let right = false;
-  const ok = button(win.body, x, y, w, h, '확인', () => {
-    if (right) playDialogSound(1);
-    close();
-  });
-  ok.view.on('pointerupcapture', (e: FederatedPointerEvent) => {
-    right = e.button === 2;
-  });
 }
 
 // ---- 세로 스크롤 막대 ----
@@ -417,6 +402,8 @@ export function openGuard(delayMs: number = DOUBLE_CLICK_MS): () => boolean {
 
 /**
  * 누름 단추(BS_PUSHBUTTON). x,y,w,h 는 px. 이 단추에서 시작한 누름만 실행한다(다른 곳에서 누른 채 끌고 온 뗌은 버린다).
+ * 오른쪽 단추로는 눌리지 않는다. 원작 대화상자가 오른쪽 단추를 보는 곳은 WM_SETCURSOR(vtable +4)뿐이고, 확인 상자(339·340·346)·
+ * 수치 입력(320)·저장·불러오기(337·338)는 그 처리기가 빈 함수(`0x41e970`)라 아무 일도 없다. 167·285 는 창이 닫힌다(makeInfoWindow).
  * accepts(openGuard)를 주면 그것이 참일 때 시작한 누름만 받는다.
  */
 export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void, accepts?: () => boolean): Button {
@@ -438,7 +425,7 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
   view.hitArea = new Rectangle(0, 0, w, h);
   view.on('pointerdown', (e: FederatedPointerEvent) => {
     e.stopPropagation();
-    armed = accepts ? accepts() : true;
+    armed = e.button !== 2 && (accepts ? accepts() : true);
     if (enabled && armed) draw(true);
   });
   view.on('pointerupoutside', () => {

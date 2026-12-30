@@ -148,6 +148,7 @@ function slotListWindow<T>(
     });
     rc.on('pointertap', (e: FederatedPointerEvent) => {
       e.stopPropagation();
+      if (e.button === 2) return; // 줄 위 오른쪽 단추는 빈 함수(`0x46728d` 0x205 → vtable `0x48f6c0` +0x38 `0x4750b0`)
       if (!off) void pick(i);
     });
     rowsLayer.addChild(rc);

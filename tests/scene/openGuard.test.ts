@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Container, type FederatedPointerEvent } from 'pixi.js';
-import { messageBox } from '../../src/scene/saveDialog.js';
+import { messageBox, openSaveDialog } from '../../src/scene/saveDialog.js';
 import { merchantConfirmBox } from '../../src/scene/town/shopWidgets.js';
 import { DOUBLE_CLICK_MS, alertBox, button, confirmBox, openGuard } from '../../src/scene/town/winKit.js';
 
@@ -11,10 +11,10 @@ beforeEach(() => {
 });
 afterEach(() => void vi.restoreAllMocks());
 
-const fire = (c: Container, type: string): void => void c.emit(type as 'pointerdown', { stopPropagation: () => {} } as unknown as FederatedPointerEvent);
-const click = (c: Container): void => {
-  fire(c, 'pointerdown');
-  fire(c, 'pointerup');
+const fire = (c: Container, type: string, button = 0): void => void c.emit(type as 'pointerdown', { button, stopPropagation: () => {} } as unknown as FederatedPointerEvent);
+const click = (c: Container, button = 0): void => {
+  fire(c, 'pointerdown', button);
+  fire(c, 'pointerup', button);
 };
 
 /** 상자 안의 누를 수 있는 단추(그려진 순서). */
@@ -96,6 +96,24 @@ describe('확인·알림 상자', () => {
     click(first);
     expect(stage.children).toHaveLength(0);
     await answer;
+  });
+
+  it.each(boxes)('%s: 단추 위 오른쪽 단추에는 반응하지 않는다(vtable `0x490528`·`0x490338` +4 → `0x41e970`)', (_name, open) => {
+    const stage = new Container();
+    void open(stage);
+    now += DOUBLE_CLICK_MS;
+    for (const b of buttonsOf(stage)) click(b, 2);
+    expect(stage.children).toHaveLength(1);
+  });
+
+  it('저장 창(338)의 줄 위 오른쪽 단추는 확인 상자를 열지 않는다(`0x4750b0`)', () => {
+    const stage = new Container();
+    void openSaveDialog(stage, { canSave: () => true, rows: () => [null], save: () => true }, null);
+    const row = buttonsOf(stage).find((c) => c.label === 'save-row-0')!;
+    fire(row, 'pointertap', 2);
+    expect(stage.children).toHaveLength(1);
+    fire(row, 'pointertap');
+    expect(stage.children).toHaveLength(2);
   });
 
   it('messageBox.choose 는 연 직후에도 답하고, 두 번째 호출은 버린다', async () => {
