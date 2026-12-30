@@ -11,7 +11,9 @@ import { personSheet } from '../../town/personSheet.js';
 import {
   SORTIE_CELL_HIT,
   SORTIE_SLOT_HIT,
+  SORTIE_SORT_BAND,
   SORTIE_SORT_LABELS,
+  SORTIE_SORT_RECTS,
   type SortieRoster,
   type SortieSortState,
   initialSortieOrder,
@@ -23,6 +25,7 @@ import {
   sortieCellAt,
   sortieCellPos,
   sortieCountText,
+  sortieSlotAt,
   sortieSlotCount,
   sortieSlotKind,
   sortieSlotPos,
@@ -51,7 +54,10 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     // 처음 초점 = 취소(236 의 첫 탭 정지 단추이자 기본 단추), IDCANCEL 도 취소(`0x4609d1`).
     const win = makeWindow(host.stage, '장수 선택', 410, 303, 640, 480, { enter: () => done(null), escape: () => done(null) });
     let selected = initialSortieSelection(roster);
+    /** 커서 밑 장수(`[+0x8]`). 격자·아래 패널의 빈 곳이면 null 이고, 두 판 밖으로 나가면 그대로다. */
     let hovered: number | null = roster.candidates[0] ?? null;
+    /** 오른쪽 정보에 보이는 장수. 빈 곳으로 옮겨도 남는다. */
+    let shown: number | null = hovered;
     // 격자 순서: 열 때 레벨→부대속성 순으로 정렬(B11), 단추를 누르면 지금 순서를 그 모드로 다시 정렬(강제 인원 포함) [확인].
     let gridOrder = initialSortieOrder(host.state, roster, sortState);
     const order = (): number[] => gridOrder;
@@ -100,18 +106,29 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
 
     const drawInfo = (): void => {
       for (const c of info.removeChildren()) c.destroy({ children: true });
-      sortieInfoPanel(host, info, hovered !== null ? personSheet(host.state, hovered) : null);
+      sortieInfoPanel(host, info, shown !== null ? personSheet(host.state, shown) : null);
     };
 
     const redrawName = new Map<number, () => void>();
-    /** 마우스를 올린 장수를 바꾼다: 오른쪽 정보 + 이름 테두리. */
-    const hover = (id: number): void => {
+    /** 마우스를 올린 장수를 바꾼다: 오른쪽 정보 + 이름 테두리. 빈 곳(null)이면 테두리만 지우고 정보는 남긴다(`0x45eae9`). */
+    const hover = (id: number | null): void => {
       if (hovered === id) return;
       const old = hovered;
       hovered = id;
       if (old !== null) redrawName.get(old)?.();
+      if (id === null) return;
       redrawName.get(id)?.();
+      if (shown === id) return;
+      shown = id;
       drawInfo();
+    };
+    const cellUnder = (e: FederatedPointerEvent): number | null => {
+      const p = grid.toLocal(e.global);
+      return order()[sortieCellAt(p.x, p.y)] ?? null;
+    };
+    const slotUnder = (e: FederatedPointerEvent): number | null => {
+      const p = lower.toLocal(e.global);
+      return selected[sortieSlotAt(p.x, p.y)] ?? null;
     };
 
     /** 장수를 왼쪽 단추로 누른다: 격자와 출진장수 칸이 같은 길이다(`0x461376`·`0x4614ff` → `0x45f85d`). 빼면 SE01, 넣으면 SE15, 강제·정원 초과는 조용하다. */
@@ -125,7 +142,10 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
       const next = toggleSortie(roster, selected, id);
       if (next.length !== selected.length) playDialogSound(next.length < selected.length ? 1 : 15, 1);
       selected = next;
-      hovered = id;
+      // 누른 뒤 커서 밑을 다시 판정한다(`0x45f9b5`~`0x45fa4a`): 출진장수 칸에서 빼면 당겨진 다음 장수가 바로 올림 상태가 된다.
+      const p = grid.toLocal(e.global);
+      hovered = p.x >= 0 && p.x < GRID_W && p.y >= 0 && p.y < GRID_H ? cellUnder(e) : slotUnder(e);
+      if (hovered !== null) shown = hovered;
       drawAll();
     };
 
@@ -193,33 +213,36 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
       }
     };
 
-    const cellUnder = (e: FederatedPointerEvent): number | undefined => {
-      const p = grid.toLocal(e.global);
-      return order()[sortieCellAt(p.x, p.y)];
-    };
+    // 칸이 아닌 빈 곳으로 옮긴 것도 판 전체가 받는다(`0x4612a7`·`0x461479`).
+    for (const [panel, w, h, under] of [[grid, GRID_W, GRID_H, cellUnder], [lower, LOWER_W, LOWER_H, slotUnder]] as const) {
+      panel.eventMode = 'static';
+      panel.hitArea = new Rectangle(0, 0, w, h);
+      panel.on('pointermove', (e: FederatedPointerEvent) => hover(under(e)));
+    }
     const sortBtns = new Container();
     win.body.addChild(sortBtns);
     const drawSortButtons = (): void => {
       for (const c of sortBtns.removeChildren()) c.destroy({ children: true });
-      const defs: [0 | 1, string, number][] = [
-        [0, SORTIE_SORT_LABELS[1] ?? '', 0],
-        [1, SORTIE_SORT_LABELS[sortState.levelMode] ?? '', 22],
+      const defs: [0 | 1, string][] = [
+        [0, SORTIE_SORT_LABELS[1] ?? ''],
+        [1, SORTIE_SORT_LABELS[sortState.levelMode] ?? ''],
       ];
-      for (const [key, text, oy] of defs) {
+      for (const [key, text] of defs) {
+        const r = SORTIE_SORT_RECTS[key];
         const b = new Container();
-        b.position.set(gx + 1 + 303, gy + 1 + 247 + oy);
+        b.position.set(gx + 1 + r.x, gy + 1 + r.y);
         const on = sortState.current === (key === 0 ? 1 : sortState.levelMode);
-        const bg = new Graphics().rect(0, 0, 88, 19).fill({ color: on ? 0x5070b0 : 0x203c8c, alpha: 0.95 });
-        bg.moveTo(0, 18).lineTo(0, 0).lineTo(87, 0).stroke({ color: 0x8aa8e8, width: 1, alignment: 0 });
-        bg.moveTo(87, 0).lineTo(87, 18).lineTo(0, 18).stroke({ color: 0x0a1440, width: 1, alignment: 0 });
-        b.addChild(bg, label(text, 0, 3, { color: on ? 0xc8d4f0 : 0xffffff, align: 'center', w: 88 }));
+        const bg = new Graphics().rect(0, 0, r.w, r.h).fill({ color: on ? 0x5070b0 : 0x203c8c, alpha: 0.95 });
+        bg.moveTo(0, r.h - 1).lineTo(0, 0).lineTo(r.w - 1, 0).stroke({ color: 0x8aa8e8, width: 1, alignment: 0 });
+        bg.moveTo(r.w - 1, 0).lineTo(r.w - 1, r.h - 1).lineTo(0, r.h - 1).stroke({ color: 0x0a1440, width: 1, alignment: 0 });
+        bg.position.set(SORTIE_SORT_BAND.dx, SORTIE_SORT_BAND.dy);
+        b.addChild(bg, label(text, 0, 2, { color: on ? 0xc8d4f0 : 0xffffff, align: 'center', w: r.w }));
         b.eventMode = 'static';
         b.cursor = 'pointer';
-        b.hitArea = new Rectangle(0, 0, 88, 19);
+        b.hitArea = new Rectangle(0, 0, r.w, r.h);
         // 단추를 누르고 있지 않으면 올림도 밑의 칸으로 간다(`0x4612b0`).
         b.on('pointermove', (e: FederatedPointerEvent) => {
-          const id = e.buttons & 1 ? undefined : cellUnder(e);
-          if (id !== undefined) hover(id);
+          if (!(e.buttons & 1)) hover(cellUnder(e));
         });
         b.on('pointerdown', (e: FederatedPointerEvent) => {
           if (e.button === 0) playDialogSound(0); // 누르는 순간 SE00(`0x45ffa6` → `0x45ffec`)
@@ -229,7 +252,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
           if (e.button === 2) {
             // 창 처리기 `0x461201` 은 왼쪽 단추(0x201)로만 `0x45ffa6` 을 부른다. 오른쪽 단추는 단추 밑의 격자 칸이 받는다.
             const id = cellUnder(e);
-            if (id !== undefined) pick(id, e);
+            if (id !== null) pick(id, e);
             return;
           }
           sortState = pressSortieSortButton(sortState, key);

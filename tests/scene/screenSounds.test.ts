@@ -211,7 +211,7 @@ describe('장수 선택', () => {
     const personInfo = vi.fn(async () => undefined);
     const { stage } = await open({ personInfo }, { ...roster, candidates: Array.from({ length: 28 }, (_, i) => i) });
     const sortBtn = (): Container => byText(stage, '부대속성순');
-    // 단추 왼쪽 위 = 격자 안 (303, 247) → 6번째 열·4번째 줄.
+    // 단추 왼쪽 위 = 격자 안 (300, 244) → 6번째 열·4번째 줄.
     vi.spyOn(sortBtn().parent!.parent!.children[1]!, 'toLocal').mockReturnValue({ x: 310, y: 250 } as never);
     press(sortBtn(), 2);
     expect(personInfo.mock.calls.length).toBe(1);
@@ -224,6 +224,53 @@ describe('장수 선택', () => {
     expect(id).toBeGreaterThan(0);
     press(sortBtn());
     expect([take(), personInfo.mock.calls.length]).toEqual([[0], 1]);
+  });
+
+  it('빈 곳으로 옮기면 이름 테두리만 지우고 정보는 남긴다. 누른 뒤에는 커서 밑을 다시 판정한다(`0x45eae9`·`0x45f9b5`)', async () => {
+    const { stage } = await open();
+    const grid = cells(stage)[0]!.parent!;
+    const lower = cells(stage).at(-1)!.parent!;
+    expect(lower).not.toBe(grid);
+    const at = (panel: Container, x: number, y: number): FederatedPointerEvent => ({ ...ev(), buttons: 0, global: panel.toGlobal({ x, y }) }) as unknown as FederatedPointerEvent;
+    const move = (panel: Container, x: number, y: number): void => void panel.emit('pointermove', at(panel, x, y));
+    const nameOf = (i: number): Text => cells(stage)[i]!.children.findLast((c): c is Text => c instanceof Text && c.y === 48)!;
+    const lit = (): number[] => [1, 2, 3].filter((i) => !!(nameOf(i).style.stroke as { color?: number } | null)?.color);
+    const info = (): Container => lower.parent!.children[lower.parent!.children.indexOf(lower) + 1] as Container;
+    move(grid, 8 + 56 * 2 + 5, 8 + 5); // 셋째 칸
+    expect(lit()).toEqual([2]);
+    const kept = info().children[0];
+    for (const [panel, x, y] of [[grid, 8 + 56 * 5, 20], [grid, 3, 3], [lower, 60, 20]] as const) {
+      move(grid, 8 + 56 * 2 + 5, 8 + 5);
+      move(panel, x, y); // 빈 격자 칸 · 여백 · 빈 출진장수 칸
+      expect(lit()).toEqual([]);
+      expect(info().children[0]).toBe(kept); // 오른쪽 정보는 다시 그리지 않는다
+    }
+    // 격자에서 넣으면 커서 밑 칸이 그대로 올림 상태다.
+    cells(stage)[1]!.emit('pointertap', at(grid, 8 + 56 + 5, 8 + 5));
+    expect(lit()).toEqual([1]);
+    // 출진장수 마지막 칸에서 빼면 커서 밑이 비어 테두리가 없다.
+    cells(stage).at(-1)!.emit('pointertap', at(lower, 60, 20));
+    expect(lit()).toEqual([]);
+  });
+
+  it('출진장수 칸에서 빼면 당겨진 다음 장수가 바로 올림 상태가 된다(`0x45fa4a`)', async () => {
+    const { stage } = await open({}, { ...roster, max: 3 });
+    for (const i of [1, 2]) press(cells(stage)[i]!);
+    const lower = cells(stage).at(-1)!.parent!;
+    const slot = cells(stage).at(-2)!; // 출진장수 둘째 칸
+    slot.emit('pointertap', { ...ev(), global: lower.toGlobal({ x: 60, y: 20 }) } as unknown as FederatedPointerEvent);
+    const lit = [1, 2, 3].filter((i) => cells(stage)[i]!.children.some((c) => c instanceof Text && c.y === 48 && !!(c.style.stroke as { color?: number } | null)?.color));
+    expect(lit).toEqual([2]);
+  });
+
+  it('정렬 단추의 판정은 88×16, 격자 안 (300,244)·(300,266) 이다(표 0x48f7f0)', async () => {
+    const { stage } = await open();
+    const grid = cells(stage)[0]!.parent!;
+    const rects = all(stage).filter((c) => (c.hitArea as { width?: number } | null)?.width === 88).map((b) => {
+      const p = grid.toLocal(b.toGlobal({ x: 0, y: 0 }));
+      return [p.x, p.y, (b.hitArea as unknown as { height: number }).height];
+    });
+    expect(rects).toEqual([[300, 244, 16], [300, 266, 16]]);
   });
 
   it('「취소」는 단추 SE00 뿐', async () => {

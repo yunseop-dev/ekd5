@@ -7,7 +7,7 @@ import { parseMaster } from '../../src/data/master.js';
 import { grantItem } from '../../src/town/inventory.js';
 import { personSheet, previewItem, previewSheet } from '../../src/town/personSheet.js';
 import { COLUMNS, LIST_COLUMNS, buyRows, equipBagRows, equippedCount, sellRows } from '../../src/town/shopModel.js';
-import { SORTIE_CELL_HIT, SORTIE_SLOT_HIT, buildSortieRoster, initialSortieSelection, sortieCellAt, sortieCellPos, sortieCountText, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
+import { SORTIE_CELL_HIT, SORTIE_SLOT_HIT, buildSortieRoster, initialSortieSelection, sortieCellAt, sortieCellPos, sortieCountText, sortieSlotAt, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
@@ -106,6 +106,7 @@ describe('출진 후보·선택 규칙(0x41aac4)', () => {
     const grid = cover(28, sortieCellPos, SORTIE_CELL_HIT, 400, 296);
     grid.forEach((i, k) => i === sortieCellAt(k % 400, Math.floor(k / 400)) || expect.fail(`격자 ${k % 400},${Math.floor(k / 400)}`));
     expect([sortieCellAt(7, 8), sortieCellAt(8, 7), sortieCellAt(8, 8), sortieCellAt(63, 79), sortieCellAt(64, 80), sortieCellAt(399, 295), sortieCellAt(400, 295), sortieCellAt(399, 296)]).toEqual([-1, -1, 0, 0, 8, 27, -1, -1]);
+    expect([sortieSlotAt(49, 63), sortieSlotAt(50, 0), sortieSlotAt(0, 64), sortieSlotAt(399, 127), sortieSlotAt(400, 0), sortieSlotAt(0, 128), sortieSlotAt(-1, 0)]).toEqual([0, 1, 8, 15, -1, -1, -1]);
     const lower = cover(16, sortieSlotPos, SORTIE_SLOT_HIT, 400, 128);
     lower.forEach((i, k) => i === Math.floor(k / 400 / 64) * 8 + Math.floor((k % 400) / 50) || expect.fail(`아래 ${k}`));
   });

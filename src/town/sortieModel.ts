@@ -83,6 +83,21 @@ export function sortieCellAt(x: number, y: number): number {
   return col >= 0 && col < 7 && row >= 0 && row < 4 ? row * 7 + col : -1;
 }
 
+/** 아래 패널 안 좌표가 든 칸 번호, 칸 밖이면 -1(`0x45e614`). */
+export function sortieSlotAt(x: number, y: number): number {
+  const col = Math.floor(x / SORTIE_SLOT_HIT.w);
+  const row = Math.floor(y / SORTIE_SLOT_HIT.h);
+  return col >= 0 && col < 8 && row >= 0 && row < 2 ? row * 8 + col : -1;
+}
+
+/** 정렬 단추 두 개의 판정 사각형(격자 안 좌표, 표 0x48f7f0 · `0x45ff3c`) [확인]. */
+export const SORTIE_SORT_RECTS = [
+  { x: 300, y: 244, w: 88, h: 16 },
+  { x: 300, y: 266, w: 88, h: 16 },
+] as const;
+/** 뒤에 깔리는 띠는 판정 사각형보다 오른쪽 2·아래 4 에 놓이고, 글자는 판정 사각형 자리에 있다(`0x460158`, 영상 2431s 의 띠도 (302,248)·(302,270)) [확인]. */
+export const SORTIE_SORT_BAND = { dx: 2, dy: 4 } as const;
+
 /** "출진장수  - %2d/%2d"(0x498ce8) [확인]. */
 export function sortieCountText(selected: number, max: number): string {
   return `출진장수  - ${String(selected).padStart(2, ' ')}/${String(max).padStart(2, ' ')}`;
