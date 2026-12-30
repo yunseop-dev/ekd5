@@ -8,6 +8,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, 
 import { SCREEN_WHITE } from '../../data/gfx.js';
 import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
 import { quantityEditValue } from '../../town/shop.js';
+import type { SeMode } from '../seChannel.js';
 
 export const DLU_X = 1.5;
 export const DLU_Y = 1.5;
@@ -146,12 +147,28 @@ function pushDialog(root: Container, keys: DialogKeyHandlers): OpenDialog {
 }
 
 /** 창이 내는 소리(SE 번호)와 마지막 커서 자리(화면 640×480). 렌더러가 넣는다. */
-let dialogSound: (se: number) => void = () => undefined;
-export function setDialogSound(fn: (se: number) => void): void {
+let dialogSound: (se: number, mode: SeMode) => void = () => undefined;
+export function setDialogSound(fn: (se: number, mode: SeMode) => void): void {
   dialogSound = fn;
 }
-export function playDialogSound(se: number): void {
-  dialogSound(se);
+/** 창의 단추·탭·콤보·목록은 다른 소리가 울리는 중이면 조용하다(`0x4768d3`). 앞 소리를 끊는 것만 mode 1 을 준다. */
+export function playDialogSound(se: number, mode: SeMode = 'idle'): void {
+  dialogSound(se, mode);
+}
+
+let dialogWait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** 창의 대기(개발용 배속이 걸리는 렌더러의 sleep). */
+export function setDialogWait(fn: (ms: number) => Promise<void>): void {
+  dialogWait = fn;
+}
+/**
+ * 창을 닫는 단추 가운데 셋(출진 「결정」 `0x46098e`, 확인 상자 346 `0x46fd7a`, 수치 입력 320 의 「매각」 `0x470450`)은 창을 띄운 채 2틱을 기다렸다가
+ * 소리를 내고 닫는다. 기다리는 동안 이 창은 입력을 받지 않는다 [추정: 원작은 메시지를 계속 처리한다].
+ */
+export async function playClosingSound(win: Win, se: number): Promise<void> {
+  win.freeze();
+  await dialogWait(2 * 50);
+  playDialogSound(se, 1);
 }
 let dialogPointer = { x: 320, y: 240 };
 export function setDialogPointer(p: { x: number; y: number }): void {
@@ -273,6 +290,8 @@ export interface Win {
   /** 키보드 초점을 받을 컨트롤들(리소스 차례)을 넣는다. */
   setFocus(controls: () => FocusControl[], opts?: { initial?: string; def?: string }): DialogFocus;
   destroy(): void;
+  /** 창은 그대로 두고 마우스와 키를 받지 않게 한다. */
+  freeze(): void;
 }
 
 /**
@@ -380,6 +399,12 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
     h,
     setFocus: (controls, focusOpts) => (dialog.focus = new DialogFocus(controls, focusOpts)),
     destroy: () => root.destroy({ children: true }),
+    freeze: () => {
+      root.interactiveChildren = false; // 덮개는 남아 뒤쪽 누름을 막는다
+      root.eventMode = 'static';
+      dialog.focus = null;
+      dialog.keys = {};
+    },
   };
 }
 
@@ -564,6 +589,8 @@ export function listView<T>(
     compare?: (column: number, a: T, b: T) => number;
     /** 처음 정렬 상태(넘긴 줄이 이미 그 열로 정렬돼 있을 때). 없으면 0번 열. */
     initialSort?: SortedColumn;
+    /** 머리를 눌러 정렬한 뒤의 줄 순서와 정렬 상태. */
+    onSort?: (rows: T[], sorted: SortedColumn) => void;
     striped?: boolean;
   } = {},
 ): ListView<T> {
@@ -632,6 +659,7 @@ export function listView<T>(
     sorted = r.sorted;
     sel = picked ? rows.indexOf(picked) : -1;
     render();
+    handlers.onSort?.(rows.map((row) => row.data), sorted);
   };
   /** 다시 채운 줄도 지금 정렬대로 놓는다. */
   const inOrder = (next: ListRow<T>[]): ListRow<T>[] => {

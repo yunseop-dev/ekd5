@@ -22,6 +22,8 @@ export interface TownScreenHost {
   sortieArt?(index: number): Texture | null;
   /** CMDICON.DLL 16×16 그림(0 공격 칼·1 책략·2 도구 콩·3 대기). 구입·매각 탭 머리 아이콘(이미지 목록 0x49d594, 탭 iImage 0·2). */
   commandIcon?(index: number): Texture | null;
+  /** 장수 정보 창(166)을 연다(출진 창의 오른쪽 단추). order = 앞/다음 장수 차례. */
+  personInfo?(personId: number, order: number[]): Promise<void>;
   /** 대사창 그림(MARK.E5 조각)과 지금 팔레트 — 상인 말풍선(448×96 대사창)을 같은 그림으로 그릴 때. 없으면 단색으로. */
   dialogArt?(): { skin: DialogSkin; pal: RGB[] } | null;
 }

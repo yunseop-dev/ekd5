@@ -112,9 +112,9 @@ describe('0x21 MAP_OBJECT', () => {
     expect(s.terrainAt(6, 4)).toBe(TERRAIN_FIRE);
     expect(r.calls.map((c) => [c.method, ...c.args])).toEqual([
       ['battleScrollTo', 6, 4],
-      ['playSe', 19, 1],
+      ['playSe', 19, 'keep'],
       ['wait', 50],
-      ['playSe', 19, 1],
+      ['playSe', 19, 'keep'],
       ['wait', 50],
     ]);
     await execBattleFxOp(0x21, [t(4, 6), t(4, 4), t(16, 1), t(38, 0), t(38, OMIT)], state, r);

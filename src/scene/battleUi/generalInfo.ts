@@ -15,7 +15,7 @@ import { itemAttrName } from '../../town/shop.js';
 import type { GameState } from '../../vm/state.js';
 import { buildUnitInfo, personBiography } from '../unitInfoView.js';
 import { equipEffectLines } from '../town/personPanel.js';
-import { stretchColumns } from '../../town/listSort.js';
+import { type SortedColumn, compareTactics, stretchColumns } from '../../town/listSort.js';
 import { C, bar, button, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, playDialogSound, sunken, wrapByWidth } from '../town/winKit.js';
 import { aptitudeRows, classDescription, classGradeRows, HIT_COLORS, hitAreaFromImage, hitAreaPixels, hitAreaRuns, type HitColor, lastGeneralInfoTab, rememberGeneralInfoTab } from './generalInfoModel.js';
 import { tacticEffectName } from './menus.js';
@@ -45,7 +45,7 @@ export interface GeneralInfoData {
   status: string;
   stats: { atk: number; spi: number; def: number; agi: number; mor: number; move: number };
   equip: { title: string; itemId: number | null; name: string; level: number; exp: number; effects: string[] }[];
-  tactics: { id: number; name: string; effect: string; mp: number }[];
+  tactics: { id: number; name: string; effect: string; effectType: number; mp: number }[];
   biography: string | null;
   /** 장수열전 쪽 맨 아래 전적 줄(1486). 동료가 아니면 빈 글이다. */
   battleRecord: string;
@@ -73,8 +73,8 @@ export function battleRecordText(state: Pick<GameState, 'partyMembers' | 'battle
   return `출진수 ${d2(r.sorties)}  퇴각수 ${d2(r.retreats)}`;
 }
 
-function tacticRows(tactics: readonly Tactic[], classId: number, level: number): { id: number; name: string; effect: string; mp: number }[] {
-  return tactics.filter((t) => (t.learnLevel[classId] ?? 0) > 0 && (t.learnLevel[classId] ?? 0) <= level).map((t) => ({ id: tactics.indexOf(t), name: t.name, effect: tacticEffectName(t.effectType), mp: t.mpCost }));
+function tacticRows(tactics: readonly Tactic[], classId: number, level: number): GeneralInfoData['tactics'] {
+  return tactics.filter((t) => (t.learnLevel[classId] ?? 0) > 0 && (t.learnLevel[classId] ?? 0) <= level).map((t) => ({ id: tactics.indexOf(t), name: t.name, effect: tacticEffectName(t.effectType), effectType: t.effectType, mp: t.mpCost }));
 }
 
 /**
@@ -194,6 +194,8 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
     let idx = Math.max(0, order.indexOf(startSlot));
     let tab = initialTab;
     let win: ReturnType<typeof makeWindow> | null = null;
+    // 책략 목록의 정렬. 탭 쪽은 감췄다 보일 뿐이라(`0x47b2e0` ShowWindow) 탭을 오가도 남고, 장수가 바뀌면 다시 채워 책략명 순으로 돌아간다(`0x4679c3`).
+    let tacticSort: TacticSort | null = null;
     const close = (): void => {
       win?.destroy();
       win = null;
@@ -252,10 +254,11 @@ export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) =>
       const page = new Container();
       page.position.set(dx(84), dy(28));
       b.addChild(page);
-      drawPage(host, page, d, tab);
+      drawPage(host, page, d, tab, tacticSort, (s) => (tacticSort = s));
       const nav = (step: number): void => {
         if (idx + step < 0 || idx + step >= order.length) return;
         idx += step;
+        tacticSort = null;
         draw();
       };
       const prev = button(b, dx(4), dy(189), dx(50), dy(13), '앞의 장수로', () => nav(-1));
@@ -311,7 +314,13 @@ function drawTabs(b: Container, active: number, onPick: (t: number) => void): vo
   });
 }
 
-function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: number): void {
+/** 책략 목록의 지금 줄 순서와 정렬 상태. */
+interface TacticSort {
+  ids: number[];
+  sorted: SortedColumn;
+}
+
+function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: number, tacticSort: TacticSort | null, onTacticSort: (s: TacticSort) => void): void {
   if (tab === 0) {
     // 205 장수열전: 기본 능력(무력·지력·통솔 / 민첩·운, 저장값 × 2) + 열전 글(1446: 1,52,94,83) + 전적 줄(1486: 1,141,94,10 가운데 맞춤).
     groupBox(p, dx(1), dy(4), dx(94), dy(45), '기본 능력');
@@ -427,7 +436,16 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
     });
     return;
   }
-  // 200 책략: 리스트 뷰(이름·효과·MP). 목록 클래스 `0x4901a8`(짝·홀 줄무늬). 줄을 누르면 책략 정보(285). 열은 스크롤 막대를 뺀 폭에 맞춘다(`0x47bf9e` → `0x4660a3`).
-  const list = listView<number>(p, 0, dy(1), dx(95), dy(152), stretchColumns([{ title: '책략명', width: 48 }, { title: '효과', width: 62 }, { title: 'MP', width: 24, align: 'right' }], listClientWidth(dx(95), dy(152), d.tactics.length)), { striped: true, onInfo: (id) => void host.tacticInfo?.(id) });
-  list.setRows(d.tactics.map((t) => ({ cells: [t.name, t.effect, String(t.mp)], data: t.id })));
+  // 200 책략: 리스트 뷰(이름·효과·MP). 목록 클래스 `0x4901a8`(짝·홀 줄무늬). 줄을 누르면 책략 정보(285). 열은 스크롤 막대를 뺀 폭에 맞춘다(`0x4679b7` → `0x4660a3`).
+  // 머리를 누르면 정렬(목록 클래스 `0x490790` 의 정렬·비교는 전투 책략 창과 같은 `0x466df3`·`0x46737d`). 정렬한 열을 알리는 표시는 없다.
+  type TacticRow = GeneralInfoData['tactics'][number];
+  const rows = tacticSort ? tacticSort.ids.map((id) => d.tactics.find((t) => t.id === id)!) : d.tactics;
+  const list = listView<TacticRow>(p, 0, dy(1), dx(95), dy(152), stretchColumns([{ title: '책략명', width: 48 }, { title: '효과', width: 62 }, { title: 'MP', width: 24, align: 'right' }], listClientWidth(dx(95), dy(152), d.tactics.length)), {
+    striped: true,
+    onInfo: (t) => void host.tacticInfo?.(t.id),
+    compare: (column, a, b) => compareTactics(column, { ...a, mpCost: a.mp }, { ...b, mpCost: b.mp }),
+    ...(tacticSort ? { initialSort: tacticSort.sorted } : {}),
+    onSort: (next, sorted) => onTacticSort({ ids: next.map((t) => t.id), sorted }),
+  });
+  list.setRows(rows.map((t) => ({ cells: [t.name, t.effect, String(t.mp)], data: t })));
 }

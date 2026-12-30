@@ -152,7 +152,7 @@ export async function execBattleFxOp(op: number, args: Arg[], state: GameState, 
       const quiet = flag(a(4), false);
       if (type === 0) {
         if (scroll && !quiet) await r.battleScrollTo(x, y);
-        if (!quiet) r.playSe(19, 1);
+        if (!quiet) r.playSe(19, 'keep');
         s.placeMapObject(x, y, 0);
         if (!quiet) await r.wait(50);
       } else if (type === 1) {

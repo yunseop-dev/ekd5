@@ -203,12 +203,11 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
           const balloon = merchantBalloon(host.stage, host, merchant, bx, by, buyConfirmText(item.name, price, null));
           let ok: boolean;
           try {
-            ok = await merchantConfirmBox(host.stage, qx, qy, '구입');
+            ok = await merchantConfirmBox(host.stage, qx, qy, '구입', 9); // `0x46fd9d`. 도구의 수치 입력 320 은 구입이면 기다리지도 소리를 내지도 않는다(`0x47044e`).
           } finally {
             balloon.destroy();
           }
           if (!ok) return;
-          playDialogSound(9); // 확인 상자 346 의 「구입」(`0x46fd9d`). 도구의 수치 입력 320 은 구입이면 내지 않는다(`0x47044e`).
           const r = buyItem(state, row.itemId, 1);
           if (!r.ok) await alertBox(host.stage, '구입', r.reason ?? '구입할 수 없습니다.');
         }
@@ -315,12 +314,15 @@ function sellWindow(host: TownScreenHost, unstored: UnstoredCopy | null): Promis
         const qx = Math.round(p.x - 3 + 150);
         const qy = Math.round(p.y - 3 - TITLE_H + 138);
         let qty = 1;
+        // 「매각」 단추의 SE10: 장비 `0x46fdad`, 도구 `0x47046a`. 전투 중이거나 마을 단추판이 없으면(`0x46fa37`~`0x46fa4c`) 보통 예/아니오 상자(340)라
+        // 나지 않는다 — 창고가 가득 차 연 창은 그 경우다.
+        const closing = unstored ? null : 10;
         if (kind === 'consumable') {
           // 수치 입력(`0x46d56e`, 1 ~ 가진 수) 하나로 끝난다 — 뒤에 확인 상자는 없다. 말풍선 = 0x48fe10, 빈 칸이면 0x48fe78.
           const have = bagCount(state, row.itemId);
           const balloon = merchantBalloon(host.stage, host, merchant, 16, by, sellQuantityText(item.name, unit, 1));
           try {
-            const n = await merchantQuantityBox(host.stage, qx, qy, `매각수 ( 1 - ${have} ):`, 1, have, '매각', (q) => balloon.setText(sellQuantityText(item.name, unit, q)));
+            const n = await merchantQuantityBox(host.stage, qx, qy, `매각수 ( 1 - ${have} ):`, 1, have, '매각', (q) => balloon.setText(sellQuantityText(item.name, unit, q)), closing);
             if (n === null) return;
             qty = n;
           } finally {
@@ -329,14 +331,11 @@ function sellWindow(host: TownScreenHost, unstored: UnstoredCopy | null): Promis
         } else {
           const balloon = merchantBalloon(host.stage, host, merchant, 16, by, sellConfirmText(item, row.level, unit));
           try {
-            if (!(await merchantConfirmBox(host.stage, qx, qy, '매각'))) return;
+            if (!(await merchantConfirmBox(host.stage, qx, qy, '매각', closing))) return;
           } finally {
             balloon.destroy();
           }
         }
-        // 「매각」 단추: 장비 `0x46fdad`, 도구 `0x47046a`. 전투 중이거나 마을 단추판이 없으면(`0x46fa37`~`0x46fa4c`) 보통 예/아니오 상자(340)라 나지 않는다 —
-        // 창고가 가득 차 연 창은 그 경우다.
-        if (!unstored) playDialogSound(10);
         const r = row.unstored ? sellUnstored(state, row.itemId, row.level) : sellItem(state, row.itemId, qty, row.level, row.exp);
         sold = r.ok;
         if (!r.ok) await alertBox(host.stage, '매각', r.reason ?? '매각할 수 없습니다.');

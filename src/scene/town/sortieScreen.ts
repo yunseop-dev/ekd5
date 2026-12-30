@@ -30,7 +30,7 @@ import {
 import type { TownScreenHost } from './host.js';
 import { sortieInfoPanel } from './personPanel.js';
 import { showSortieSprite, type SortieSprites, sortieSprites } from './sortieSprite.js';
-import { type Button, button, dx, dy, label, makeWindow, playDialogSound, sunken } from './winKit.js';
+import { type Button, button, dx, dy, label, makeWindow, playClosingSound, playDialogSound, sunken } from './winKit.js';
 
 const GRID_W = 400; // 0x48f8b0
 const GRID_H = 296; // 0x48f8b4
@@ -113,9 +113,13 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     /** 장수를 왼쪽 단추로 누른다: 격자와 출진장수 칸이 같은 길이다(`0x461376`·`0x4614ff` → `0x45f85d`). 빼면 SE01, 넣으면 SE15, 강제·정원 초과는 조용하다. */
     const pick = (id: number, e: FederatedPointerEvent): void => {
       e.stopPropagation();
-      if (e.button === 2) return;
+      if (e.button === 2) {
+        // 오른쪽 단추 = 장수 정보(`0x461201`·`0x461427` 의 0x205 → `0x45f7af` → `0x47b99b`). 고른 장수는 그대로고, 앞/다음 장수는 후보 차례다(`0x45e491`).
+        void host.personInfo?.(id, roster.candidates);
+        return;
+      }
       const next = toggleSortie(roster, selected, id);
-      if (next.length !== selected.length) playDialogSound(next.length < selected.length ? 1 : 15);
+      if (next.length !== selected.length) playDialogSound(next.length < selected.length ? 1 : 15, 1);
       selected = next;
       hovered = id;
       drawAll();
@@ -237,8 +241,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     // 결정(1)·취소(2): (284,287,57,14)·(345,287,57,14) DLU [확인].
     decideBtn = button(win.body, dx(284), dy(287), dx(57), dy(14), '결정', () => {
       if (!sortieCanDecide(roster, selected.length)) return;
-      playDialogSound(5); // `0x4609a8`
-      done([...selected]);
+      void playClosingSound(win, 5).then(() => done([...selected])); // `0x46098e`~`0x4609a8`
     });
     decideBtn.setEnabled(sortieCanDecide(roster, selected.length));
     const cancelBtn = button(win.body, dx(345), dy(287), dx(57), dy(14), '취소', () => done(null));

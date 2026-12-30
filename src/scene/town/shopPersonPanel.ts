@@ -1,9 +1,10 @@
 // 구입 창(RT_DIALOG 327) 오른쪽 장수 칸: 콤보(이름|병과)·Lv·얼굴·능력치 8종(지금 값 + 장비 뒤 차이, 움푹한 칸 두 개)·
 // 장비 3칸(Exp 보라 막대 + 「n/100」)·뒤로/다음. 도구상 탭이면 칸 전체를 끈다(회색 글자, 얼굴 숨김) [확인: 영상 20s·1633s, D-S6/B09].
 // 좌표는 RT_DIALOG 327 컨트롤 좌표(DLU) 그대로 [확인: 리소스 덤프].
-import { Container, Graphics, Sprite } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent } from 'pixi.js';
 import { itemKind } from '../../town/items.js';
 import { type PersonSheet, SHEET_STATS } from '../../town/personSheet.js';
+import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
 import { equipEffectLines } from './personPanel.js';
 import { type NameClassItem, nameClassCombo } from './shopWidgets.js';
@@ -137,6 +138,18 @@ export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay
     }
     const lines = equipEffectLines(item, slot.level);
     lines.forEach((t, k) => c.addChild(label(t, dx(317), dy(gy + (i < 2 ? 42 : 40) + k * 10), { color: fg })));
+    if (!on) return;
+    // 오른쪽 단추 = 낀 아이템의 정보(장비 창과 같은 `0x46c88b`). 왼쪽 단추는 아무 일도 없고, 도구상 탭에서는 칸이 꺼져 받지 않는다(`0x46bb6b`).
+    const hit = new Container();
+    hit.position.set(dx(313), dy(gy));
+    hit.hitArea = new Rectangle(0, 0, dx(79), dy(gh));
+    hit.eventMode = 'static';
+    hit.on('pointertap', (e: FederatedPointerEvent) => {
+      e.stopPropagation();
+      const s = host.state;
+      if (e.button === 2) void openItemInfo(host, itemInfoData(s.items, s.classes, s.imsg, slot.itemId, slot.level, slot.exp));
+    });
+    c.addChild(hit);
   });
 
   // 뒤로/다음(1027/1028): 첫 장수면 뒤로, 마지막 장수면 다음이 꺼진다 [확인: 영상 12s 조조일 때 뒤로 회색; 마지막 쪽은 미확인].
