@@ -216,28 +216,101 @@ describe('아군 선택(`0x43f772` → `0x4559bc`)', () => {
   });
 });
 
-describe('대상 고르기 우클릭 취소 소리(`0x45731d` → `0x4576c7` SE01)', () => {
-  const press = (mode: string): Any => {
+describe('오른쪽 단추 취소 소리', () => {
+  /** 유닛 위(onUnit)나 빈 칸에서 오른쪽 단추를 누른다. */
+  const press = (mode: string, onUnit = false): Any => {
     const r = fake(mode);
-    Object.assign(r, { battleViewVisible: true, modalDepth: 0, closeTerrain: null, battleViewSession: null, battleInfoPanelSlot: null });
-    r.canvasToStage = () => ({ x: 0, y: 0 });
-    r.battleGrid = () => null;
+    const u = { slot: 0 };
+    Object.assign(r, { battleViewVisible: true, modalDepth: 0, closeTerrain: null, battleInfoPanelSlot: null, battleScroll: { x: 0, y: 0 } });
+    r.battleViewSession = { unitAt: () => (onUnit ? u : null) };
+    r.canvasToStage = () => ({ x: 100, y: 100 });
+    r.battleGrid = () => ({ w: 20, h: 20 });
     r.playSe = vi.fn();
     r.battleCancel = vi.fn();
+    r.onBattleTurnEnd = vi.fn();
+    r.openGeneralInfoFor = vi.fn();
     proto.handleBattlePointerDown.call(r, { button: 2 } as PointerEvent);
     return r;
   };
 
-  it('공격·책략·도구 대상 고르기는 SE01 을 한 번 낸다', () => {
-    for (const mode of ['attack', 'tactic-target', 'item-target']) {
-      const r = press(mode);
-      expect(r.playSe.mock.calls, mode).toEqual([[1, 1]]);
-      expect(r.battleCancel, mode).toHaveBeenCalledTimes(1);
+  it('대상 고르기(`0x4576c7`)와 이동할 칸 고르기(`0x43f9e6`)는 유닛 위든 빈 칸이든 SE01 을 한 번 내고 취소한다', () => {
+    for (const mode of ['selected', 'attack', 'tactic-target', 'item-target']) {
+      for (const onUnit of [false, true]) {
+        const r = press(mode, onUnit);
+        expect(r.playSe.mock.calls, mode).toEqual([[1, 1]]);
+        expect(r.battleCancel, mode).toHaveBeenCalledTimes(1);
+        expect(r.openGeneralInfoFor, mode).not.toHaveBeenCalled();
+      }
     }
   });
 
-  it('이동할 칸 고르기·평상시에는 소리가 없다', () => {
-    for (const mode of ['selected', 'idle']) expect(press(mode).playSe, mode).not.toHaveBeenCalled();
+  it('평상시 유닛 위에서는 장수 정보를 열고, 빈 칸에서는 소리 없이 턴 종료를 묻는다(`0x450561`)', () => {
+    const on = press('idle', true);
+    expect(on.openGeneralInfoFor).toHaveBeenCalledWith(0);
+    expect(on.battleCancel).not.toHaveBeenCalled();
+    const empty = press('idle');
+    expect(empty.onBattleTurnEnd).toHaveBeenCalledTimes(1);
+    expect(empty.playSe).not.toHaveBeenCalled();
+  });
+});
+
+describe('왼쪽 단추 소리(SE00)', () => {
+  const art = { stone: null, marble: null, cmdIcon: () => null };
+  const click = (r: Any, x: number, y: number): void => {
+    r.canvasToStage = () => ({ x, y });
+    proto.handleBattlePointerDown.call(r, { button: 0 } as PointerEvent);
+  };
+  const setup = (mode: string): Any => {
+    const r = fake(mode);
+    const order: string[] = [];
+    Object.assign(r, { battleViewVisible: true, modalDepth: 0, closeTerrain: null, order, playSe: (id: number) => order.push(`SE${id}`) });
+    return r;
+  };
+
+  it('행동 메뉴 단추는 소리를 먼저 내고 실행하며, 꺼진 단추는 조용하다(`0x473da7`)', () => {
+    const r = setup('menu');
+    const act = (k: string) => () => void r.order.push(k);
+    proto.fillBattleMenu.call(r, buildActionMenu(art, { attack: null, tactic: act('tactic'), item: null, wait: act('wait'), cancel: act('cancel') }), 83, 116);
+    proto.rebuildBattleHits.call(r);
+    for (const y of [10, 30, 80, 100]) click(r, 20, y);
+    expect(r.order).toEqual(['SE0', 'tactic', 'SE0', 'wait', 'SE0', 'cancel']);
+  });
+
+  it('목록 줄과 「취소」도 낸다(`0x468337`·`0x473da7`), 못 고르는 줄은 조용하다', () => {
+    const r = setup('tactic-pick');
+    const t = buildTableWindow(art, 100, [{ title: '책략', width: 80 }], [{ cells: ['a'], onClick: () => void r.order.push('row') }, { cells: ['b'], onClick: null }], () => void r.order.push('cancel'), null);
+    proto.fillBattleMenu.call(r, t.children, t.w, t.h, t);
+    proto.rebuildBattleHits.call(r);
+    for (const v of [t.rows[0]!, t.rows[1]!, t.cancel]) click(r, v.x + 5, v.y + 5);
+    expect(r.order).toEqual(['SE0', 'row', 'SE0', 'cancel']);
+  });
+
+  it('턴 종료 확인의 예·아니오도 낸다', () => {
+    const r = setup('idle');
+    Object.assign(r, { confirmButtons: [{ x: 0, y: 0, w: 50, h: 20, yes: true }, { x: 60, y: 0, w: 50, h: 20, yes: false }], battleConfirmAccepts: () => true, onBattleConfirm: (yes: boolean) => r.order.push(String(yes)) });
+    r.battleConfirm.visible = true;
+    proto.rebuildBattleHits.call(r);
+    click(r, 5, 5);
+    click(r, 65, 5);
+    click(r, 200, 200);
+    expect(r.order).toEqual(['SE0', 'true', 'SE0', 'false']);
+  });
+
+  it('이동할 칸 고르기에서 제자리를 누르면 SE00 뒤 행동 메뉴(`0x43fae4`)', () => {
+    const r = setup('selected');
+    const u = { slot: 0, x: 3, y: 3, dir: 2, moveDone: false };
+    Object.assign(r, { battleHits: [], battleScroll: { x: 0, y: 0 }, battleGrid: () => ({ w: 20, h: 20 }), edgeDir: () => ({ dx: 0, dy: 0 }), mapLoopActive: () => false, openBattleMenu: () => r.order.push('menu'), updateBattleHud: () => undefined });
+    Object.assign(r.battleSession, { units: [u], unitAt: () => u });
+    click(r, 3 * 48 + 20, 56 + 3 * 48 + 20);
+    expect(r.order).toEqual(['SE0', 'menu']);
+    expect(r.bp.mode).toBe('menu');
+  });
+
+  it('장수 정보를 열 때 낸다(`0x47b955`)', async () => {
+    const r = setup('idle');
+    Object.assign(r, { battleViewSession: { units: [{}] }, hideUnitPopup: () => undefined, openModal: () => undefined, closeModal: () => undefined, showGeneralInfo: async () => void r.order.push('info') });
+    await proto.openGeneralInfoFor.call(r, 0);
+    expect(r.order).toEqual(['SE0', 'info']);
   });
 });
 
