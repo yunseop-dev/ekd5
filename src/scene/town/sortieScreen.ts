@@ -30,7 +30,7 @@ import {
 import type { TownScreenHost } from './host.js';
 import { sortieInfoPanel } from './personPanel.js';
 import { showSortieSprite, type SortieSprites, sortieSprites } from './sortieSprite.js';
-import { type Button, button, dx, dy, label, makeWindow, playDialogSound, sunken } from './winKit.js';
+import { type Button, button, dx, dy, label, makeWindow, playClosingSound, playDialogSound, sunken } from './winKit.js';
 
 const GRID_W = 400; // 0x48f8b0
 const GRID_H = 296; // 0x48f8b4
@@ -119,7 +119,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         return;
       }
       const next = toggleSortie(roster, selected, id);
-      if (next.length !== selected.length) playDialogSound(next.length < selected.length ? 1 : 15);
+      if (next.length !== selected.length) playDialogSound(next.length < selected.length ? 1 : 15, 1);
       selected = next;
       hovered = id;
       drawAll();
@@ -241,8 +241,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
     // 결정(1)·취소(2): (284,287,57,14)·(345,287,57,14) DLU [확인].
     decideBtn = button(win.body, dx(284), dy(287), dx(57), dy(14), '결정', () => {
       if (!sortieCanDecide(roster, selected.length)) return;
-      playDialogSound(5); // `0x4609a8`
-      done([...selected]);
+      void playClosingSound(win, 5).then(() => done([...selected])); // `0x46098e`~`0x4609a8`
     });
     decideBtn.setEnabled(sortieCanDecide(roster, selected.length));
     const cancelBtn = button(win.body, dx(345), dy(287), dx(57), dy(14), '취소', () => done(null));

@@ -196,7 +196,7 @@ describe('0x58 MAP_OBJECT2', () => {
     expect(s.terrainAt(3, 3)).toBe(27);
     expect(r.calls).toEqual([]); // 조용히: 화면맞춤·SE 없음
     await execBattleMiscOp(0x58, [t(66, 2), t(67, 0), t(68, 27), t(4, 4), t(4, 4), t(38, 0), t(38, 0)], state, r);
-    expect(r.calls.map((c) => [c.method, ...c.args])).toContainEqual(['playSe', 19, 1]);
+    expect(r.calls.map((c) => [c.method, ...c.args])).toContainEqual(['playSe', 19, 'keep']);
   });
 });
 

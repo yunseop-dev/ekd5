@@ -13,7 +13,7 @@ import type { TownScreenHost } from '../../src/scene/town/host.js';
 import { openBuyScreen, openForcedSellScreen, openSellScreen } from '../../src/scene/town/shopScreen.js';
 import { nameClassCombo } from '../../src/scene/town/shopWidgets.js';
 import { openSortieScreen } from '../../src/scene/town/sortieScreen.js';
-import { combo, dispatchDialogKey, dx, listView, makeWindow, setDialogSound, tabs } from '../../src/scene/town/winKit.js';
+import { combo, dispatchDialogKey, dx, listView, makeWindow, setDialogSound, setDialogWait, tabs } from '../../src/scene/town/winKit.js';
 import { bagCount, grantItem } from '../../src/town/inventory.js';
 import { itemKind } from '../../src/town/items.js';
 import { personSheet } from '../../src/town/personSheet.js';
@@ -29,6 +29,7 @@ let se: number[] = [];
 beforeEach(() => {
   se = [];
   setDialogSound((n) => se.push(n));
+  setDialogWait(async () => undefined);
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40);
 });
@@ -373,7 +374,7 @@ describe('PixiRenderer', () => {
       proto['hudPointerDown'].call(r, { button: b });
       return r.playSe.mock.calls;
     };
-    expect([run(true, 0, false), run(false, 0, false), run(true, 2, false), run(true, 0, true)]).toEqual([[[0, 1]], [], [], []]);
+    expect([run(true, 0, false), run(false, 0, false), run(true, 2, false), run(true, 0, true)]).toEqual([[[0, 'idle']], [], [], []]);
   });
 
   it('마을에서는 처음 상태(보임)로 남은 빈 전투 메뉴가 툴바 앞 단추를 가리지 않는다', () => {

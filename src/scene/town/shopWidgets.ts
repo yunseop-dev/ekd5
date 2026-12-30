@@ -4,7 +4,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Federated
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, type Combo, type Tabs, C, PERSON_COMBO_SE, WIN_FONT, button, comboFocus, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, playDialogSound, raised, sunken, tabFocus, textWidth } from './winKit.js';
+import { type Button, type Combo, type Tabs, C, PERSON_COMBO_SE, WIN_FONT, button, comboFocus, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, playClosingSound, playDialogSound, raised, sunken, tabFocus, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -274,7 +274,7 @@ export async function merchantSay(host: TownScreenHost, personId: number, y: num
  * 구입 때는 확인 단추 글자가 「구입」(0x48ff80 — `0x46fa12` 모드 1)이고, 수치가 바뀔 때마다 onChange 로 말풍선을 다시 쓴다.
  * 휠·키보드 위/아래로도 바꾸고, 숫자 키·Backspace 로 직접 고친다(편집칸 ES_NUMBER, quantityEditValue). x,y = 창 틀 왼쪽 위(px). 취소면 null.
  */
-export function merchantQuantityBox(stage: Container, x: number, y: number, prompt: string, min: number, max: number, okText: string, onChange: (n: number) => void): Promise<number | null> {
+export function merchantQuantityBox(stage: Container, x: number, y: number, prompt: string, min: number, max: number, okText: string, onChange: (n: number) => void, closing: number | null = null): Promise<number | null> {
   return new Promise((resolve) => {
     const win = makeWindow(stage, '수치 입력', 131, 53, 640, 480, { x, y, veilAlpha: 0, escape: () => done(null) });
     let v = min;
@@ -342,7 +342,7 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
       resolve(r);
     };
     const accepts = openGuard();
-    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => done(v), accepts);
+    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), okText, () => (closing === null ? done(v) : void playClosingSound(win, closing).then(() => done(v))), accepts);
     const cancel = button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null), accepts);
     const edit = new Container();
     edit.position.set(dx(81), dy(7));
@@ -355,15 +355,16 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
  * 확인(대화상자 346 「확인」 122×28 DLU, 단추 두 개) — 무기·방어구 구입 때 말풍선과 함께 뜬다. 모드 1 이면 첫 단추가 「구입」
  * (`0x46fa70`) [확인]. 둘째 단추 글자는 리소스 「아니오」 그대로인지 「취소」로 바뀌는지 [미확인] — 수치 입력과 맞춰 「취소」.
  */
-export function merchantConfirmBox(stage: Container, x: number, y: number, okText: string): Promise<boolean> {
+export function merchantConfirmBox(stage: Container, x: number, y: number, okText: string, closing: number | null = null): Promise<boolean> {
   return new Promise((resolve) => {
-    const win = makeWindow(stage, '확인', 122, 28, 640, 480, { x, y, veilAlpha: 0, enter: () => done(true), escape: () => done(false) });
+    const win = makeWindow(stage, '확인', 122, 28, 640, 480, { x, y, veilAlpha: 0, enter: () => ok(), escape: () => done(false) });
     const done = (v: boolean): void => {
       win.destroy();
       resolve(v);
     };
+    const ok = (): void => (closing === null ? done(true) : void playClosingSound(win, closing).then(() => done(true)));
     const accepts = openGuard();
-    const yes = button(win.body, dx(7), dy(7), dx(50), dy(14), okText, () => done(true), accepts);
+    const yes = button(win.body, dx(7), dy(7), dx(50), dy(14), okText, ok, accepts);
     const no = button(win.body, dx(64), dy(7), dx(50), dy(14), '취소', () => done(false), accepts);
     win.setFocus(() => [yes.focus('yes', 1), no.focus('no', 1)]);
   });

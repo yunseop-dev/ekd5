@@ -222,7 +222,7 @@ async function gateWait(r: SceneRenderer, ms: number): Promise<void> {
 }
 
 async function gateSe(r: SceneRenderer, se: number, ms: number): Promise<void> {
-  r.playSe(se, 1);
+  r.playSe(se, 'keep');
   await gateWait(r, ms);
 }
 
@@ -302,7 +302,7 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
       }
       if (scroll && !quiet) await r.battleScrollTo(x, y);
       if (kind < GATE_KIND_MIN) {
-        if (!quiet && (kind === 0 || kind === 2)) r.playSe(19, 1);
+        if (!quiet && (kind === 0 || kind === 2)) r.playSe(19, 'keep');
         mapObject2(s, kind, action, terrain, x, y);
         if (!quiet) await r.wait(TICK);
         return true;
@@ -310,8 +310,8 @@ export async function execBattleMiscOp(op: number, args: Arg[], state: GameState
       // 성문·얼음벽(`0x4584e1`~`0x45877e`): 소리는 지형에 따라 강 16 · 성벽 15 · 성문 18(두 칸 성문은 첫 칸에서만), 그다음 그린다.
       const paired = terrain === TERRAIN_GATE && gateNeighbor(s, x, y);
       if (!quiet) {
-        if (terrain === TERRAIN_RIVER) r.playSe(16, 1);
-        else if (terrain === TERRAIN_WALL) r.playSe(15, 1);
+        if (terrain === TERRAIN_RIVER) r.playSe(16, 'keep');
+        else if (terrain === TERRAIN_WALL) r.playSe(15, 'keep');
         else if (terrain === TERRAIN_GATE && !paired) await gateSe(r, SE_GATE, GATE_SE_WAIT);
       }
       mapObject2(s, kind, action, terrain, x, y);

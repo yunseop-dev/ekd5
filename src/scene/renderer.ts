@@ -5,6 +5,7 @@ import type { BattleSession } from '../battle/session.js';
 import type { WeatherChange } from '../battle/weather.js';
 import type { TargetArea } from '../vm/battleMiscOps.js';
 import type { BattlePhaseControls, FreeRoamSession } from '../vm/executor.js';
+import type { SeMode } from './seChannel.js';
 
 /**
  * TUTORIAL(0x10) 시연 단계(ekd5-battle-notes-map.md 10절).
@@ -184,7 +185,8 @@ export interface SceneRenderer {
   clearActors(): void;
 
   playBgm(track: number): void;
-  playSe(id: number, mode: number): void;
+  /** mode 는 PLAY_SE 의 둘째 인자(0 반복, 1 한 번, 255 정지) 또는 'keep'·'idle'(seChannel.ts). */
+  playSe(id: number, mode: SeMode): void;
 
   /** 미구현 opcode 로그(디버거 패널용). name은 NAME 테이블 값. */
   logUnimplemented(op: number, name: string, at: number): void;

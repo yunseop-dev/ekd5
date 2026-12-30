@@ -119,7 +119,7 @@ describe('단추 누름 소리(`0x473a93` → `0x473da7` SE00)', () => {
       (PixiRenderer.prototype as unknown as { onTownButtonClick(key: string): void }).onTownButtonClick.call(r, 'buy');
       return order;
     };
-    expect(press({})).toEqual(['0:1', 'buy']);
+    expect(press({})).toEqual(['0:idle', 'buy']);
     expect(press({ talkBusy: true })).toEqual([]);
     expect(press({ modalDepth: 1 })).toEqual([]);
   });

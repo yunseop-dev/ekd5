@@ -95,6 +95,7 @@ import { currentWeatherKind, hasLearnedTactic, learnedTacticIds, type WeatherCha
 import { type TargetArea, targetAreaCenter, targetAreaOf } from '../vm/battleMiscOps.js';
 import { paginateDialogBody } from '../vm/dialog.js';
 import { audioSettings } from './audioSettings.js';
+import { SeChannel, type SeMode } from './seChannel.js';
 import { getUserBgmFiles, userBgmFileCandidates } from './bgmFolder.js';
 import { HybridText, loadFontData, type FontData } from './bitmapFont.js';
 import { presentClassUp, presentLevelUps } from '../vm/levelUpFx.js';
@@ -143,7 +144,7 @@ import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battle
 import { loadSmlmap } from '../data/battleMap.js';
 import { LoadGameSignal } from '../vm/loadGame.js';
 import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
-import { cancelTopInfoWindow, confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setRowPattern, setWindowPattern } from './town/winKit.js';
+import { cancelTopInfoWindow, confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setRowPattern, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -285,6 +286,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 데이터 폴더에 없던 소리 파일 이름(BGM track_NN.ogg/mp3 등). 데이터 폴더는 세션 동안 바뀌지 않으니 다시 묻지 않는다 —
    * 예전에는 PLAY_BGM 이 트랙을 바꿀 때마다 같은 404 를 되풀이했다(영천~사수관 한 판에 28건). */
   private readonly missingAudio = new Set<string>();
+  private readonly seChannel = new SeChannel((file) => this.loadAudio(file), () => getSettings().se);
   private bgmTrack: HTMLAudioElement | null = null;
   private bgmTrackNo = -1;
   /** playBgm 요청 세대 번호(소리 섹션 경쟁 상태 방지 — 아래 playBgm 주석). */
@@ -383,7 +385,8 @@ export class PixiRenderer implements SceneRenderer {
       palette: () => this.windowPalette(),
     });
     this.battleArt = new BattleArt(files);
-    setDialogSound((se) => this.playSe(se, 1));
+    setDialogSound((se, mode) => this.playSe(se, mode));
+    setDialogWait(sleep);
     this.terrainPopup = new TerrainPopupView({
       icon: (off, grey) => this.battleArt.markIcon16(off, grey),
       fonts: () => this.fontData,
@@ -1482,20 +1485,9 @@ export class PixiRenderer implements SceneRenderer {
     })();
   }
 
-  playSe(id: number, mode: number): void {
-    const file = id <= 42 ? `SE${String(id).padStart(2, '0')}.WAV` : id <= 136 ? `SE_M_${String(id - 100).padStart(2, '0')}.WAV` : `SE_E_${String(id - 200).padStart(2, '0')}.WAV`;
-    if (mode === 255) return; // 정지(개별 채널 추적은 M1 범위 밖)
-    if (!getSettings().se) return; // 환경설정 「게임 중의 효과음을 듣는다」 끔
-    void (async () => {
-      const audio = await this.loadAudio(file);
-      if (!audio) return;
-      const el = mode === 0 || mode === 1 || mode === 255 ? audio : (audio.cloneNode(true) as HTMLAudioElement);
-      if (el !== audio) audioSettings.registerAudio(el); // 복제본은 새 엘리먼트라 따로 등록해야 볼륨/음소거가 먹는다
-      el.loop = mode === 0;
-      // 한 번 재생(mode 1)을 연달아 부르면(유닛 돌아보기 SE06 등) 처음부터 다시 울린다.
-      if (mode === 1) el.currentTime = 0;
-      void el.play().catch(() => undefined);
-    })();
+  /** 효과음(PLAY_SE 0x23 과 화면·창·전투 연출). 한 번에 하나만 울린다 — 방식은 seChannel.ts. */
+  playSe(id: number, mode: SeMode): void {
+    this.seChannel.play(id, mode);
   }
 
   logUnimplemented(op: number, name: string, at: number): void {
@@ -1543,7 +1535,7 @@ export class PixiRenderer implements SceneRenderer {
     const b = this.frame.hitButton(p.x, p.y);
     if (!b) return false;
     if (this.frame.isEnabled(b.cmd) && e.button === 0 && !this.hudWindowOpen) {
-      this.playSe(0, 1); // 툴바 창 처리 `0x465671`: 0x201 뒤 눌린 단추(TB_ISBUTTONPRESSED)가 있으면 `0x4657b3`. 메뉴 막대는 조용하다
+      this.playSe(0, 'idle'); // 툴바 창 처리 `0x465671`: 0x201 뒤 눌린 단추(TB_ISBUTTONPRESSED)가 있으면 `0x4657b3`. 메뉴 막대는 조용하다
       this.pressedCmd = b.cmd;
       this.frame.setPressed(b.cmd);
     }
@@ -1726,6 +1718,7 @@ export class PixiRenderer implements SceneRenderer {
   /** 환경설정 값 반영(BGM·효과음 끄기). */
   private applyGameSettings(): void {
     const s = getSettings();
+    if (!s.se) this.seChannel.stop(); // `0x41dfbc`
     if (!s.bgm) this.bgmTrack?.pause();
     else if (this.bgmTrack && this.bgmTrackNo >= 0) void this.bgmTrack.play().catch(() => undefined);
   }
@@ -1873,7 +1866,7 @@ export class PixiRenderer implements SceneRenderer {
     // 「처음 한 번」 표시(TownOrderFlags)만 소비돼 다음 클릭에도 대사가 안 나왔다(R_02 플레이, 재현: 대화 중 구입 클릭).
     // 원작은 대사창이 클릭을 기다리는 동안 버튼판을 누를 수 없다 [추정: 대사 대기 루프가 입력을 가져간다, 미확인].
     if (this.talkBusy || this.modalDepth > 0) return;
-    this.playSe(0, 1); // 대화상자 297 의 BS_BITMAP 누름 단추도 같은 길로 SE00(`0x41bc35` → `0x473da7`), 막힌 동안은 조용하다(`0x41c5b6`)
+    this.playSe(0, 'idle'); // 대화상자 297 의 BS_BITMAP 누름 단추도 같은 길로 SE00(`0x41bc35` → `0x473da7`), 막힌 동안은 조용하다(`0x41c5b6`)
     if (key === 'sortie') {
       void this.openSortieDialog();
       return;
@@ -2179,6 +2172,7 @@ export class PixiRenderer implements SceneRenderer {
     this.openModal();
     const { state } = this;
     try {
+      this.seChannel.stop(); // `0x42dee2`
       this.playBgm(255); // `0x47683f`
       this.setFade(0); // `0x420c3f` + `0x4207d2`: 페이드 없이 바로 검게
       this.clearSceneForLogo();
@@ -2544,6 +2538,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 전투 세션 시작(戦前処理 SCENE_SETUP 모드 3 직전): 그래픽을 읽고 첫 아군 유닛 쪽으로 화면을 맞춘다. */
   async beginBattle(session: BattleSession): Promise<void> {
+    this.seChannel.stop(); // 전투 준비(`0x44f14c`·`0x44f3fe`)
     this.initBattleLayer();
     this.battleSession = session;
     this.battleViewSession = session;
@@ -3255,7 +3250,7 @@ export class PixiRenderer implements SceneRenderer {
       const oy = this.battleConfirm.y;
       for (const b of this.confirmButtons) hits.push({ x: ox + b.x, y: oy + b.y, w: b.w, h: b.h, onClick: () => {
         if (!this.battleConfirmAccepts()) return;
-        this.playSe(0, 1);
+        this.playSe(0, 'idle');
         this.onBattleConfirm(b.yes);
       } });
       // 확인 창이 떠 있는 동안 다른 곳은 누르지 못한다.
@@ -3276,7 +3271,7 @@ export class PixiRenderer implements SceneRenderer {
           w,
           h: (child as MenuChild).menuH ?? 26,
           onClick: onClick ? () => {
-            this.playSe(0, 1);
+            this.playSe(0, 'idle');
             onClick();
           } : ((p) => {
             const drag = p && onPress!(p.y - y);
@@ -3405,7 +3400,8 @@ export class PixiRenderer implements SceneRenderer {
       // 대상 고르기(창이 숨은 상태)를 그만둘 때(`0x45731d` → `0x4576be`~`0x4576c7`)와 이동할 칸 고르기를 그만둘 때(`0x43f7be` →
       // `0x43f9dd`~`0x43f9e6`)도 SE01.
       const picking = this.bp?.mode === 'selected' || TARGET_MODES.has(this.bp?.mode ?? '');
-      if (this.battleMenu.visible || picking) this.playSe(1, 1);
+      if (this.battleMenu.visible) this.playSe(1, 'idle'); // `0x46f3d0`
+      else if (picking) this.playSe(1, 1);
       this.battleCancel();
       return;
     }
@@ -3671,7 +3667,7 @@ export class PixiRenderer implements SceneRenderer {
         await sleep(BATTLE_WALK_TICK_MS);
       }
       const se = classId !== undefined ? walkSe(classId, this.battleViewSession?.terrainAt(to.x, to.y) ?? null) : null;
-      if (se !== null) this.playSe(se, 1);
+      if (se !== null) this.playSe(se, 'keep'); // `0x4415d0`
     }
     v.anim = null;
   }
@@ -4179,7 +4175,7 @@ export class PixiRenderer implements SceneRenderer {
   private handleMinimapRightClick(): void {
     if (cancelTopInfoWindow()) return;
     if (!this.battleViewVisible || this.modalDepth > 0 || !this.battleMenu.visible || this.battleConfirm.visible) return;
-    this.playSe(1, 1);
+    this.playSe(1, 'idle'); // `0x46f3d0`
     this.battleCancel();
   }
 
@@ -4902,7 +4898,7 @@ export class PixiRenderer implements SceneRenderer {
     this.openModal();
     try {
       await new Promise<void>((resolve) => panel.once('pointertap', () => resolve()));
-      this.playSe(0, 1);
+      this.playSe(0, 'idle'); // 메뉴 단추(`0x473da7`)
     } finally {
       this.closeModal();
       this.clearTutorialPanel();
@@ -5364,7 +5360,8 @@ export class PixiRenderer implements SceneRenderer {
     this.openModal();
     try {
       this.playBgm(255); // `0x47683f` BGM 정지
-      this.playSe(GAME_OVER_SE, 1); // `0x476878` 효과음 정지 → `0x4768a0(0x28, 1)` SE40
+      this.seChannel.stop(); // `0x42e6bd`
+      this.playSe(GAME_OVER_SE, 1); // `0x4768a0(0x28, 1)` SE40
       await this.fadeOut(); // `0x420b72`
       this.clearSceneForLogo();
       await this.ensureLogo();

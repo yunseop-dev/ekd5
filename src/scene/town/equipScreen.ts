@@ -131,7 +131,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
       },
       onActivate: (r) => {
         const res = equipItem(state, roster[personIdx]!, r.itemId, r.level, r.exp);
-        if (res.ok) playDialogSound(9); // `0x46dd83`(장비했을 때만)
+        if (res.ok) playDialogSound(9, 1); // `0x46dd83`(장비했을 때만)
         else void alertBox(host.stage, '장비', res.reason ?? '');
         refresh();
       },

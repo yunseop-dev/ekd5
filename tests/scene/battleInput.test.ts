@@ -338,7 +338,7 @@ describe('전장 지도 위 입력', () => {
     for (const mode of ['menu', 'tactic-pick', 'item-pick']) {
       const r = setup(mode);
       r.battleMenu.visible = true;
-      expect(rightClick(r), mode).toEqual([[[1, 1]], 1]);
+      expect(rightClick(r), mode).toEqual([[[1, 'idle']], 1]);
     }
   });
 
@@ -365,7 +365,7 @@ describe('전장 지도 위 입력', () => {
     expect(win.root.destroyed).toBe(true);
     expect(se).toEqual([1]);
     r.modalDepth = 0;
-    expect(rightClick(r)).toEqual([[[1, 1]], 1]); // 다음 오른쪽 단추가 목록을 취소한다
+    expect(rightClick(r)).toEqual([[[1, 'idle']], 1]); // 다음 오른쪽 단추가 목록을 취소한다
   });
 
   it('왼쪽 끌기: 부대를 고르기 전에만 받는다(`0x44bf57`)', () => {
