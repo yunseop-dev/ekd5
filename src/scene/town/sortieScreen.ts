@@ -9,6 +9,8 @@
 import { Container, Graphics, Rectangle, Sprite, type Text, type FederatedPointerEvent } from 'pixi.js';
 import { personSheet } from '../../town/personSheet.js';
 import {
+  SORTIE_CELL_HIT,
+  SORTIE_SLOT_HIT,
   SORTIE_SORT_LABELS,
   type SortieRoster,
   type SortieSortState,
@@ -18,6 +20,7 @@ import {
   pressSortieSortButton,
   sortSortieOrder,
   sortieCanDecide,
+  sortieCellAt,
   sortieCellPos,
   sortieCountText,
   sortieSlotCount,
@@ -37,6 +40,7 @@ const GRID_H = 296; // 0x48f8b4
 const LOWER_W = 400; // 0x48f8c0
 const LOWER_H = 128; // 0x48f8c4
 const COUNT_H = 14; // 1388 정적 컨트롤 높이(9 DLU)
+const hitRect = (r: { x: number; y: number; w: number; h: number }): Rectangle => new Rectangle(r.x, r.y, r.w, r.h);
 
 /** 정렬 모드는 원작처럼 전역(0x498c30/0x498c3c)이라 대화상자를 닫아도 남는다(세이브에는 없다). */
 let sortState: SortieSortState = initialSortieSortState();
@@ -153,7 +157,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         });
         cell.eventMode = 'static';
         cell.cursor = forced ? 'default' : 'pointer';
-        cell.hitArea = new Rectangle(0, 0, 56, 64);
+        cell.hitArea = hitRect(SORTIE_CELL_HIT);
         cell.on('pointerover', () => hover(id));
         cell.on('pointertap', (e: FederatedPointerEvent) => pick(id, e));
         grid.addChild(cell);
@@ -181,7 +185,7 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
             if (t && !sp.destroyed) sp.texture = t.plain;
           });
           slot.eventMode = 'static';
-          slot.hitArea = new Rectangle(0, 0, 48, 48);
+          slot.hitArea = hitRect(SORTIE_SLOT_HIT);
           slot.on('pointerover', () => hover(id));
           slot.on('pointertap', (e: FederatedPointerEvent) => pick(id, e));
         }
@@ -189,6 +193,10 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
       }
     };
 
+    const cellUnder = (e: FederatedPointerEvent): number | undefined => {
+      const p = grid.toLocal(e.global);
+      return order()[sortieCellAt(p.x, p.y)];
+    };
     const sortBtns = new Container();
     win.body.addChild(sortBtns);
     const drawSortButtons = (): void => {
@@ -208,12 +216,22 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         b.eventMode = 'static';
         b.cursor = 'pointer';
         b.hitArea = new Rectangle(0, 0, 88, 19);
+        // 단추를 누르고 있지 않으면 올림도 밑의 칸으로 간다(`0x4612b0`).
+        b.on('pointermove', (e: FederatedPointerEvent) => {
+          const id = e.buttons & 1 ? undefined : cellUnder(e);
+          if (id !== undefined) hover(id);
+        });
         b.on('pointerdown', (e: FederatedPointerEvent) => {
           if (e.button === 0) playDialogSound(0); // 누르는 순간 SE00(`0x45ffa6` → `0x45ffec`)
         });
         b.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
-          if (e.button === 2) return; // 창 처리기 `0x461201` 은 왼쪽 단추(0x201)로만 `0x45ffa6` 을 부른다
+          if (e.button === 2) {
+            // 창 처리기 `0x461201` 은 왼쪽 단추(0x201)로만 `0x45ffa6` 을 부른다. 오른쪽 단추는 단추 밑의 격자 칸이 받는다.
+            const id = cellUnder(e);
+            if (id !== undefined) pick(id, e);
+            return;
+          }
           sortState = pressSortieSortButton(sortState, key);
           const mode = sortState.current;
           gridOrder = sortSortieOrder(gridOrder, (pid) => sortieSortKey(host.state, mode, pid));

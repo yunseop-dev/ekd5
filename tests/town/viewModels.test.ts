@@ -7,7 +7,7 @@ import { parseMaster } from '../../src/data/master.js';
 import { grantItem } from '../../src/town/inventory.js';
 import { personSheet } from '../../src/town/personSheet.js';
 import { COLUMNS, LIST_COLUMNS, buyRows, equipBagRows, equippedCount, sellRows } from '../../src/town/shopModel.js';
-import { buildSortieRoster, initialSortieSelection, sortieCellPos, sortieCountText, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
+import { SORTIE_CELL_HIT, SORTIE_SLOT_HIT, buildSortieRoster, initialSortieSelection, sortieCellAt, sortieCellPos, sortieCountText, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
@@ -88,6 +88,26 @@ describe('출진 후보·선택 규칙(0x41aac4)', () => {
     expect(sortieCellPos(0)).toEqual({ x: 8, y: 8 });
     expect(sortieCellPos(8)).toEqual({ x: 64, y: 80 });
     expect(sortieSlotPos(9)).toEqual({ x: 51, y: 65 });
+  });
+
+  it('출진 창 판정 칸은 틈도 겹침도 없다: 격자 (8,8)~(400,296), 아래 패널 (0,0)~(400,128)', () => {
+    const cover = (n: number, pos: (i: number) => { x: number; y: number }, r: { x: number; y: number; w: number; h: number }, w: number, h: number): Int16Array => {
+      const at = new Int16Array(w * h).fill(-1);
+      for (let i = 0; i < n; i++) {
+        const p = pos(i);
+        for (let y = p.y + r.y; y < p.y + r.y + r.h; y++)
+          for (let x = p.x + r.x; x < p.x + r.x + r.w; x++) {
+            expect(x >= 0 && x < w && y >= 0 && y < h && at[y * w + x] === -1).toBe(true);
+            at[y * w + x] = i;
+          }
+      }
+      return at;
+    };
+    const grid = cover(28, sortieCellPos, SORTIE_CELL_HIT, 400, 296);
+    grid.forEach((i, k) => i === sortieCellAt(k % 400, Math.floor(k / 400)) || expect.fail(`격자 ${k % 400},${Math.floor(k / 400)}`));
+    expect([sortieCellAt(7, 8), sortieCellAt(8, 7), sortieCellAt(8, 8), sortieCellAt(63, 79), sortieCellAt(64, 80), sortieCellAt(399, 295), sortieCellAt(400, 295), sortieCellAt(399, 296)]).toEqual([-1, -1, 0, 0, 8, 27, -1, -1]);
+    const lower = cover(16, sortieSlotPos, SORTIE_SLOT_HIT, 400, 128);
+    lower.forEach((i, k) => i === Math.floor(k / 400 / 64) * 8 + Math.floor((k % 400) / 50) || expect.fail(`아래 ${k}`));
   });
 });
 

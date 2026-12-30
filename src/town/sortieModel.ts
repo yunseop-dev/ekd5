@@ -68,6 +68,21 @@ export function sortieSlotPos(index: number): { x: number; y: number } {
   return { x: (index % 8) * 50 + 1, y: Math.floor(index / 8) * 64 + 1 };
 }
 
+/**
+ * 마우스 판정 영역(누르기·오른쪽 단추·올림이 모두 같다). 격자는 (8,8)부터 56×72 칸이 빈틈없이 7×4(`0x45e57a`),
+ * 아래 패널은 그림 자리(+1)와 달리 (0,0)부터 50×64 칸이 8×2(`0x45e614`)다.
+ */
+export const SORTIE_CELL_HIT = { x: 0, y: 0, w: 56, h: 72 } as const;
+/** sortieSlotPos 기준. */
+export const SORTIE_SLOT_HIT = { x: -1, y: -1, w: 50, h: 64 } as const;
+
+/** 격자 안 좌표가 든 칸 번호, 칸 밖이면 -1(`0x45e57a`). */
+export function sortieCellAt(x: number, y: number): number {
+  const col = Math.floor((x - 8) / SORTIE_CELL_HIT.w);
+  const row = Math.floor((y - 8) / SORTIE_CELL_HIT.h);
+  return col >= 0 && col < 7 && row >= 0 && row < 4 ? row * 7 + col : -1;
+}
+
 /** "출진장수  - %2d/%2d"(0x498ce8) [확인]. */
 export function sortieCountText(selected: number, max: number): string {
   return `출진장수  - ${String(selected).padStart(2, ' ')}/${String(max).padStart(2, ' ')}`;

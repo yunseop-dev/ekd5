@@ -154,12 +154,12 @@ describe('공용 위젯 소리', () => {
 
 describe('장수 선택', () => {
   const roster: SortieRoster = { candidates: [0, 1, 2, 3], forcedCount: 1, max: 2, skipDialog: false };
-  const open = async (extra: Partial<TownScreenHost> = {}) => {
+  const open = async (extra: Partial<TownScreenHost> = {}, r: SortieRoster = roster) => {
     const state = new GameState();
     const stage = new Container();
     const host = { ...extra, stage, state, itemIcon: async () => null, faceTexture: () => undefined, unitTexture: async () => null, unitPalette: () => [], paletteColor: () => null } as TownScreenHost;
     let result: number[] | null | undefined;
-    void openSortieScreen(host, roster).then((v) => (result = v));
+    void openSortieScreen(host, r).then((v) => (result = v));
     await flush();
     await flush();
     return { stage, result: () => result };
@@ -205,6 +205,25 @@ describe('장수 선택', () => {
     press(byText(stage, '결정'));
     await flush();
     expect(result()).toEqual([0, 1]);
+  });
+
+  it('정렬 단추 위: 올림과 오른쪽 단추는 밑의 격자 칸이 받고, 왼쪽 단추만 정렬한다', async () => {
+    const personInfo = vi.fn(async () => undefined);
+    const { stage } = await open({ personInfo }, { ...roster, candidates: Array.from({ length: 28 }, (_, i) => i) });
+    const sortBtn = (): Container => byText(stage, '부대속성순');
+    // 단추 왼쪽 위 = 격자 안 (303, 247) → 6번째 열·4번째 줄.
+    vi.spyOn(sortBtn().parent!.parent!.children[1]!, 'toLocal').mockReturnValue({ x: 310, y: 250 } as never);
+    press(sortBtn(), 2);
+    expect(personInfo.mock.calls.length).toBe(1);
+    const id = (personInfo.mock.calls as unknown as number[][])[0]![0]!;
+    expect(take()).toEqual([]);
+    const lit = (): string[] => all(stage).filter((c): c is Text => c instanceof Text && c.y === 48 && !!(c.style.stroke as { color?: number } | null)?.color).map((t) => t.text);
+    const before = lit();
+    fire(sortBtn(), 'pointermove');
+    expect(lit()).not.toEqual(before);
+    expect(id).toBeGreaterThan(0);
+    press(sortBtn());
+    expect([take(), personInfo.mock.calls.length]).toEqual([[0], 1]);
   });
 
   it('「취소」는 단추 SE00 뿐', async () => {
