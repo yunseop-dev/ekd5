@@ -30,7 +30,7 @@ import {
 import type { TownScreenHost } from './host.js';
 import { sortieInfoPanel } from './personPanel.js';
 import { showSortieSprite, type SortieSprites, sortieSprites } from './sortieSprite.js';
-import { type Button, button, dx, dy, label, makeWindow, sunken } from './winKit.js';
+import { type Button, button, dx, dy, label, makeWindow, playDialogSound, sunken } from './winKit.js';
 
 const GRID_W = 400; // 0x48f8b0
 const GRID_H = 296; // 0x48f8b4
@@ -197,8 +197,12 @@ export function openSortieScreen(host: TownScreenHost, roster: SortieRoster): Pr
         b.eventMode = 'static';
         b.cursor = 'pointer';
         b.hitArea = new Rectangle(0, 0, 88, 19);
+        b.on('pointerdown', (e: FederatedPointerEvent) => {
+          if (e.button === 0) playDialogSound(0); // 누르는 순간 SE00(`0x45ffa6` → `0x45ffec`)
+        });
         b.on('pointertap', (e: FederatedPointerEvent) => {
           e.stopPropagation();
+          if (e.button === 2) return; // 창 처리기 `0x461201` 은 왼쪽 단추(0x201)로만 `0x45ffa6` 을 부른다
           sortState = pressSortieSortButton(sortState, key);
           const mode = sortState.current;
           gridOrder = sortSortieOrder(gridOrder, (pid) => sortieSortKey(host.state, mode, pid));

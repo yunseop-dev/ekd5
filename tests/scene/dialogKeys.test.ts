@@ -168,12 +168,16 @@ describe('정보 창의 마우스 닫기(`0x470931`·`0x4704da`)', () => {
     expect(t.se).toEqual([]);
   });
 
-  it('「확인」 왼쪽 단추 = 소리 없이 닫힘. 그 앞의 빗나간 오른쪽 뗌이 소리를 남기지 않는다', async () => {
+  it('「확인」 왼쪽 단추 = 누를 때 SE00(`0x473da7`) 뒤 떼면 닫힘. 빗나간 오른쪽 뗌은 소리가 없다', async () => {
     const t = setup();
     t.send('pointerup', t.ok(), 2);
-    t.click(t.ok(), 0);
-    expect(await settled(t.windows[0]!)).toBe(true);
     expect(t.se).toEqual([]);
+    t.send('pointerdown', t.ok(), 0);
+    expect(t.se).toEqual([0]);
+    expect(await settled(t.windows[0]!)).toBe(false);
+    t.send('pointerup', t.ok(), 0);
+    expect(await settled(t.windows[0]!)).toBe(true);
+    expect(t.se).toEqual([0]);
   });
 
   it.each(['바깥', '「확인」 위'])('창이 겹치면 %s 오른쪽 단추는 맨 위 하나만 닫는다', async (where) => {

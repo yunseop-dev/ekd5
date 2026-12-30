@@ -405,8 +405,10 @@ export function openGuard(delayMs: number = DOUBLE_CLICK_MS): () => boolean {
  * 오른쪽 단추로는 눌리지 않는다. 원작 대화상자가 오른쪽 단추를 보는 곳은 WM_SETCURSOR(vtable +4)뿐이고, 확인 상자(339·340·346)·
  * 수치 입력(320)·저장·불러오기(337·338)는 그 처리기가 빈 함수(`0x41e970`)라 아무 일도 없다. 167·285 는 창이 닫힌다(makeInfoWindow).
  * accepts(openGuard)를 주면 그것이 참일 때 시작한 누름만 받는다.
+ * 누르는 순간 SE00: 대화상자마다 WM_CTLCOLORBTN 이 `0x473a60` → `0x473a93` 으로 모이고, 눌린(BM_GETSTATE & 4) 누름 단추를 그릴 때
+ * `0x473da7` 이 낸다. 못 누르는 단추는 눌린 모양이 되지 않아 조용하다. silent = Button 이 아닌 것(위아래 단추 msctls_updown32, 스크롤).
  */
-export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void, accepts?: () => boolean): Button {
+export function button(parent: Container, x: number, y: number, w: number, h: number, text: string, onClick: () => void, accepts?: () => boolean, silent = false): Button {
   const view = new Container();
   view.position.set(x, y);
   const g = new Graphics();
@@ -426,7 +428,9 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
   view.on('pointerdown', (e: FederatedPointerEvent) => {
     e.stopPropagation();
     armed = e.button !== 2 && (accepts ? accepts() : true);
-    if (enabled && armed) draw(true);
+    if (!enabled || !armed) return;
+    draw(true);
+    if (!silent) playDialogSound(0);
   });
   view.on('pointerupoutside', () => {
     armed = false;
@@ -1153,8 +1157,8 @@ export function quantityBox(stage: Container, prompt: string, min: number, max: 
     const set = (n: number): void => show(Math.max(min, Math.min(max, n)));
     // 숫자 입력(편집칸 1437 = ES_NUMBER): 원작 EN_CHANGE 처리(`0x47027e`)와 같이 고친다 — 0·빈 칸이면 확인 단추를 끈다.
     const typeText = (next: string): void => show(quantityEditValue(next === '' ? 0 : Number(next), max));
-    button(win.body, dx(111), dy(7), dx(12), dy(8), '▲', () => set(v + 1));
-    button(win.body, dx(111), dy(15), dx(12), dy(8), '▼', () => set(v - 1));
+    button(win.body, dx(111), dy(7), dx(12), dy(8), '▲', () => set(v + 1), undefined, true);
+    button(win.body, dx(111), dy(15), dx(12), dy(8), '▼', () => set(v - 1), undefined, true);
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'ArrowUp') set(v + 1);
       else if (e.key === 'ArrowDown') set(v - 1);

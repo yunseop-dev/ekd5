@@ -1831,7 +1831,7 @@ export class PixiRenderer implements SceneRenderer {
     c.cursor = 'pointer';
     c.on('pointerdown', (e) => {
       e.stopPropagation();
-      this.onTownButtonClick(spec.key);
+      if (e.button !== 2) this.onTownButtonClick(spec.key);
     });
     return c;
   }
@@ -1871,6 +1871,7 @@ export class PixiRenderer implements SceneRenderer {
     // 「처음 한 번」 표시(TownOrderFlags)만 소비돼 다음 클릭에도 대사가 안 나왔다(R_02 플레이, 재현: 대화 중 구입 클릭).
     // 원작은 대사창이 클릭을 기다리는 동안 버튼판을 누를 수 없다 [추정: 대사 대기 루프가 입력을 가져간다, 미확인].
     if (this.talkBusy || this.modalDepth > 0) return;
+    this.playSe(0, 1); // 대화상자 297 의 BS_BITMAP 누름 단추도 같은 길로 SE00(`0x41bc35` → `0x473da7`), 막힌 동안은 조용하다(`0x41c5b6`)
     if (key === 'sortie') {
       void this.openSortieDialog();
       return;

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Container, type FederatedPointerEvent } from 'pixi.js';
+import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 import { messageBox, openSaveDialog } from '../../src/scene/saveDialog.js';
 import { merchantConfirmBox } from '../../src/scene/town/shopWidgets.js';
-import { DOUBLE_CLICK_MS, alertBox, button, confirmBox, openGuard } from '../../src/scene/town/winKit.js';
+import { DOUBLE_CLICK_MS, alertBox, button, confirmBox, openGuard, setDialogSound } from '../../src/scene/town/winKit.js';
 
 let now = 1000;
 beforeEach(() => {
@@ -74,6 +75,53 @@ describe('button + openGuard', () => {
     fire(view, 'pointerdown');
     fire(view, 'pointerup');
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('단추 누름 소리(`0x473a93` → `0x473da7` SE00)', () => {
+  const make = (opts: { accepts?: () => boolean; silent?: boolean } = {}) => {
+    const se: number[] = [];
+    setDialogSound((n) => se.push(n));
+    return { se, b: button(new Container(), 0, 0, 50, 14, '닫음', () => undefined, opts.accepts, opts.silent) };
+  };
+  afterEach(() => setDialogSound(() => undefined));
+
+  it('누르는 순간 한 번 내고, 떼거나 끌어 나가거나 오른쪽 단추로는 내지 않는다', () => {
+    const { se, b } = make();
+    fire(b.view, 'pointerdown');
+    expect(se).toEqual([0]);
+    fire(b.view, 'pointerup');
+    fire(b.view, 'pointerupoutside');
+    click(b.view, 2);
+    expect(se).toEqual([0]);
+  });
+
+  it('못 누르는 단추·연 직후 막힌 단추·Button 이 아닌 위아래 단추는 조용하다', () => {
+    const off = make();
+    off.b.setEnabled(false);
+    click(off.b.view);
+    expect(off.se).toEqual([]);
+    const guarded = make({ accepts: openGuard() });
+    click(guarded.b.view);
+    expect(guarded.se).toEqual([]);
+    now += DOUBLE_CLICK_MS;
+    click(guarded.b.view);
+    expect(guarded.se).toEqual([0]);
+    const spin = make({ silent: true });
+    click(spin.b.view);
+    expect(spin.se).toEqual([]);
+  });
+
+  it('마을 단추(297)는 누를 수 있을 때만 낸다(`0x41c5b6`)', () => {
+    const press = (change: object): string[] => {
+      const order: string[] = [];
+      const r = { talkBusy: false, modalDepth: 0, playSe: (id: number, mode: number) => order.push(`${id}:${mode}`), openBuyDialog: () => order.push('buy'), ...change };
+      (PixiRenderer.prototype as unknown as { onTownButtonClick(key: string): void }).onTownButtonClick.call(r, 'buy');
+      return order;
+    };
+    expect(press({})).toEqual(['0:1', 'buy']);
+    expect(press({ talkBusy: true })).toEqual([]);
+    expect(press({ modalDepth: 1 })).toEqual([]);
   });
 });
 
