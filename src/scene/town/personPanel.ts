@@ -1,6 +1,6 @@
 // 「장수 정보」 묶음(출진 대화상자 236 오른쪽 · 구입 327 · 장비 328 오른쪽의 능력치/장비 칸) 그리기.
 import { Container, Graphics, Sprite } from 'pixi.js';
-import { itemKind } from '../../town/items.js';
+import { type EquipSlotKind, itemKind } from '../../town/items.js';
 import { type PersonSheet, SHEET_STATS } from '../../town/personSheet.js';
 import { itemEfficacyName, itemSubEffectText } from '../../town/shop.js';
 import { isUniqueType, itemPowerAtLevel, statOf } from '../../battle/items.js';
@@ -68,12 +68,16 @@ export function sortieInfoPanel(host: TownScreenHost, parent: Container, sheet: 
   return c;
 }
 
-export type EquipPanelSlot = 'weapon' | 'armor' | 'aux';
+/** 차이 글자(「+999」 칸 1016~1019, `0x46b3ba`): 양수 +n, 음수 -n, 0 이면 비움. */
+export function diffText(d: number): string {
+  if (d === 0) return '';
+  return d > 0 ? `+${d}` : String(d);
+}
 
 /**
  * 구입(327)·장비(328) 오른쪽 아래 「능력치 8종 + 장비 3칸」(좌표는 대화상자 328 기준, 327 은 x 가 +4 DLU) [확인: RT_DIALOG].
- * preview 를 주면 「+999」 칸(1016~1019)에 차이를 보인다(양수 +n, 음수 -n, 같으면 비움).
- * hover 는 마우스가 올라간 장비 칸(장비 창만): 제목 칸을 강조색으로 칠하고(`0x46de1a`), 값 칸은 그 장비를 뺀 값, 차이 칸은 검은 글씨다(`0x46aeab`).
+ * preview 를 주면 값 칸은 바뀐 뒤의 값, 「+999」 칸(1016~1019)은 차이다(양수 +n, 음수 -n, 같으면 비움, `0x46aeab`). 둘 다 검은 글씨
+ * (`0x46de1a`, 영상 2411s 「50 -16」). lit 는 마우스가 올라간 장비 칸(장비 창만)으로 제목 칸을 강조색으로 칠한다(`0x46de1a`).
  */
 export function equipStatsPanel(
   host: TownScreenHost,
@@ -81,7 +85,7 @@ export function equipStatsPanel(
   xOff: number,
   sheet: PersonSheet,
   preview: PersonSheet | null,
-  hover: { slot: EquipPanelSlot; without: PersonSheet } | null = null,
+  lit: EquipSlotKind | null = null,
 ): Container {
   const c = new Container();
   parent.addChild(c);
@@ -90,16 +94,13 @@ export function equipStatsPanel(
     const y = dy(statY[i]!);
     c.addChild(label(s.label, dx(247 + xOff), y));
     const v = sheet[s.key] as number;
-    const next = preview ?? hover?.without;
-    c.addChild(label(String(preview || !hover ? v : hover.without[s.key]), dx(274 + xOff), y, { align: 'right', w: dx(15) }));
-    if (next) {
-      const d = (next[s.key] as number) - v;
-      const color = !preview ? C.text : d > 0 ? 0x0000c0 : 0xc00000;
-      if (d !== 0) c.addChild(label(d > 0 ? `+${d}` : String(d), dx(291 + xOff), y, { align: 'right', w: dx(17), color }));
-    }
+    const next = preview ? (preview[s.key] as number) : v;
+    c.addChild(label(String(next), dx(274 + xOff), y, { align: 'right', w: dx(15) }));
+    const d = diffText(next - v);
+    if (d) c.addChild(label(d, dx(291 + xOff), y, { align: 'right', w: dx(17) }));
   });
   // 제목 칸(1391/1394/1397)은 실행 중 "무기: %s"·"방어구: %s"·"보조: %s"(0x48fd38~), 없으면 "없음"으로 바뀐다 [확인: 문자열].
-  const slots: [string, EquipPanelSlot, number][] = [
+  const slots: [string, EquipSlotKind, number][] = [
     ['무기', 'weapon', 22],
     ['방어구', 'armor', 86],
     ['보조', 'aux', 150],
@@ -111,10 +112,10 @@ export function equipStatsPanel(
     sunken(g, dx(309 + xOff), dy(gy), dx(79), dy(boxH));
     c.addChild(g);
     const item = slot ? host.state.items[slot.itemId] : undefined;
-    const lit = hover?.slot === key;
+    const on = lit === key;
     // 강조색(COLOR_HIGHLIGHT)은 제목 칸(72×8 DLU) 전체를 채운다(`0x4732f8`).
-    if (lit) c.addChild(new Graphics().rect(dx(313 + xOff), dy(gy + 4), dx(72), dy(8)).fill(C.select));
-    c.addChild(label(`${title}: ${item ? item.name : '없음'}`, dx(313 + xOff), dy(gy + 4), { color: lit ? C.selectText : C.text }));
+    if (on) c.addChild(new Graphics().rect(dx(313 + xOff), dy(gy + 4), dx(72), dy(8)).fill(C.select));
+    c.addChild(label(`${title}: ${item ? item.name : '없음'}`, dx(313 + xOff), dy(gy + 4), { color: on ? C.selectText : C.text }));
     // SS_ICON|SS_SUNKEN(1410~1412): 아이콘 칸은 32×32 큰 그림 크기에 맞춰진다.
     const ig = new Graphics();
     sunken(ig, dx(313 + xOff), dy(gy + 15), 34, 34, C.face);

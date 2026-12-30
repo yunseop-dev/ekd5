@@ -8,8 +8,11 @@ import { parseMaster } from '../../src/data/master.js';
 import { openEquipScreen } from '../../src/scene/town/equipScreen.js';
 import type { TownScreenHost } from '../../src/scene/town/host.js';
 import { openBuyScreen } from '../../src/scene/town/shopScreen.js';
+import { diffText } from '../../src/scene/town/personPanel.js';
 import { C, dx } from '../../src/scene/town/winKit.js';
-import { type PersonSheet, personSheet, SHEET_STATS, sheetWithoutSlot, toEquipState } from '../../src/town/personSheet.js';
+import { type PersonSheet, personSheet, previewItem, previewSheet, SHEET_STATS, toEquipState } from '../../src/town/personSheet.js';
+import { grantItem, unequipItem } from '../../src/town/inventory.js';
+import { shopStock } from '../../src/town/shop.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
 
@@ -60,7 +63,7 @@ describe.skipIf(!hasDataDir)('장비 칸 마우스 올림(실제 DATA.E5)', () =
     expect([lit(stage), rows(stage)]).toEqual([[], plain(now)]);
     for (const [k, name] of [['weapon', '무기'], ['armor', '방어구'], ['aux', '보조']] as const) {
       fire(slot(stage, k), 'pointerover');
-      const next = sheetWithoutSlot(state, now, k);
+      const next = previewSheet(state, now, k, null);
       const want = Object.fromEntries(SHEET_STATS.map((s) => {
         const d = (next[s.key] as number) - (now[s.key] as number);
         return [s.key, d === 0 ? [String(now[s.key])] : [String(next[s.key]), String(d)]];
@@ -69,7 +72,7 @@ describe.skipIf(!hasDataDir)('장비 칸 마우스 올림(실제 DATA.E5)', () =
       fire(slot(stage, k), 'pointerout');
       expect([lit(stage), rows(stage)]).toEqual([[], plain(now)]);
     }
-    expect(sheetWithoutSlot(state, now, 'weapon').atk).toBeLessThan(now.atk);
+    expect(previewSheet(state, now, 'weapon', null).atk).toBeLessThan(now.atk);
     // 왼쪽 단추를 누른 채(스크롤 막대를 끄는 중) 지나가면 강조하지 않는다.
     slot(stage, 'weapon').emit('pointerover', { buttons: 1 } as FederatedPointerEvent);
     expect(lit(stage)).toEqual([]);
@@ -109,13 +112,40 @@ describe.skipIf(!hasDataDir)('장비 칸 마우스 올림(실제 DATA.E5)', () =
     expect([lit(stage), texts(stage).map((t) => t.text)]).toEqual([[], before]);
   });
 
+  it('목록 줄에 올리면 장비 창·구입 창 모두 값은 바뀐 뒤의 값, 차이는 검은 글씨다(`0x46a3bb` → `0x46aeab`)', async () => {
+    const run = async (openIt: (h: TownScreenHost) => Promise<void>, ready: (s: GameState) => { item: number; row: number }): Promise<void> => {
+      const { state, stage, host } = make();
+      const { item, row } = ready(state);
+      void openIt(host);
+      await flush();
+      const now = personSheet(state, 0);
+      const next = previewItem(state, now, item, 1)!;
+      expect(next.atk).not.toBe(now.atk);
+      const body = all(stage).find((c) => c.label === 'list-body')!;
+      vi.spyOn(body, 'toLocal').mockReturnValue({ x: 5, y: row * 17 + 5 } as never);
+      fire(body, 'pointermove');
+      const atk = texts(stage).filter((t) => t.text === String(next.atk) || t.text === diffText(next.atk - now.atk));
+      expect(atk.slice(-2).map((t) => [t.text, t.style.fill])).toEqual([[String(next.atk), C.text], [diffText(next.atk - now.atk), C.text]]);
+      fire(body, 'pointerout');
+      expect(texts(stage).some((t) => t.text === String(now.atk))).toBe(true);
+      expect(texts(stage).some((t) => t.text === diffText(next.atk - now.atk) && t.x > 400 && t.x < 490)).toBe(false);
+    };
+    await run(openEquipScreen, (s) => (grantItem(s, 1, 1), { item: 1, row: 0 }));
+    await run(openBuyScreen, (s) => {
+      unequipItem(s, 0, 'weapon'); // 끼고 있는 것과 같은 상품뿐이라 먼저 푼다
+      const stock = shopStock(s.shops, 2).weapons;
+      const row = stock.findIndex((id) => (previewItem(s, personSheet(s, 0), id, 1)?.atk ?? personSheet(s, 0).atk) !== personSheet(s, 0).atk);
+      return { item: stock[row]!, row };
+    });
+  });
+
   it('상한에 걸린 능력치도 장비 보정만큼 그대로 뺀다(`0x463dfb`)', () => {
     const { state } = make();
     const now = { ...personSheet(state, 0), atk: 400 };
     const eq = { ...toEquipState(state.currentEquip(0)), armorId: null, accessoryId: null };
     const bonus = equipBonus(0, buildEquipment(eq, state.items));
     expect(bonus).toBeGreaterThan(0);
-    expect(sheetWithoutSlot(state, now, 'weapon').atk).toBe(400 - bonus);
-    expect(sheetWithoutSlot(state, { ...now, weapon: null }, 'weapon').atk).toBe(400);
+    expect(previewSheet(state, now, 'weapon', null).atk).toBe(400 - bonus);
+    expect(previewSheet(state, { ...now, weapon: null }, 'weapon', null).atk).toBe(400);
   });
 });

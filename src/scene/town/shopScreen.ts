@@ -5,13 +5,11 @@
 // 상인(담당 장수) 말풍선 + 수치 입력(도구, 수량에 따라 문구가 바뀜)·확인 상자(장비) → 「구입」 한 번으로 거래(`0x46a4e0`~`0x46a6f9`).
 // 매각: 한 번 누르면 상인 말풍선 + 확인 상자(장비 `0x46d030`)·수치 입력(도구 `0x46d4e7`) → 거래. Lv 3 일반 장비를 팔면 열매를 덤으로 받는다(`0x40d989`).
 import { Container, Graphics } from 'pixi.js';
-import { MAX_TOOL_COUNT, bagCount, buyItem, effectiveEquip, sellItem, sellUnstored, storageFullFor } from '../../town/inventory.js';
-import { buyPrice, canPersonClassEquip, equipSlotOf, itemKind, sellPrice } from '../../town/items.js';
-import { personClassId } from '../../town/inventory.js';
+import { MAX_TOOL_COUNT, bagCount, buyItem, sellItem, sellUnstored, storageFullFor } from '../../town/inventory.js';
+import { buyPrice, itemKind, sellPrice } from '../../town/items.js';
 import { buyConfirmText, buyUnitPriceText, sellConfirmText, sellGiftText, sellQuantityText, shopKeepers, topicParticle } from '../../town/shop.js';
-import { personSheet, rosterIds } from '../../town/personSheet.js';
+import { personSheet, previewItem, rosterIds } from '../../town/personSheet.js';
 import { COLUMNS, type ColumnKind, type ItemRow, LIST_COLUMNS, buyRows, itemRowColors, itemRowCompare, sellRows, unstoredSellRow } from '../../town/shopModel.js';
-import type { PersonEquip } from '../../vm/state.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
 import type { DialogFocus } from './dialogFocus.js';
@@ -45,20 +43,6 @@ function goldBox(parent: Container, xLabel: number, xVal: number, wVal: number, 
   parent.addChild(g, label(String(gold), dx(xVal), dy(y - 1) + 1, { align: 'right', w: dx(wVal) - 4 }));
 }
 
-/** 상품을 이 장수가 장비했다고 쳤을 때의 장비(미리보기). 장비할 수 없거나 소모품이면 null. */
-function previewEquip(host: TownScreenHost, personId: number, itemId: number): PersonEquip | null {
-  const state = host.state;
-  const item = state.items[itemId];
-  if (!item) return null;
-  const slot = equipSlotOf(item);
-  if (!slot) return null;
-  if (state.classes.length > 0 && !canPersonClassEquip(state.classes, personClassId(state, personId), item)) return null;
-  const cur = { ...effectiveEquip(state, personId) };
-  if (slot === 'weapon') return { ...cur, weaponId: itemId, weaponLevel: 1 };
-  if (slot === 'armor') return { ...cur, armorId: itemId, armorLevel: 1 };
-  return { ...cur, accessoryId: itemId };
-}
-
 export function openBuyScreen(host: TownScreenHost): Promise<void> {
   return new Promise((resolve) => {
     const state = host.state;
@@ -75,7 +59,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
     const rosterItems = roster.map((id) => ({ name: state.personName(id), cls: personSheet(state, id).className }));
     let personIdx = 0;
     let tab: 0 | 1 = 0;
-    let previewItem: number | null = null;
+    let hoverItem: number | null = null;
     let busy = false;
 
     groupBox(win.body, dx(3), dy(2), dx(238), dy(204), '상품 일람');
@@ -98,7 +82,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       const icons = [host.commandIcon?.(0) ?? null, host.commandIcon?.(2) ?? null];
       tabBar = iconTabs(left, dx(5), dy(11), dx(233), dy(192), SHOP_TAB_TITLES, icons, (i) => {
         tab = i as 0 | 1;
-        previewItem = null;
+        hoverItem = null;
         buildList();
         drawRight();
       });
@@ -108,7 +92,7 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       // 이름·효능·효과·재고·가격 5칸이 가로 스크롤 없이 다 보인다(D-S5/B09) — 같은 폭(229)으로 그린다 [확인: 영상, 크기 조정 코드 미확인].
       list = listView<ItemRow>(left, dx(7), dy(26), dx(229), dy(175), cols, {
         onSelect: (r) => {
-          previewItem = r ? r.itemId : null;
+          hoverItem = r ? r.itemId : null;
           drawRight();
         },
         onActivate: (r) => void doBuy(r),
@@ -128,12 +112,11 @@ export function openBuyScreen(host: TownScreenHost): Promise<void> {
       const pid = roster[personIdx]!;
       const sheet = personSheet(state, pid);
       // 미리보기(장비 뒤 차이)는 무기상 탭에서만 — 도구상 탭은 장수 칸 전체가 꺼진다(D-S6).
-      const pe = tab === 0 && previewItem !== null ? previewEquip(host, pid, previewItem) : null;
       person = shopPersonPanel(host, right, win.body, {
         roster: rosterItems,
         index: personIdx,
         sheet,
-        preview: pe ? personSheet(state, pid, pe) : null,
+        preview: tab === 0 && hoverItem !== null ? previewItem(state, sheet, hoverItem, 1) : null, // 상품은 늘 Lv 1(`0x468b6f`)
         enabled: tab === 0,
         onPerson: (i) => {
           if (i < 0 || i >= roster.length || i === personIdx) return;

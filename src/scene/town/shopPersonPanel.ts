@@ -1,4 +1,4 @@
-// 구입 창(RT_DIALOG 327) 오른쪽 장수 칸: 콤보(이름|병과)·Lv·얼굴·능력치 8종(지금 값 + 장비 뒤 차이, 움푹한 칸 두 개)·
+// 구입 창(RT_DIALOG 327) 오른쪽 장수 칸: 콤보(이름|병과)·Lv·얼굴·능력치 8종(값 + 장비 뒤 차이, 움푹한 칸 두 개. 상품에 마우스를 올리면 값도 바뀐 뒤의 값이다)·
 // 장비 3칸(Exp 보라 막대 + 「n/100」)·뒤로/다음. 도구상 탭이면 칸 전체를 끈다(회색 글자, 얼굴 숨김) [확인: 영상 20s·1633s, D-S6/B09].
 // 좌표는 RT_DIALOG 327 컨트롤 좌표(DLU) 그대로 [확인: 리소스 덤프].
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent } from 'pixi.js';
@@ -6,7 +6,7 @@ import { itemKind } from '../../town/items.js';
 import { type PersonSheet, SHEET_STATS } from '../../town/personSheet.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
-import { equipEffectLines } from './personPanel.js';
+import { diffText, equipEffectLines } from './personPanel.js';
 import { type NameClassItem, nameClassCombo } from './shopWidgets.js';
 import { type Button, type Combo, C, button, dx, dy, label, sunken } from './winKit.js';
 
@@ -29,7 +29,7 @@ export interface ShopPersonPanelOpts {
   roster: NameClassItem[];
   index: number;
   sheet: PersonSheet;
-  /** 고른 상품을 장비했을 때의 값(없으면 차이 칸 비움). */
+  /** 고른 상품을 장비했을 때의 값(없으면 지금 값). */
   preview: PersonSheet | null;
   /** false = 도구상 탭(칸 전체 비활성). */
   enabled: boolean;
@@ -39,12 +39,6 @@ export interface ShopPersonPanelOpts {
 function etched(g: Graphics, x: number, y: number, w: number, h: number): void {
   g.rect(x, y, w - 1, h - 1).stroke({ color: C.shadow, width: 1, alignment: 0 });
   g.rect(x + 1, y + 1, w - 1, h - 1).stroke({ color: C.light, width: 1, alignment: 0 });
-}
-
-/** 차이 글자(「+999」 칸 1016~1019): 양수 +n, 음수 -n, 0 이면 비움. */
-export function diffText(d: number): string {
-  if (d === 0) return '';
-  return d > 0 ? `+${d}` : String(d);
 }
 
 /** 키보드 초점을 받는 컨트롤들. */
@@ -87,12 +81,11 @@ export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay
     sunken(g, dx(278), dy(r.boxY), dx(15) + 2, dy(10));
     sunken(g, dx(295), dy(r.boxY), dx(15) + 2, dy(10));
     const v = sheet[s.key] as number;
-    c.addChild(label(String(v), dx(278), dy(r.boxY) + 1, { align: 'right', w: dx(15) - 1, color: fg }));
-    if (on && o.preview) {
-      const d = (o.preview[s.key] as number) - v;
-      const t = diffText(d);
-      if (t) c.addChild(label(t, dx(295), dy(r.boxY) + 1, { align: 'right', w: dx(15) - 1, color: d > 0 ? 0x0000c0 : 0xc00000 }));
-    }
+    // 장비 창과 같은 `0x46aeab` 가 두 칸을 쓰고, 이 창의 정적 글자는 모두 검정(COLOR_WINDOWTEXT)이다(`0x466c1b` → `0x47366a`).
+    const next = on && o.preview ? (o.preview[s.key] as number) : v;
+    c.addChild(label(String(next), dx(278), dy(r.boxY) + 1, { align: 'right', w: dx(15) - 1, color: fg }));
+    const t = diffText(next - v);
+    if (t) c.addChild(label(t, dx(295), dy(r.boxY) + 1, { align: 'right', w: dx(15) - 1, color: fg }));
   });
 
   // 장비 3칸(1424~1426 SS_ETCHEDFRAME): 제목·아이콘·Lv·Exp 막대·효과 줄.

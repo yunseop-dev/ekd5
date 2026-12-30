@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseMaster } from '../../src/data/master.js';
 import { grantItem } from '../../src/town/inventory.js';
-import { personSheet } from '../../src/town/personSheet.js';
+import { personSheet, previewItem, previewSheet } from '../../src/town/personSheet.js';
 import { COLUMNS, LIST_COLUMNS, buyRows, equipBagRows, equippedCount, sellRows } from '../../src/town/shopModel.js';
 import { SORTIE_CELL_HIT, SORTIE_SLOT_HIT, buildSortieRoster, initialSortieSelection, sortieCellAt, sortieCellPos, sortieCountText, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
 import { GameState } from '../../src/vm/state.js';
@@ -174,7 +174,11 @@ describe.skipIf(!hasDataDir)('구입/매각/장비 목록 줄·장수 정보(실
     expect(sheet.might).toBe(s.persons[0]!.aptitudes[0] * 2); // 화면은 저장값 × 2(0x40743a 둘째 인자 1)
     expect(sheet.weapon?.itemId).toBe(0); // 단검
     expect(sheet.maxHp).toBeGreaterThan(0);
-    const withSword = personSheet(s, 0, { ...s.currentEquip(0), weaponId: 1, weaponLevel: 1 });
+    const withSword = previewItem(s, sheet, 1, 1)!;
     expect(withSword.atk - sheet.atk).toBe(s.items[1]!.power - s.items[0]!.power);
+    // 능력치를 다시 계산하지 않고 보정 차이만 더한다: 상한(400)에 걸려 있어도 그대로 오르내린다(`0x46aeab`).
+    expect(previewItem(s, { ...sheet, atk: 400 }, 1, 1)!.atk).toBe(400 + withSword.atk - sheet.atk);
+    expect(previewSheet(s, { ...sheet, atk: 400 }, 'weapon', null).atk).toBe(400 - s.items[0]!.power);
+    expect(previewItem(s, sheet, s.items.findIndex((it) => it?.name === '반궁'), 1)).toBeNull(); // 군웅은 못 낀다
   });
 });

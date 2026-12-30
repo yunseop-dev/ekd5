@@ -6,31 +6,17 @@
 // 장비할 수 없는 줄은 눌러도 아무 일도 없다. 오른쪽 장비 칸을 누르면 해제(창고로), 오른쪽 단추 = 아이템 정보.
 // 장비 칸에 마우스를 올리면 제목이 강조되고 그 장비를 뺀 능력치가 보인다(`0x46dea9`). 구입 창(327)에는 이 동작이 없다(표 0x490394 가 빈 함수).
 import { Container, Graphics, Rectangle, type FederatedPointerEvent } from 'pixi.js';
-import { effectiveEquip, equipItem, personClassId, unequipItem } from '../../town/inventory.js';
-import { canPersonClassEquip, equipSlotOf } from '../../town/items.js';
+import { equipItem, unequipItem } from '../../town/inventory.js';
+import type { EquipSlotKind } from '../../town/items.js';
 import { shopKeepers } from '../../town/shop.js';
-import { personSheet, rosterIds, sheetWithoutSlot } from '../../town/personSheet.js';
+import { personSheet, previewItem, previewSheet, rosterIds } from '../../town/personSheet.js';
 import { COLUMNS, type ItemRow, LIST_COLUMNS, equipBagRows, itemRowColors, itemRowCompare } from '../../town/shopModel.js';
-import type { PersonEquip } from '../../vm/state.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { DialogFocus } from './dialogFocus.js';
 import type { TownScreenHost } from './host.js';
-import { type EquipPanelSlot, equipStatsPanel, facePanel } from './personPanel.js';
+import { equipStatsPanel, facePanel } from './personPanel.js';
 import { EQUIP_FULL_TEXT, merchantSay } from './shopWidgets.js';
 import { TITLE_H, alertBox, button, combo, dx, dy, groupBox, label, listView, makeWindow, playDialogSound, sunken, type Button, type Combo, type ListRow } from './winKit.js';
-
-function previewWith(host: TownScreenHost, personId: number, row: ItemRow): PersonEquip | null {
-  const state = host.state;
-  const item = state.items[row.itemId];
-  if (!item) return null;
-  const slot = equipSlotOf(item);
-  if (!slot) return null;
-  if (state.classes.length > 0 && !canPersonClassEquip(state.classes, personClassId(state, personId), item)) return null;
-  const cur = { ...effectiveEquip(state, personId) };
-  if (slot === 'weapon') return { ...cur, weaponId: row.itemId, weaponLevel: row.level };
-  if (slot === 'armor') return { ...cur, armorId: row.itemId, armorLevel: row.level };
-  return { ...cur, accessoryId: row.itemId };
-}
 
 export function openEquipScreen(host: TownScreenHost): Promise<void> {
   return new Promise((resolve) => {
@@ -49,15 +35,14 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     win.body.addChild(right);
     let stats = new Container();
     /** 강조된 장비 칸(`[+0x28]`)과 지금 커서 밑의 칸. 아이템 정보·알림이 떠 있는 동안에는 강조가 그대로다(`0x46c71b`·`0x46c76c`). */
-    let hoverSlot: EquipPanelSlot | null = null;
-    let slotUnder: EquipPanelSlot | null = null;
+    let hoverSlot: EquipSlotKind | null = null;
+    let slotUnder: EquipSlotKind | null = null;
     let popups = 0;
     const drawStats = (): void => {
       for (const c of stats.removeChildren()) c.destroy({ children: true });
-      const pid = roster[personIdx]!;
-      const sheet = personSheet(state, pid);
-      const pe = preview ? previewWith(host, pid, preview) : null;
-      equipStatsPanel(host, stats, 0, sheet, pe ? personSheet(state, pid, pe) : null, hoverSlot && { slot: hoverSlot, without: preview ? sheet : sheetWithoutSlot(state, sheet, hoverSlot) });
+      const sheet = personSheet(state, roster[personIdx]!);
+      const next = preview ? previewItem(state, sheet, preview.itemId, preview.level) : hoverSlot ? previewSheet(state, sheet, hoverSlot, null) : null;
+      equipStatsPanel(host, stats, 0, sheet, next, hoverSlot);
     };
     const syncHover = (): void => {
       if (popups > 0 || slotUnder === hoverSlot) return;
@@ -134,7 +119,7 @@ export function openEquipScreen(host: TownScreenHost): Promise<void> {
     list.setRows(toRows());
     drawRight();
     // 장비 칸(무기 22·방어구 86·보조 150 DLU)을 누르면 해제. 다시 그려도 커서 밑 칸이 바뀌지 않게 판정은 한 번만 만든다.
-    const slots: [EquipPanelSlot, number, number][] = [
+    const slots: [EquipSlotKind, number, number][] = [
       ['weapon', 22, 63],
       ['armor', 86, 63],
       ['aux', 150, 53],
