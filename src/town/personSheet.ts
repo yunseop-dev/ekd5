@@ -111,6 +111,29 @@ export function personSheet(state: GameState, personId: number, equipOverride?: 
   };
 }
 
+/**
+ * 장비 창에서 장비 칸에 마우스를 올렸을 때의 값: 화면 값에서 그 칸 장비의 보정만 뺀다(`0x46aeab`, 보정 = `0x463dfb`).
+ * 다시 계산하지 않으므로 상한(400 등)에 걸린 능력치도 보정만큼 그대로 줄어든다.
+ */
+export function sheetWithoutSlot(state: GameState, sheet: PersonSheet, slot: 'weapon' | 'armor' | 'aux'): PersonSheet {
+  const worn = sheet[slot];
+  const item = worn ? state.items[worn.itemId] : undefined;
+  if (!worn || !item) return sheet;
+  const only = { weapon: null, armor: null, accessory: null, ...(slot === 'aux' ? { accessory: item } : { [slot]: { item, level: worn.level } }) };
+  const less = (key: 'maxHp' | 'maxMp' | 'atk' | 'def' | 'spi' | 'agi' | 'mor' | 'move', k: number): number => sheet[key] - equipBonus(k, only);
+  return {
+    ...sheet,
+    atk: less('atk', 0),
+    def: less('def', 1),
+    spi: less('spi', 2),
+    agi: less('agi', 3),
+    mor: less('mor', 4),
+    maxHp: less('maxHp', 5),
+    maxMp: less('maxMp', 6),
+    move: less('move', 7),
+  };
+}
+
 /** 장비 패널·미리보기에 쓰는 「능력치 8종」 순서(대화상자 327/328 의 HP·MP·공격력·정신력·방어력·순발력·사기·이동력). */
 export const SHEET_STATS: { key: keyof PersonSheet; label: string }[] = [
   { key: 'maxHp', label: 'HP' },

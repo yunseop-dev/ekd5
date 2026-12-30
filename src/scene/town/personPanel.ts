@@ -68,11 +68,21 @@ export function sortieInfoPanel(host: TownScreenHost, parent: Container, sheet: 
   return c;
 }
 
+export type EquipPanelSlot = 'weapon' | 'armor' | 'aux';
+
 /**
  * 구입(327)·장비(328) 오른쪽 아래 「능력치 8종 + 장비 3칸」(좌표는 대화상자 328 기준, 327 은 x 가 +4 DLU) [확인: RT_DIALOG].
  * preview 를 주면 「+999」 칸(1016~1019)에 차이를 보인다(양수 +n, 음수 -n, 같으면 비움).
+ * hover 는 마우스가 올라간 장비 칸(장비 창만): 제목 칸을 강조색으로 칠하고(`0x46de1a`), 값 칸은 그 장비를 뺀 값, 차이 칸은 검은 글씨다(`0x46aeab`).
  */
-export function equipStatsPanel(host: TownScreenHost, parent: Container, xOff: number, sheet: PersonSheet, preview: PersonSheet | null): Container {
+export function equipStatsPanel(
+  host: TownScreenHost,
+  parent: Container,
+  xOff: number,
+  sheet: PersonSheet,
+  preview: PersonSheet | null,
+  hover: { slot: EquipPanelSlot; without: PersonSheet } | null = null,
+): Container {
   const c = new Container();
   parent.addChild(c);
   const statY = [84, 98, 118, 132, 146, 160, 174, 188];
@@ -80,25 +90,31 @@ export function equipStatsPanel(host: TownScreenHost, parent: Container, xOff: n
     const y = dy(statY[i]!);
     c.addChild(label(s.label, dx(247 + xOff), y));
     const v = sheet[s.key] as number;
-    c.addChild(label(String(v), dx(274 + xOff), y, { align: 'right', w: dx(15) }));
-    if (preview) {
-      const d = (preview[s.key] as number) - v;
-      if (d !== 0) c.addChild(label(d > 0 ? `+${d}` : String(d), dx(291 + xOff), y, { align: 'right', w: dx(17), color: d > 0 ? 0x0000c0 : 0xc00000 }));
+    const next = preview ?? hover?.without;
+    c.addChild(label(String(preview || !hover ? v : hover.without[s.key]), dx(274 + xOff), y, { align: 'right', w: dx(15) }));
+    if (next) {
+      const d = (next[s.key] as number) - v;
+      const color = !preview ? C.text : d > 0 ? 0x0000c0 : 0xc00000;
+      if (d !== 0) c.addChild(label(d > 0 ? `+${d}` : String(d), dx(291 + xOff), y, { align: 'right', w: dx(17), color }));
     }
   });
   // 제목 칸(1391/1394/1397)은 실행 중 "무기: %s"·"방어구: %s"·"보조: %s"(0x48fd38~), 없으면 "없음"으로 바뀐다 [확인: 문자열].
-  const slots: [string, PersonSheet['weapon'], number][] = [
-    ['무기', sheet.weapon, 22],
-    ['방어구', sheet.armor, 86],
-    ['보조', sheet.aux, 150],
+  const slots: [string, EquipPanelSlot, number][] = [
+    ['무기', 'weapon', 22],
+    ['방어구', 'armor', 86],
+    ['보조', 'aux', 150],
   ];
-  slots.forEach(([title, slot, gy], i) => {
+  slots.forEach(([title, key, gy], i) => {
+    const slot = sheet[key];
     const boxH = i === 2 ? 53 : 63;
     const g = new Graphics();
     sunken(g, dx(309 + xOff), dy(gy), dx(79), dy(boxH));
     c.addChild(g);
     const item = slot ? host.state.items[slot.itemId] : undefined;
-    c.addChild(label(`${title}: ${item ? item.name : '없음'}`, dx(313 + xOff), dy(gy + 4)));
+    const lit = hover?.slot === key;
+    // 강조색(COLOR_HIGHLIGHT)은 제목 칸(72×8 DLU) 전체를 채운다(`0x4732f8`).
+    if (lit) c.addChild(new Graphics().rect(dx(313 + xOff), dy(gy + 4), dx(72), dy(8)).fill(C.select));
+    c.addChild(label(`${title}: ${item ? item.name : '없음'}`, dx(313 + xOff), dy(gy + 4), { color: lit ? C.selectText : C.text }));
     // SS_ICON|SS_SUNKEN(1410~1412): 아이콘 칸은 32×32 큰 그림 크기에 맞춰진다.
     const ig = new Graphics();
     sunken(ig, dx(313 + xOff), dy(gy + 15), 34, 34, C.face);
