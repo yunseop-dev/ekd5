@@ -14,7 +14,8 @@ import { TICK_MS } from './dialogLayout.js';
 export const CLIENT_W = 640;
 export const CLIENT_H = 440;
 
-export type SweepDir = 'ltr' | 'rtl' | 'edges';
+/** 맵을 다시 그리는 차례: 세로줄(왼→오, 오→왼, 양끝→가운데) 또는 가로줄(위→아래, 아래→위). */
+export type SweepDir = 'ltr' | 'rtl' | 'edges' | 'ttb' | 'btt';
 
 export interface OverlayText {
   text: string;
@@ -35,6 +36,7 @@ export type OverlayStep =
   /** 최소 대기 없이 ms 동안 기다리되 클릭하면 바로 끝(`0x42ec06`). */
   | { kind: 'waitClick'; ms: number }
   | { kind: 'restore'; sweep: SweepDir }
+  | { kind: 'bgm'; track: number }
   /** 글자만 지운다(색조는 남김) — 전리품 화면이 「작전 종료 / 보상금」 글자를 걷을 때(`0x44d09c`). */
   | { kind: 'clearText' }
   /** 전리품 띠 한 줄(victoryScreen.ts lootStripPos, x·y 는 전투 창 클라이언트 기준). 그리기는 MapOverlayHooks.lootStrip. */
@@ -88,7 +90,7 @@ export function turnBannerPlan(kind: 'player' | 'ally' | 'enemy', turn: number, 
   ];
 }
 
-/** 「작전개시」(0x5a BATTLE_START_BANNER, `0x44db19`, 문자열 `0x498a04`). 검정 체크(0x1f) → 회색 그림자(0x18/0x15) → 20틱. */
+/** 「작전개시」(0x5a BATTLE_START_BANNER, `0x44db19`, 문자열 `0x498a04`). 검정 체크(0x1f, 양끝→가운데) → 회색 그림자(0x18/0x15) → 20틱 → 위→아래로 걷기. */
 export const BATTLE_START_TEXT = '작전개시';
 
 export function startBannerPlan(viewW: number): OverlayStep[] {
@@ -97,19 +99,19 @@ export function startBannerPlan(viewW: number): OverlayStep[] {
     { kind: 'tint', color: 0x1f, sweep: 'edges' },
     { kind: 'text', item: { text: BATTLE_START_TEXT, size: h, align: 'center', top: 0, colors: [0x18, 0x15, WHITE] } },
     { kind: 'wait', ms: 20 * TICK_MS },
-    { kind: 'restore', sweep: 'edges' },
+    { kind: 'restore', sweep: 'ttb' },
   ];
 }
 
 /**
- * 승리 조건 창(SHOW_CONDITIONS_WND 0x1a → `0x44dd7e`). 테두리 상자가 아니다: 검정 체크 → 왼쪽 위(클라이언트 위 + 72)
+ * 승리 조건 창(SHOW_CONDITIONS_WND 0x1a → `0x44dd7e`). 테두리 상자가 아니다: 검정 체크(덮기·걷기 모두 위→아래) → 왼쪽 위(클라이언트 위 + 72)
  * 「승리조건」(그림자 0x2a/0x28) → 20틱 → 본문 줄마다(앞에 공백 2칸, 30바이트까지) h+16 아래로 내려 회색 그림자 → 20틱씩 →
- * h+64 아래 「제한 턴 수%3u」(그림자 0x1f/0x18) → 20틱 → 20틱 또는 클릭. h = 뷰 폭 < 720 이면 32(`0x44de4d`).
+ * h+64 아래 「제한 턴 수%3u」(그림자 0x1f/0x18) → 20틱 → 최대 2초(`0x42ec06(0x14)`, 누르면 끝). h = 뷰 폭 < 720 이면 32(`0x44de4d`).
  */
 export function conditionsPlan(text: string, turnLimit: number, viewW: number): OverlayStep[] {
   const cols48 = Math.trunc(viewW / 48) * 48;
   const h = cols48 >= 0x3c0 ? 0x40 : cols48 >= 0x2d0 ? 0x30 : 0x20;
-  const steps: OverlayStep[] = [{ kind: 'tint', color: 0x1f, sweep: 'edges' }];
+  const steps: OverlayStep[] = [{ kind: 'tint', color: 0x1f, sweep: 'ttb' }];
   let top = 0x48;
   steps.push({ kind: 'text', item: { text: '승리조건', size: h, align: 'left', top, colors: [0x2a, 0x28, WHITE] } });
   steps.push({ kind: 'wait', ms: 20 * TICK_MS });
@@ -121,7 +123,7 @@ export function conditionsPlan(text: string, turnLimit: number, viewW: number): 
   top += h + 0x40;
   steps.push({ kind: 'text', item: { text: `제한 턴 수${String(turnLimit).padStart(3, ' ')}`, size: h, align: 'left', top, colors: [0x1f, 0x18, WHITE] } });
   steps.push({ kind: 'wait', ms: 20 * TICK_MS });
-  steps.push({ kind: 'waitClick', ms: 20 * TICK_MS });
-  steps.push({ kind: 'restore', sweep: 'edges' });
+  steps.push({ kind: 'waitClick', ms: 2000 });
+  steps.push({ kind: 'restore', sweep: 'ttb' });
   return steps;
 }

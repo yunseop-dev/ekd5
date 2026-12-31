@@ -17,9 +17,10 @@ export interface MapOverlayHooks {
   timeScale?(): number;
   /** 전리품 띠(256×48, 왼쪽 위 = (0,0)) 그림. 없거나 null 이면 그 띠는 건너뛴다(victoryScreen.ts). */
   lootStrip?(name: string): Promise<Container | null>;
+  playBgm?(track: number): void;
 }
 
-/** 열 하나를 다시 그리는 데 드는 시간 [추정: `0x455b28` 한 열 + `0x480ea6` 메시지 처리]. */
+/** 48px 줄(세로 또는 가로) 하나를 다시 그리는 데 드는 시간 [추정: `0x455b28` 한 열 + `0x480ea6` 메시지 처리]. */
 const SWEEP_COL_MS = 20;
 
 const hex = (c: RGB | undefined): number => (c ? (c[0] << 16) | (c[1] << 8) | c[2] : 0);
@@ -73,7 +74,10 @@ export class MapOverlay {
   readonly layer = new Container();
   private readonly tintLayer = new Container();
   private readonly textLayer = new Container();
+  /** 맵을 덮은 48px 줄들. rows 면 가로줄(위에서부터), 아니면 세로줄(왼쪽부터). */
   private cols: TilingSprite[] = [];
+  private rows = false;
+  private tintRgb = 0;
   private readonly hooks: MapOverlayHooks;
 
   constructor(hooks: MapOverlayHooks) {
@@ -94,27 +98,34 @@ export class MapOverlay {
 
   private order(sweep: SweepDir, n: number): number[][] {
     const idx = [...Array(n).keys()];
-    if (sweep === 'ltr') return idx.map((i) => [i]);
-    if (sweep === 'rtl') return idx.reverse().map((i) => [i]);
+    if (sweep === 'ltr' || sweep === 'ttb') return idx.map((i) => [i]);
+    if (sweep === 'rtl' || sweep === 'btt') return idx.reverse().map((i) => [i]);
     const out: number[][] = [];
     for (let i = 0; i < Math.ceil(n / 2); i++) out.push(i === n - 1 - i ? [i] : [i, n - 1 - i]);
     return out;
   }
 
-  private async tint(color: number, sweep: SweepDir): Promise<void> {
+  /** 맵 전체를 덮을 줄을 만든다. 체크무늬는 뷰 왼쪽 위 기준이라(48 은 짝수) 어느 방향으로 잘라도 무늬가 같다. */
+  private buildTint(sweep: SweepDir, visible: boolean): void {
     this.clearTint();
+    this.rows = sweep === 'ttb' || sweep === 'btt';
     const v = this.hooks.view();
-    const tex = checkerTexture(hex(this.hooks.palette()[color]));
-    const n = Math.ceil(v.w / 48);
-    for (let i = 0; i < n; i++) {
-      const w = Math.min(48, v.w - i * 48);
-      const s = new TilingSprite({ texture: tex, width: w, height: v.h });
-      s.position.set(v.x + i * 48, v.y);
-      s.visible = false;
+    const tex = checkerTexture(this.tintRgb);
+    const length = this.rows ? v.h : v.w;
+    for (let at = 0; at < length; at += 48) {
+      const size = Math.min(48, length - at);
+      const s = new TilingSprite({ texture: tex, width: this.rows ? v.w : size, height: this.rows ? size : v.h });
+      s.position.set(v.x + (this.rows ? 0 : at), v.y + (this.rows ? at : 0));
+      s.visible = visible;
       this.tintLayer.addChild(s);
       this.cols.push(s);
     }
-    for (const group of this.order(sweep, n)) {
+  }
+
+  private async tint(color: number, sweep: SweepDir): Promise<void> {
+    this.tintRgb = hex(this.hooks.palette()[color]);
+    this.buildTint(sweep, false);
+    for (const group of this.order(sweep, this.cols.length)) {
       for (const i of group) this.cols[i]!.visible = true;
       await this.hooks.sleep(SWEEP_COL_MS);
     }
@@ -122,6 +133,7 @@ export class MapOverlay {
 
   private async untint(sweep: SweepDir): Promise<void> {
     this.textLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    if (this.rows !== (sweep === 'ttb' || sweep === 'btt')) this.buildTint(sweep, true); // 덮은 방향과 걷는 방향이 다르다
     for (const group of this.order(sweep, this.cols.length)) {
       for (const i of group) if (this.cols[i]) this.cols[i]!.visible = false;
       await this.hooks.sleep(SWEEP_COL_MS);
@@ -158,6 +170,9 @@ export class MapOverlay {
           }
           case 'restore':
             await this.untint(st.sweep);
+            break;
+          case 'bgm':
+            this.hooks.playBgm?.(st.track);
             break;
           case 'clearText':
             this.textLayer.removeChildren().forEach((c) => c.destroy({ children: true }));

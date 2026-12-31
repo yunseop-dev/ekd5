@@ -89,7 +89,7 @@ import { displayName } from './displayName.js';
 import { MapOverlay, shadowText } from './mapOverlay.js';
 import { conditionsPlan, startBannerPlan, turnBannerPlan } from './turnBanner.js';
 import { SAVE_PROMPT_TEXT, VictoryScreenLog, victoryPlan } from './victoryScreen.js';
-import { BATTLE_TITLE_LOGO, BATTLE_TITLE_MS, BATTLE_TITLE_Y, battleTitleText, chapterScreenPlan } from './battleTitleCard.js';
+import { BATTLE_PREPARE_SE, BATTLE_TITLE_HOLD_MS, BATTLE_TITLE_LOGO, BATTLE_TITLE_Y, battleTitleText, chapterScreenPlan } from './battleTitleCard.js';
 import { cursorCss, extractGroupCursor } from './waitCursor.js';
 import { currentWeatherKind, hasLearnedTactic, learnedTacticIds, type WeatherChange } from '../battle/weather.js';
 import { type TargetArea, targetAreaCenter, targetAreaOf } from '../vm/battleMiscOps.js';
@@ -121,7 +121,7 @@ import { openTerrainListWindow } from './terrainList.js';
 import { Cmd, type CmdId, commandEnabled, type UiModeInput } from './hud/commands.js';
 import { FrameView } from './hud/frameView.js';
 import { battleTitleFor } from './battleTitle.js';
-import { getSettings } from './hud/gameSettings.js';
+import { type DialogType, getSettings, resetSettings } from './hud/gameSettings.js';
 import { MinimapView, type MinimapHost } from './hud/minimapView.js';
 import { MinimapWindow, type Rect } from './hud/minimapWindow.js';
 import { openGeneralListWindow, openItemListWindow, openSettingsWindow, openTreasureWindow, openVersionWindow, type WindowHost } from './hud/windows.js';
@@ -138,13 +138,15 @@ import { popupText } from './battleUi/popupText.js';
 import { TerrainPopupView } from './battleUi/terrainPopupView.js';
 import { terrainPopupContent, terrainPopupPosition } from './battleUi/terrainPopup.js';
 import { cursorAreaCells, rangeColorIndex, type RangeKind } from './battleUi/rangeTint.js';
-import { moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from './battleUi/moveClick.js';
+import { EQUIP_LEVEL_WINDOW, equipLevelTexts } from './equipLevelWindow.js';
+import { dialogTextAtOnce, dialogWaitMs, narrationWaitMs, stripWaitMs, waitLevel } from './messageWait.js';
+import { moveClickOutcome, reachedCells, unitRefuseMessage } from './battleUi/moveClick.js';
 import { INITIAL_SORT, type SortedColumn, compareItems, compareTactics, sortByColumn } from '../town/listSort.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battleUi/itemList.js';
 import { loadSmlmap } from '../data/battleMap.js';
 import { LoadGameSignal } from '../vm/loadGame.js';
 import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
-import { cancelTopInfoWindow, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setGaugeTile, setRowPattern, setWindowClientWidth, setWindowPattern } from './town/winKit.js';
+import { cancelTopInfoWindow, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setGaugeTile, setRowPattern, setTextShadow, setWindowClientWidth, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -282,6 +284,8 @@ export class PixiRenderer implements SceneRenderer {
   private actors = new Map<number, ActorVisual>();
   private personGfxOverride = new Map<number, number>();
   private clickSeq = 0;
+  /** 마우스 단추를 누르고 있는 중(`0x42ebc0` 이 떼기를 기다린다). */
+  private pointerHeld = false;
   private audioCache = new Map<string, HTMLAudioElement>();
   /** 데이터 폴더에 없던 소리 파일 이름(BGM track_NN.ogg/mp3 등). 데이터 폴더는 세션 동안 바뀌지 않으니 다시 묻지 않는다 —
    * 예전에는 PLAY_BGM 이 트랙을 바꿀 때마다 같은 404 를 되풀이했다(영천~사수관 한 판에 28건). */
@@ -359,6 +363,7 @@ export class PixiRenderer implements SceneRenderer {
       client: () => ({ x: 0, y: 0, w: BATTLE_CLIENT_W, h: BATTLE_CLIENT_H }),
       timeScale: () => devTimeScale,
       lootStrip: (name) => this.lootStripView(name),
+      playBgm: (track) => this.playBgm(track),
     });
     this.worldLayer.addChild(this.bgLayer, this.actorLayer, this.mapFaceLayer);
     this.bgLayer.addChild(this.bgSprite);
@@ -407,6 +412,7 @@ export class PixiRenderer implements SceneRenderer {
       // 툴바 위 클릭은 게임(대사 넘김·맵 클릭)으로 새지 않는다.
       if (this.hudPointerDown(e)) return;
       this.clickSeq += 1;
+      this.pointerHeld = e.buttons !== 0; // 개발용으로 만든 pointerdown(buttons 0)은 떼는 신호가 오지 않는다
       setDialogPointer(this.canvasToStage(e));
       this.handleTownPointerDown(e);
       this.handleBattlePointerDown(e);
@@ -430,6 +436,7 @@ export class PixiRenderer implements SceneRenderer {
     canvas.addEventListener('pointerleave', () => {
       this.battlePointer = null;
     });
+    for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => (this.pointerHeld = false));
     window.addEventListener('pointerup', () => {
       this.battleLeftHeld = false;
       this.battleTableDrag = null;
@@ -440,6 +447,7 @@ export class PixiRenderer implements SceneRenderer {
         if (this.frame.isEnabled(cmd)) this.runCommand(cmd);
       }
     });
+    document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
     window.addEventListener('keydown', (e) => this.handleBattleKey(e, true));
     window.addEventListener('keyup', (e) => this.handleBattleKey(e, false));
     this.app.ticker.add((ticker) => this.tickBattle(ticker.deltaMS));
@@ -488,7 +496,8 @@ export class PixiRenderer implements SceneRenderer {
       faceEntry: (personId) => this.faceEntries?.[this.faceIndexForPerson(personId)],
       personName: (personId) => displayName(this.state.personName(personId)),
       clickSeq: () => this.clickSeq,
-      messageSpeed: () => 1,
+      messageSpeed: () => waitLevel(getSettings()),
+      windowTile: () => this.hudAssets.windowTile(),
       fonts: () => this.fontData,
       log: (msg) => this.logUnimplemented(0x68, msg, -1),
     });
@@ -523,7 +532,7 @@ export class PixiRenderer implements SceneRenderer {
     // 창 틀 그림(툴바·대리석·양피지·아이콘): EKD5.EXE·CMDICON.DLL·LOGO.E5·MARK.E5. 없으면 그림 없이 그린다.
     await this.hudAssets.preload();
     this.hudAssets.setPalette(this.curPalette);
-    setWindowPattern(this.hudAssets.pattern(8));
+    this.applyWindowType(getSettings().dialogType);
     setRowPattern((color) => this.hudAssets.rowPattern(color));
     setGaugeTile((off) => this.hudAssets.gaugeTile(off));
     this.frame.attachWeather(this.weatherView.container);
@@ -860,14 +869,32 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  private async waitAdvance(): Promise<void> {
+  /**
+   * 대사 한 쪽 뒤의 대기. autoMs 가 null 이면 클릭을 기다렸다가 단추를 뗄 때까지(`0x42ecf3` → `0x42ebc0`), 아니면(대화창 유지를 끔)
+   * 그 시간 동안만 기다리고 누르면 바로 끝난다(`0x42ec06`).
+   */
+  private async waitAdvance(autoMs: number | null): Promise<void> {
+    if (autoMs !== null) return this.waitClickFor(autoMs);
     const seq = this.clickSeq;
     const stopCursor = this.startWaitCursor();
     try {
       while (this.clickSeq <= seq) await sleep(16);
+      await this.waitRelease();
     } finally {
       stopCursor();
     }
+  }
+
+  /** 최대 ms 동안 기다리되 누르면 바로 끝난다(`0x42ec06`). */
+  private async waitClickFor(ms: number): Promise<void> {
+    const seq = this.clickSeq;
+    const until = performance.now() + ms / devTimeScale;
+    while (this.clickSeq === seq && performance.now() < until) await sleep(16);
+  }
+
+  /** 누른 단추를 뗄 때까지(`0x42ebc0`). */
+  private async waitRelease(): Promise<void> {
+    while (this.pointerHeld) await sleep(16);
   }
 
   /** 마을 대사창·전투 말풍선 좌우 전역(dialogLayout.ts SpeakerSide). 1=왼쪽, 0=오른쪽. */
@@ -968,8 +995,9 @@ export class PixiRenderer implements SceneRenderer {
       // 사용자 보고 14: 긴 대사가 창을 넘치던 결함 — 화자 있는 창은 한 페이지 3줄(3.1), 페이지마다
       // 타자 효과 뒤 클릭을 기다리고 다음 페이지로 넘어간다(자동 줄바꿈 없음, 본문의 \n 만으로 나눈다).
       for (const page of paginateDialogBody(body, 3)) {
-        await this.typeInto(this.dialogBody, page);
-        await this.waitAdvance();
+        if (dialogTextAtOnce(getSettings())) this.dialogBody.text = page;
+        else await this.typeInto(this.dialogBody, page);
+        await this.waitAdvance(dialogWaitMs(getSettings()));
       }
     } finally {
       // try/finally: 도중에 예외(BattleDefeatSignal 등)가 나도 modalDepth 가 영원히 남지 않게 한다 —
@@ -1011,8 +1039,9 @@ export class PixiRenderer implements SceneRenderer {
     try {
       // 화자 없는 가운데 창은 한 페이지 4줄(3.1/3.2) — showDialog와 같은 페이지 넘김 규칙.
       for (const page of paginateDialogBody(body, 4)) {
-        await this.typeInto(this.dialogBody, page);
-        await this.waitAdvance();
+        if (dialogTextAtOnce(getSettings())) this.dialogBody.text = page;
+        else await this.typeInto(this.dialogBody, page);
+        await this.waitAdvance(dialogWaitMs(getSettings()));
       }
     } finally {
       this.dialogBox.visible = false;
@@ -1070,7 +1099,7 @@ export class PixiRenderer implements SceneRenderer {
       if (ch !== '\n' && this.clickSeq === startSeq) await sleep(TYPE_MS);
       this.narrationText.text = narrationVisibleText(this.narrationLines);
     }
-    if (wait) await this.waitAdvance();
+    if (wait) await this.waitAdvance(narrationWaitMs(getSettings()));
   }
 
   /** 띠·글자를 지우고 커서를 첫 줄로. 원본은 SCENE_SETUP이 장면 모드 루프를 다시 들어가며 화면을 새로 그릴 때 사라진다. */
@@ -1088,78 +1117,18 @@ export class PixiRenderer implements SceneRenderer {
     return { visible: this.narrationInit && this.narrationBg.visible, text: this.narrationInit && this.narrationText.visible ? this.narrationText.text : '' };
   }
 
-  private captionText = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily, fontSize: 18 }) });
-  private captionBg = new Graphics();
-  private captionInit = false;
-
-  private initCaption(): void {
-    if (this.captionInit) return;
-    this.captionInit = true;
-    this.uiLayer.addChild(this.captionBg, this.captionText);
-    this.captionText.anchor.set(0.5);
-    this.captionText.position.set(CANVAS_W / 2, 160);
-    this.captionBg.visible = false;
-    this.captionText.visible = false;
-  }
-
-  private async showCaptionText(text: string): Promise<void> {
-    this.initCaption();
-    this.captionText.text = text;
-    this.captionBg.clear().rect(CANVAS_W / 2 - 120, 136, 240, 48).fill({ color: 0x000000, alpha: 0.7 });
-    this.captionBg.visible = true;
-    this.captionText.visible = true;
-    await sleep(1000);
-    this.captionBg.visible = false;
-    this.captionText.visible = false;
-  }
-
-  // PLACE_CAPTION(0x17)·CHAPTER_TITLE(0x18): 원작은 화면 가운데 작은 양피지 라벨 + 위 띠 장소 라벨 갱신(D19·D38, 영상 1227s
-  // 「조조 거병」, 1905s 「진류 조조군 본진」). 왼쪽 라벨 = 장 제목, 오른쪽 라벨 = 장소.
+  // PLACE_CAPTION(0x17)·CHAPTER_TITLE(0x18)·TIME_CAPTION(0x69): 위 띠의 라벨을 갈고(왼쪽 = 장 제목, 오른쪽 = 장소) 양피지 띠 자막을 띄운다
+  // (`0x40bf4e`, `0x40bf7e`, `0x415e48` 이 모두 `0x431c4c(2, …)`. D19·D38, 영상 1227s 「조조 거병」, 1905s 「진류 조조군 본진」).
   async placeCaption(text: string): Promise<void> {
     this.townLabelRight = text;
-    await this.showParchment(text);
+    await this.showStripBanner(text);
   }
   async chapterTitle(text: string): Promise<void> {
     this.townLabelLeft = text;
-    await this.showParchment(text);
-  }
-
-  private parchmentBox = new Container();
-
-  /**
-   * 양피지 라벨/띠(MARK.E5 양피지 무늬 + 짙은 남색 글자, 테두리 밝은 선·그림자). at = null 이면 화면 가운데 장소 라벨(영상 1227s:
-   * 약 130×50 px), 아니면 그 화면 좌표 근처 띠(이동 범위 밖 안내 D-B9, 영상 S_01 386s). 1초.
-   */
-  private async showParchment(text: string, at: { x: number; y: number } | null = null): Promise<void> {
-    const box = this.parchmentBox;
-    for (const c of box.removeChildren()) c.destroy({ children: true });
-    const t = new Text({ text, style: new TextStyle({ fill: 0x1a2a6a, fontFamily: ['GulimChe', 'Gulim', 'Malgun Gothic', 'sans-serif'], fontSize: 14, fontWeight: 'bold', letterSpacing: 2 }) });
-    t.resolution = 2;
-    const w = Math.max(at ? 160 : 130, Math.ceil(t.width) + 48);
-    const h = at ? 46 : 50;
-    const tex = this.hudAssets.parchment();
-    const g = new Graphics();
-    g.rect(3, 3, w, h).fill({ color: 0x000000, alpha: 0.35 });
-    box.addChild(g);
-    if (tex) patternFill(box, 0, 0, w, h, tex);
-    else box.addChild(new Graphics().rect(0, 0, w, h).fill(0xd8c8a0));
-    const edge = new Graphics();
-    edge.rect(0.5, 0.5, w - 1, h - 1).stroke({ color: 0xf4ecd0, width: 1 });
-    edge.rect(1.5, 1.5, w - 3, h - 3).stroke({ color: 0x8a7a58, width: 1 });
-    box.addChild(edge);
-    t.anchor.set(0.5);
-    t.position.set(w / 2, h / 2);
-    box.addChild(t);
-    const x = at ? Math.max(4, Math.min(CANVAS_W - w - 4, at.x - w / 2)) : CANVAS_W / 2 - w / 2;
-    const y = at ? Math.max(BATTLE_VIEW_Y + 4, Math.min(BATTLE_VIEW_Y + BATTLE_VIEW_H - h - 4, at.y)) : 40 + 200 - h / 2 - 50;
-    box.position.set(Math.round(x), Math.round(y));
-    if (!box.parent) this.uiLayer.addChild(box);
-    box.visible = true;
-    await sleep(1000);
-    box.visible = false;
+    await this.showStripBanner(text);
   }
   async timeCaption(text: string): Promise<void> {
-    await this.showCaptionText(text);
+    await this.showStripBanner(text);
   }
 
   // ---- 장 전환 화면(0x67 CHAPTER_SCREEN) ----
@@ -1175,28 +1144,29 @@ export class PixiRenderer implements SceneRenderer {
     this.chapterScreenBg.rect(0, 0, CANVAS_W, CANVAS_H).fill({ color: 0x000000 });
     this.chapterScreenBox.addChild(this.chapterScreenBg, this.chapterScreenText);
     this.chapterScreenBox.visible = false;
-    this.app.stage.addChild(this.chapterScreenBox);
+    this.app.stage.addChildAt(this.chapterScreenBox, this.app.stage.getChildIndex(this.fadeOverlay)); // 툴바는 그대로 보인다(영상 1133 s)
   }
 
   /**
-   * CHAPTER_SCREEN(0x67, `0x40bd20`): 검은 화면에 「제N장」(표: 서장/제1장/제2장/제3장/종장)을 64px 흰 글자(회색 그림자)로
-   * 최소 20틱 + 20틱 또는 클릭 → 지우고 같은 자리에 부제를 최소 20틱 + 40틱 또는 클릭(D39, 영상 1133~1136 s).
+   * CHAPTER_SCREEN(0x67, `0x40bd20`): 검은 화면에 「제N장」(표: 서장/제1장/제2장/제3장/종장)을 64px 흰 글자(회색 그림자)로 밝아지며
+   * 보였다가(최대 2초, 누르면 바로) 어두워지고, 부제도 같은 식으로 최대 4초(D39, 영상 1133~1136 s). 끝나면 화면은 검은 채다 — 0x67 을
+   * 쓰는 R 파일 다섯 개 모두 뒤에 SCENE_SETUP·FADE_IN 이 와서 밝힌다.
    */
   async chapterScreen(chapter: number, subtitle: string): Promise<void> {
     this.openModal();
     this.townLabelLeft = ''; // `0x40bd69`: 마을 띠의 장 제목·장소를 비우고 시작한다
     this.townLabelRight = ''; // `0x40bd6e`
     this.initChapterScreen();
+    this.setFade(0);
     this.chapterScreenBox.visible = true;
     const pal = this.curPalette.length ? this.curPalette : DEFAULT_PAL;
     try {
       for (const scene of chapterScreenPlan(chapter, subtitle)) {
         this.resetFrame(this.chapterScreenText);
         if (scene.text.kind === 'text') this.chapterScreenText.addChild(shadowText(scene.text.item, pal));
-        await sleep(scene.minMs);
-        const startSeq = this.clickSeq;
-        const deadline = performance.now() + scene.clickMs / devTimeScale;
-        while (this.clickSeq === startSeq && performance.now() < deadline) await sleep(16);
+        await this.fadeIn(); // `0x4209b5`
+        await this.waitClickFor(scene.clickMs);
+        await this.fadeOut(); // `0x420b72`
       }
     } finally {
       this.resetFrame(this.chapterScreenText);
@@ -1229,7 +1199,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /**
    * CHOICE(0x12, `0x43037f`): 회색 무늬 창(종류 1, 432×96)을 뷰 가운데(choiceWindowPos)에 그리고 → 얼굴 15단계 페이드인 →
-   * 흰 글상자·모서리·안쪽 꼬리 → 줄마다 타자 효과 + 10틱(`0x4306f7`). 마우스를 올린 줄은 파란 띠(0x3a) + 흰 글자(`0x430998`,
+   * 흰 글상자·모서리·안쪽 꼬리 → 줄마다 한 번에 찍고 10틱(`0x4306f7`). 마우스를 올린 줄은 파란 띠(0x3a) + 흰 글자(`0x430998`,
    * 288×18), 누르면 그 띠가 빨강(0x28)으로 바뀌고 2틱 뒤 확정(`0x4308fa`~`0x430971`)(D05, 영상 575·1801 s). 위치는 화자를 따라가지 않는다(D06 — 영상 95·575·1711 s 모두 같은 자리).
    */
   async showChoice(lines: string[], speakerId: number, viaScript = true): Promise<number> {
@@ -1279,7 +1249,7 @@ export class PixiRenderer implements SceneRenderer {
         this.choiceBox.addChild(bar, label);
         this.choiceBars.push(bar);
         this.choiceLabels.push(label);
-        await this.typeInto(label, choiceLineText(i, line));
+        label.text = choiceLineText(i, line); // 줄은 한 번에 찍는다(`0x42ee70` 마지막 인자 0)
         await sleep(10 * TYPE_MS);
       }
       this.choiceLabels.forEach((label, i) => {
@@ -1330,16 +1300,16 @@ export class PixiRenderer implements SceneRenderer {
     return true;
   }
 
-  async showMessage(text: string, opts?: { strip?: boolean }): Promise<void> {
-    if (opts?.strip) await this.showStripBanner(text);
-    else await this.showCaptionText(text);
+  async showMessage(text: string): Promise<void> {
+    await this.showStripBanner(text);
   }
 
   private stripBox = new Container();
 
   /**
-   * 화면 위 가운데 양피지 띠(`0x431c4c` 모드 2 → `0x431a4d`/`0x431bb3`: 아이템 획득·레벨업). 창 그림은 대사창과 같은 종류 0,
-   * 글자는 비트맵 글꼴 남색(0xac). (속도+1)×10틱 보이고 클릭하면 바로 닫는다(`0x431c1b`~`0x431c31`).
+   * 화면 위 가운데 양피지 띠(`0x431c4c` 모드 2 → `0x431a4d`/`0x431bb3`: 장소·시간 자막, 아이템 획득, 레벨업, 이동 범위 밖 알림 등). 창 그림은 대사창과 같은 종류 0,
+   * 글자는 비트맵 글꼴 남색(0xac). (메시지 대기+1)초 보이고(보통이면 2초 [영상 s00 1005 s 등 2.00초]) 누르면 바로 닫는다(`0x431c1b`~`0x431c31`).
+   * 다음 진행은 단추를 뗄 때까지 기다린다(`0x42ebc0`).
    */
   private async showStripBanner(text: string): Promise<void> {
     this.openModal();
@@ -1356,9 +1326,9 @@ export class PixiRenderer implements SceneRenderer {
     if (!box.parent) this.uiLayer.addChild(box);
     box.visible = true;
     try {
-      const seq = this.clickSeq;
-      // 메시지 속도 설정은 일기토와 같이 1 로 고정(1초).
-      for (let t = 0; t < 1000 && this.clickSeq === seq; t += 50) await sleep(50);
+      await this.waitClickFor(stripWaitMs(getSettings()));
+      box.visible = false;
+      await this.waitRelease();
     } finally {
       box.visible = false;
       this.closeModal();
@@ -1387,8 +1357,11 @@ export class PixiRenderer implements SceneRenderer {
     await sleep(ms);
   }
 
+  private fadeStep = FADE_FULL;
+
   /** 화면 밝기 단계 0(검정)~10(그대로). 원작은 팔레트 10~245 번을 이 단계로 다시 올린다(data/fxBlend.ts fadeLevel). */
   private setFade(step: number): void {
+    this.fadeStep = step;
     this.fadeOverlay.visible = step < FADE_FULL;
     this.fadeOverlay.filters = step === 0 ? [] : [this.fadeFilter]; // 0 은 검은 칠 그대로
     setFadeStep(this.fadeFilter, step);
@@ -1478,12 +1451,28 @@ export class PixiRenderer implements SceneRenderer {
       }
       if (requestId !== this.bgmRequestId) return; // 그 사이 더 최근 PLAY_BGM(정지 포함)이 와서 이 응답은 낡았다.
       this.bgmTrack?.pause();
-      if (!audio) return; // BGM은 원작 CD-DA라 데이터 폴더/사용자 폴더 둘 다 없으면 조용히 무음(ekd5-scene-notes.md 5절)
       this.bgmTrack = audio;
+      if (!audio) return; // BGM은 원작 CD-DA라 데이터 폴더/사용자 폴더 둘 다 없으면 조용히 무음(ekd5-scene-notes.md 5절)
       audio.loop = true;
-      if (!getSettings().bgm) return; // 환경설정 「게임 중의 BGM을 듣는다」 끔
-      void audio.play().catch(() => undefined);
+      this.startBgm();
     })();
+  }
+
+  /** 걸린 BGM 을 울린다. 환경설정 「게임 중의 BGM을 듣는다」가 꺼졌거나 화면이 숨어 있으면 울리지 않는다. */
+  private startBgm(): void {
+    if (this.bgmTrackNo < 0 || !getSettings().bgm || document.hidden) return;
+    void this.bgmTrack?.play().catch(() => undefined);
+  }
+
+  /** 창 최소화(`0x47df46`)·되돌리기(`0x47dfbd`): BGM 과 되풀이하는 효과음을 멈췄다가 잇는다. 웹에서는 탭이 숨는 것을 최소화로 본다. */
+  private handleVisibilityChange(): void {
+    if (document.hidden) {
+      this.bgmTrack?.pause();
+      this.seChannel.suspend();
+    } else {
+      this.startBgm();
+      this.seChannel.resume();
+    }
   }
 
   /** 효과음(PLAY_SE 0x23 과 화면·창·전투 연출). 한 번에 하나만 울린다 — 방식은 seChannel.ts. */
@@ -1567,7 +1556,8 @@ export class PixiRenderer implements SceneRenderer {
     const m = this.modeInput();
     // 메뉴·툴바로 연 창(환경설정 등 Win32 모달 대화상자)이 떠 있는 동안 원작 툴바는 색이 그대로다(B05, 영상 1614 s) —
     // 그림만 열기 전 상태로 두고, 실행은 commandEnabled(modal) 가 막는다.
-    if (!this.hudWindowOpen) this.frame.setEnabled((cmd) => commandEnabled(cmd, m));
+    // 「게임 종료」의 끝맺음 그림은 명령이 도는 중이지만 띠가 바뀌므로 다시 그린다(`0x478057(0)`: 모두 회색).
+    if (!this.hudWindowOpen || this.logoScreen) this.frame.setEnabled((cmd) => commandEnabled(cmd, m));
     if (!this.battleViewVisible) {
       this.frame.setKanyuudo(this.state.kanyuudo);
       this.frame.setTownLabels(this.townLabelLeft, this.townLabelRight);
@@ -1608,7 +1598,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private windowHost(): WindowHost {
-    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), messageIcon: () => this.messageIcon(), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r) };
+    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), messageIcon: () => this.messageIcon(), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r), previewWindowType: (t) => this.applyWindowType(t) };
   }
 
   /** 메뉴·툴바로 연 창(모달). 닫힐 때까지 다른 명령·맵 입력을 막는다. */
@@ -1640,7 +1630,10 @@ export class PixiRenderer implements SceneRenderer {
       case Cmd.Quit:
         void this.runHudWindow(async () => {
           const quit = messageBox(this.app.stage, { title: '三國志曹操傳 종료', text: '三國志曹操傳을 종료하겠습니까?', buttons: ['예', '아니오'], icon: await this.messageIcon() });
-          if ((await quit.answer) === 0) location.reload();
+          if ((await quit.answer) === 0) {
+            await this.showClosing();
+            location.reload();
+          }
         });
         return;
       case Cmd.Settings:
@@ -1723,7 +1716,16 @@ export class PixiRenderer implements SceneRenderer {
     const s = getSettings();
     if (!s.se) this.seChannel.stop(); // `0x41dfbc`
     if (!s.bgm) this.bgmTrack?.pause();
-    else if (this.bgmTrack && this.bgmTrackNo >= 0) void this.bgmTrack.play().catch(() => undefined);
+    else this.startBgm();
+    this.applyWindowType(s.dialogType);
+  }
+
+  /** 「대화 상자의 상태」(`0x40b367`): 이제부터 만드는 창·선택지·일기토의 바탕 무늬와 창 글자의 그림자. */
+  private applyWindowType(type: DialogType): void {
+    this.hudAssets.setWindowType(type);
+    setWindowPattern(this.hudAssets.windowPattern());
+    setTextShadow(type === 1);
+    this.dialogSkin.marbleTile = this.hudAssets.windowTile();
   }
 
   /** 개발 전용: 창 틀 상태(Playwright 확인용). */
@@ -1887,7 +1889,7 @@ export class PixiRenderer implements SceneRenderer {
       return;
     }
     const label = this.townButtonSpecs.find((s) => s.key === key)?.label ?? key;
-    void this.showCaptionText(`(${label}: 미구현)`);
+    void this.showStripBanner(`(${label}: 미구현)`);
   }
 
   /**
@@ -2160,10 +2162,15 @@ export class PixiRenderer implements SceneRenderer {
 
   // ---- 동영상/엔딩(0x22 PLAY_MOVIE, 0x0f GAME_END) ----
 
-  /** AVI 파일이 없어 짧은 자막으로 대신한다. */
-  async playMovie(n: number): Promise<void> {
-    const names = ['LOGO.AVI', 'OPEN.AVI', 'END.AVI'];
-    await this.showCaptionText(`(동영상: ${names[n] ?? 'AVI'})`);
+  /**
+   * PLAY_MOVIE(0x22, `0x431d07`): 단추를 떼기를 기다렸다가 BGM·효과음을 끄고 화면을 검게 한 뒤 AVI 를 튼다. AVI 는 원본 데이터 폴더에
+   * 없으므로(CD 쪽 파일) 상자 없이 건너뛴다. 쓰는 대본은 R_01 하나이고 바로 뒤에 BGM 과 장 화면이 온다.
+   */
+  async playMovie(_n: number): Promise<void> {
+    await this.waitRelease();
+    this.playBgm(255);
+    this.seChannel.stop();
+    this.setFade(0);
   }
 
   /** 지금 떠 있는 엔딩 장면(헤드리스 확인용). */
@@ -2231,10 +2238,8 @@ export class PixiRenderer implements SceneRenderer {
       this.endingPhase = 'closing';
       await this.fadeIn();
       await sleep(ENDING_WAIT.closing);
-      const seq = this.clickSeq;
       this.endingPhase = 'closingClick';
-      const until = performance.now() + ENDING_WAIT.closingClick / devTimeScale;
-      while (this.clickSeq === seq && performance.now() < until) await sleep(16);
+      await this.waitClickFor(ENDING_WAIT.closingClick);
       this.playBgm(255);
       await this.fadeOut(); // `0x42dcf0` → `0x42dd1f`
       this.endingPhase = 'end';
@@ -2242,6 +2247,26 @@ export class PixiRenderer implements SceneRenderer {
       this.clearLogoPicture();
       this.closeModal();
     }
+  }
+
+  /**
+   * 게임을 끝낼 때의 끝맺음 그림(`0x42dcf0(1)` → `0x42ddbc`): 어두워짐 → 소리 끔 → LOGO.E5[6] 이 밝아짐 → 최대 6초(누르면 바로) → 어두워짐.
+   * 메뉴 「게임 종료」, 시작 메뉴 「게임 종료」, 게임 오버 「아니오」가 모두 지난다. 엔딩은 제 끝에 같은 그림을 보였으므로 부르지 않는다(인자 0).
+   */
+  async showClosing(): Promise<void> {
+    this.openModal();
+    if (this.townPanelVisible) await this.setTownPanel(false, 0, [], []); // `0x41c64e`
+    if (this.fadeStep > 0) await this.fadeOut();
+    this.playBgm(255);
+    this.seChannel.stop();
+    await this.waitRelease();
+    this.clearSceneForLogo();
+    await this.ensureLogo();
+    this.showLogoPicture(CLOSING_PICTURE);
+    this.endingPhase = 'closing';
+    await this.fadeIn();
+    await this.waitClickFor(6000); // `0x42eb00(2)`
+    await this.fadeOut();
   }
 
   /** 개발 전용: 엔딩 장면 이름(null = 엔딩 아님). */
@@ -2543,7 +2568,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 전투 세션 시작(戦前処理 SCENE_SETUP 모드 3 직전): 그래픽을 읽고 첫 아군 유닛 쪽으로 화면을 맞춘다. */
   async beginBattle(session: BattleSession): Promise<void> {
-    this.seChannel.stop(); // 전투 준비(`0x44f14c`·`0x44f3fe`)
+    if (!this.battleResuming) this.seChannel.stop(); // 전투 준비(`0x44f14c`)
     this.initBattleLayer();
     this.battleSession = session;
     this.battleViewSession = session;
@@ -3067,7 +3092,7 @@ export class PixiRenderer implements SceneRenderer {
   private menuArt(): MenuArt {
     return {
       stone: this.hudAssets.pattern(10),
-      marble: this.hudAssets.pattern(8),
+      marble: this.hudAssets.windowPattern(),
       cmdIcon: (i, disabled) => this.hudAssets.commandIcon(i, disabled),
       barTile: (kind) => this.battleArt.barTile(kind),
     };
@@ -3443,7 +3468,7 @@ export class PixiRenderer implements SceneRenderer {
       if (outcome.kind === 'reject') {
         // 범위 밖: 원작은 범위·선택을 그대로 두고 양피지 띠로 알린다(D-B9, `0x43f8fd`, 영상 S_01 386s). 취소는 오른쪽 클릭.
         this.playSe(2, 1);
-        void this.showParchment(outcome.message, rejectStripAnchor(cellToStage(cell.x, cell.y, this.battleScroll), CELL_PX));
+        void this.showStripBanner(outcome.message);
         return;
       }
       if (cell.x === u.x && cell.y === u.y) {
@@ -4607,50 +4632,31 @@ export class PixiRenderer implements SceneRenderer {
     }
   }
 
-  /**
-   * 장비 레벨업 창(`0x4087df` 뒷부분): 전투 화면 가운데 256×96 — 아이템 그림 32×32 (16, 16), 이름·「Lv n」 (72, 12), 장수 이름(색 0x3a)·
-   * 「장비중」 (72, 36), 능력치 「+옛 -> +새」 (72, 60). 10틱 둔 뒤 최대 40틱, 클릭하면 바로 닫는다.
-   */
+  /** 장비 레벨 상승 창(`0x4087df` 뒷부분, equipLevelWindow.ts): 양피지 창 + 비트맵 글꼴. 10틱 둔 뒤 최대 4초, 누르면 바로 닫는다. */
   async battleEquipWindow(info: { itemId: number; level: number; personName: string }): Promise<void> {
     const item = this.battleViewSession?.getItems()[info.itemId];
     if (!item || !this.battleViewVisible) return;
-    const W = 256;
-    const H = 96;
+    await this.dialogSkin.load();
+    const L = EQUIP_LEVEL_WINDOW;
+    const pal = this.windowPalette();
     const box = new Container();
-    const frame = new Graphics();
-    frame.rect(0, 0, W, H).fill(0xc0c0c0);
-    const body = new Container();
-    patternFill(body, 3, 3, W - 6, H - 6);
-    const edge = new Graphics();
-    edge.rect(0, 0, W, H).stroke({ color: 0x000000, width: 1, alignment: 0 });
-    edge.moveTo(1, H - 2).lineTo(1, 1).lineTo(W - 2, 1).stroke({ color: 0xffffff, width: 1, alignment: 0 });
-    box.addChild(frame, body, edge);
+    box.addChild(this.dialogSkin.frame(pal, 0, L.w, L.h));
     const icon = await this.townItemIcon(info.itemId, 32);
-    if (icon) {
-      const sp = new Sprite(icon);
-      sp.position.set(16, 16);
-      box.addChild(sp);
-    }
-    const text = (t: string, x: number, y: number, fill = 0x000000): Text => {
-      const o = new Text({ text: t, style: new TextStyle({ fill, fontFamily: ['GulimChe', 'Gulim', 'Malgun Gothic', 'sans-serif'], fontSize: 16 }) });
-      o.resolution = 2;
-      o.position.set(x, y);
-      box.addChild(o);
-      return o;
-    };
-    const name = text(item.name, 72, 12);
-    text(`Lv ${info.level}`, 72 + Math.ceil(name.width) + 16, 12);
-    const who = text(info.personName, 72, 36, 0xc02020);
-    text('장비중', 72 + Math.ceil(who.width) + 8, 36);
+    if (icon) box.addChild(Object.assign(new Sprite(icon), L.icon));
     const stat = ['공격력', '방어력', '정신력'][statOf(item.type)] ?? '';
-    text(`${stat} +${itemPowerAtLevel(item, info.level - 1)} -> +${itemPowerAtLevel(item, info.level)}`, 72, 60);
-    box.position.set(Math.round(BATTLE_VIEW_X + BATTLE_VIEW_W / 2 - W / 2), Math.round(BATTLE_VIEW_Y + BATTLE_VIEW_H / 2 - H / 2));
+    const values = { stat, before: itemPowerAtLevel(item, info.level - 1), after: itemPowerAtLevel(item, info.level) };
+    for (const t of equipLevelTexts({ item: item.name, level: info.level, person: displayName(info.personName), ...values })) {
+      const fill = rgbOf(pal, t.color, 0x000000);
+      const label = new HybridText(this.fontData, new TextStyle({ fill, fontFamily, fontSize: 16 }), { fill, lineHeight: 20 });
+      label.text = t.text;
+      label.position.set(t.x, t.y);
+      box.addChild(label);
+    }
+    box.position.set(L.x, L.y);
     this.battleLayer.addChild(box);
     try {
-      await this.wait(10 * 50);
-      const seq = this.clickSeq;
-      const until = performance.now() + 2000 / devTimeScale;
-      while (this.clickSeq === seq && performance.now() < until) await sleep(16);
+      await this.wait(L.holdTicks * 50);
+      await this.waitClickFor(L.clickMs);
     } finally {
       box.destroy({ children: true });
     }
@@ -4940,7 +4946,7 @@ export class PixiRenderer implements SceneRenderer {
   async battleVictory(gold: number, loot: string[], final: boolean): Promise<void> {
     this.victoryScreens.push({ gold, loot, final, mapView: this.battleViewVisible });
     if (!this.battleViewVisible) {
-      await this.showCaptionText(`보상금 ${gold}`);
+      await this.showStripBanner(`보상금 ${gold}`);
       return;
     }
     await this.mapOverlay.play(victoryPlan(gold, loot, final, BATTLE_VIEW_W, BATTLE_CLIENT_H));
@@ -5031,7 +5037,6 @@ export class PixiRenderer implements SceneRenderer {
     this.battleStripReady = true;
     this.updateBattleHud();
     this.minimap.restore(getSettings().autoMinimap);
-    if (view.bgm >= 0) this.playBgm(view.bgm);
   }
 
   captureTownView(): TownViewState {
@@ -5050,9 +5055,9 @@ export class PixiRenderer implements SceneRenderer {
     for (const [personId, gfx] of view.personGfx) this.setPersonGfx(personId, gfx);
     for (const a of view.actors) this.placePerson(a.id, a.x, a.y, a.dir, a.pose);
     this.townLabelLeft = view.labels.left;
-    this.townLabelRight = view.labels.right;
-    this.setFade(FADE_FULL);
     if (view.bgm >= 0) this.playBgm(view.bgm);
+    await this.fadeIn(); // `0x42c724`: 화면이 나타난 뒤 장소 칸을 채우고 같은 글을 띠 자막으로 한 번 더 띄운다(`0x42c96b`)
+    if (view.labels.right) await this.placeCaption(view.labels.right);
   }
 
   /**
@@ -5118,27 +5123,43 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   /**
-   * 전투 진입 타이틀(`0x44f481`, battleTitleCard.ts): LOGO.E5[4] 돌 문양을 (0, 56)에, 그 위 64px 「OO 전투」(회색 그림자).
-   * 원작은 맵을 읽는 동안 떠 있다 — 여기서는 약 1.5초(영상 160~161.5 s) 보인 뒤 걷는다.
+   * 전투 준비 화면(`0x44f47e`, battleTitleCard.ts): BGM 을 끄고 SE04 를 되풀이하며 LOGO.E5[4] 돌 문양 위 64px 「OO 전투」(회색 그림자)를
+   * 밝혔다가 어둡게 한다. 끝나면 화면은 검은 채다 — 새 전투는 대본의 FADE_IN(모든 S 파일의 SCENE_SETUP 3 뒤), 불러온 전투는
+   * resumeBattle 이 밝힌다. resumed = 전투 저장을 불러온 경우(`0x44f0e9`: 글을 읽히는 30틱이 없다).
    */
-  async battleTitleCard(title: string): Promise<void> {
-    await this.ensureLogo();
+  async battleTitleCard(title: string, resumed = false): Promise<void> {
+    this.battleResuming = resumed;
+    this.setFade(0);
+    this.playBgm(255);
+    this.playSe(BATTLE_PREPARE_SE, 0); // `0x44f4e3`, `0x44f158`
     const box = new Container();
-    // 위 띠(툴바·빈 라벨 칸)는 덮지 않는다 — 맵 자리(y 56~)만 검게 칠하고 돌 문양을 얹는다(B12).
-    box.addChild(new Graphics().rect(0, BATTLE_VIEW_Y, CANVAS_W, CANVAS_H - BATTLE_VIEW_Y).fill({ color: 0x000000 }));
-    const stone = this.logoEntries?.[BATTLE_TITLE_LOGO];
-    const pal = this.logoPalette ?? this.windowPalette();
-    if (stone && stone.length >= 640 * 400) box.addChild(Object.assign(new Sprite(indexedToTexture(stone.subarray(0, 640 * 400), pal, 640, 400)), { x: 0, y: BATTLE_TITLE_Y }));
-    const t = battleTitleText(title);
-    if (t.kind === 'text') box.addChild(shadowText(t.item, this.curPalette.length ? this.curPalette : pal));
-    this.titleCardBox = box;
-    this.app.stage.addChild(box);
     try {
-      await sleep(BATTLE_TITLE_MS);
+      await this.ensureLogo();
+      // 위 띠(툴바·빈 라벨 칸)는 덮지 않는다 — 맵 자리(y 56~)만 검게 칠하고 돌 문양을 얹는다(B12).
+      box.addChild(new Graphics().rect(0, BATTLE_VIEW_Y, CANVAS_W, CANVAS_H - BATTLE_VIEW_Y).fill({ color: 0x000000 }));
+      const stone = this.logoEntries?.[BATTLE_TITLE_LOGO];
+      const pal = this.logoPalette ?? this.windowPalette();
+      if (stone && stone.length >= 640 * 400) box.addChild(Object.assign(new Sprite(indexedToTexture(stone.subarray(0, 640 * 400), pal, 640, 400)), { x: 0, y: BATTLE_TITLE_Y }));
+      const t = battleTitleText(title);
+      if (t.kind === 'text') box.addChild(shadowText(t.item, this.curPalette.length ? this.curPalette : pal));
+      this.titleCardBox = box;
+      this.app.stage.addChildAt(box, this.app.stage.getChildIndex(this.fadeOverlay));
+      await this.fadeIn(); // `0x4209b5`
+      if (!resumed) await sleep(BATTLE_TITLE_HOLD_MS);
+      await this.fadeOut(); // `0x420b72`
     } finally {
+      if (!resumed) this.seChannel.stop(); // `0x44fa57`. 불러온 전투는 맵이 밝아진 뒤 battleResumed 가 멈춘다
       box.destroy({ children: true });
       this.titleCardBox = null;
     }
+  }
+
+  /** 전투 저장을 불러오는 중 — 준비 소리(SE04)가 맵이 밝아질 때까지 이어진다. */
+  private battleResuming = false;
+
+  battleResumed(): void {
+    this.battleResuming = false;
+    this.seChannel.stop();
   }
 
   /** 개발 전용: 이번 전투에서 띄운 결과 화면 기록(VictoryScreenLog — 전투 화면을 걷거나 다음 전투가 시작되면 비운다). */
@@ -5390,6 +5411,7 @@ export class PixiRenderer implements SceneRenderer {
   async showStartMenu(): Promise<StartMenuChoice> {
     this.openModal();
     let choice: StartMenuChoice = { kind: 'quit' };
+    resetSettings(); // `0x40cfef`: 시작 메뉴를 열 때마다 기본값
     try {
       this.clearSceneForLogo();
       await this.ensureLogo();
@@ -5419,7 +5441,7 @@ export class PixiRenderer implements SceneRenderer {
           if (await openSettingsWindow(this.windowHost())) this.applyGameSettings();
           continue;
         }
-        break; // 게임 종료(0xffff): 페이드 없이 끝난다
+        break; // 게임 종료(0xffff): 부른 쪽이 showClosing 을 부른다
       }
       if (choice.kind !== 'quit') {
         await this.fadeOut(); // `0x42e593` `0x420b72` + `0x420c3f`

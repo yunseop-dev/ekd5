@@ -1,7 +1,7 @@
 // 맵 위 큰 글자 위치 계산(순수). 기준은 맵 뷰가 아니라 전투 창 클라이언트(툴바 포함 624×440, GetClientRect `0x48f2f8`)다.
 // 양평관 영상 실측(창 928px = 624): 「작전 종료」·「아군 차례」 가운데 y 220, 「보상금」 316, 「승리조건」 윗변 72.
 import { describe, expect, it } from 'vitest';
-import { textPosition } from '../../src/scene/mapOverlay.js';
+import { MapOverlay, textPosition } from '../../src/scene/mapOverlay.js';
 import { BATTLE_CLIENT_H, BATTLE_CLIENT_W } from '../../src/scene/battleView.js';
 import { type OverlayText, conditionsPlan } from '../../src/scene/turnBanner.js';
 import { victoryPlan } from '../../src/scene/victoryScreen.js';
@@ -28,5 +28,33 @@ describe('textPosition — 전투 창 클라이언트 기준', () => {
     const fullScreen = { x: 0, y: 0, w: 640, h: 440 };
     const item: OverlayText = { text: '제1장', size: 64, align: 'center', top: 0, colors: [0, 0, 0] };
     expect(textPosition(item, fullScreen, 0)).toEqual({ x: 320, y: 220 });
+  });
+});
+
+describe('MapOverlay 가로줄 걷기', () => {
+  it('양끝→가운데로 덮고 아래→위 48px 가로줄로 걷는다. BGM 단계는 훅을 부른다', async () => {
+    const seen: string[] = [];
+    let overlay: MapOverlay | null = null;
+    const bgm: number[] = [];
+    const rects = () => {
+      const tint = overlay!.layer.children[0]!;
+      return tint.children.filter((c) => c.visible).map((c) => `${c.x},${c.y},${c.width}x${c.height}`);
+    };
+    overlay = new MapOverlay({
+      sleep: async () => void seen.push(rects().join(' ')),
+      clickSeq: () => 0,
+      palette: () => [[0, 0, 0]],
+      view: () => ({ x: 0, y: 56, w: 624, h: 384 }),
+      client: () => client,
+      playBgm: (t) => void bgm.push(t),
+    });
+    await overlay.play([{ kind: 'tint', color: 0, sweep: 'edges' }, { kind: 'bgm', track: 7 }, { kind: 'restore', sweep: 'btt' }]);
+    expect(bgm).toEqual([7]);
+    expect(seen[0]).toBe('0,56,48x384 576,56,48x384');
+    expect(seen).toHaveLength(7 + 8); // 세로 13줄은 두 줄씩, 가로 8줄은 한 줄씩
+    const rows = seen[7]!.split(' ');
+    expect(rows).toHaveLength(7); // 맨 아랫줄부터 사라진다
+    expect(rows.at(-1)).toBe('0,344,624x48');
+    expect(seen.at(-1)).toBe('');
   });
 });

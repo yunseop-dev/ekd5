@@ -5,6 +5,7 @@ import './app/style.css';
 import { createSaveAvailabilityTracker } from './app/saveAvailability.js';
 import { createSaveContext } from './app/saveContext.js';
 import { deserializeGameState } from './app/saveData.js';
+import { applySavedSettings } from './scene/hud/gameSettings.js';
 import { loadSlot } from './app/saveStorage.js';
 import { mountSaveUI } from './app/saveUI.js';
 import { mountDebugPanel } from './app/debugPanel.js';
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { files, scenarioN, resumeState, resumeBattle: resumedBattle, resumeTown: resumedTown, skipTitle } = await mountStartScreen(app);
+  const { files, scenarioN, resumeState, resumeBattle: resumedBattle, resumeTown: resumedTown, resumeSettings, skipTitle } = await mountStartScreen(app);
 
   app.innerHTML = '';
   const gameWrap = document.createElement('div');
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
     // "이어하기": 저장된 스냅샷을 그대로 되먹인다(scenarioN 포함) — 정적 재스캔(restoreStateForScenarioJump)보다
     // 정확하다(실제로 겪은 분기 그대로다). 전투 중 세이브면 전투 상태를 따로 들고 가 그 자리에서 잇는다.
     deserializeGameState(resumeState, state);
+    applySavedSettings(resumeSettings);
     recordHeldTreasures(state);
     state.battleResume = resumedBattle ?? null;
     state.townResume = resumedTown ?? null;
@@ -108,6 +110,7 @@ async function main(): Promise<void> {
     if (titleFirst) {
       titleFirst = false;
       if (!(await startMenuFlow(renderer, state, hooks))) {
+        await renderer.showClosing();
         hooks.onHalt?.('게임 종료(시작 메뉴)');
         hooks.onQuit?.();
         running = false;

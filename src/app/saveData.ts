@@ -10,6 +10,7 @@
 //     아래 deserializeGameState가 데이터에 없는 키는 아예 건드리지 않는다).
 //   - 새 세이브(이 코드가 모르는 필드가 있음, 예: 다운그레이드)를 옛 코드로 불러오면 `key in state`가
 //     거짓인 키는 조용히 무시한다.
+import type { SavedSettings } from '../scene/hud/gameSettings.js';
 import type { BattleSnapshot } from '../vm/battleSnapshot.js';
 import type { GameState } from '../vm/state.js';
 import type { TownSnapshot } from '../vm/townSnapshot.js';
@@ -95,6 +96,8 @@ export interface SaveSlot {
   title?: string;
   /** 조조 레벨(창의 「Lv.」 칸). */
   level?: number;
+  /** 환경설정(창 무늬 빼고, `0x40d3d8`). 옛 세이브에는 없다 → 기본값. */
+  settings?: SavedSettings;
   /** 전투 중 저장이면 그 전투 상태. */
   battle?: BattleSnapshot;
   /** 마을 자유 행동 중 저장이면 그 자리. 이 필드가 없는 옛 마을 저장은 R 파일 처음부터 다시 돈다. */
@@ -164,7 +167,7 @@ export function deserializeGameState(data: Record<string, unknown>, state: GameS
 }
 
 /** 지금 state로부터 세이브 슬롯 레코드를 만든다. */
-export function createSaveSlot(state: GameState, extra: Pick<SaveSlot, 'title' | 'level' | 'battle' | 'town'> = {}): SaveSlot {
+export function createSaveSlot(state: GameState, extra: Pick<SaveSlot, 'title' | 'level' | 'battle' | 'town' | 'settings'> = {}): SaveSlot {
   return {
     version: SAVE_FORMAT_VERSION,
     savedAt: new Date().toISOString(),

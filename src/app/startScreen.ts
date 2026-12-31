@@ -5,7 +5,7 @@ import { setUserBgmFiles } from '../scene/bgmFolder.js';
 import type { GameFiles } from '../data/fs.js';
 import type { BattleSnapshot } from '../vm/battleSnapshot.js';
 import type { TownSnapshot } from '../vm/townSnapshot.js';
-import type { SerializedGameState } from './saveData.js';
+import type { SaveSlot, SerializedGameState } from './saveData.js';
 import { SAVE_SLOT_COUNT, loadSlots } from './saveStorage.js';
 import { BrowserGameFiles } from './browserFiles.js';
 import { DevServerGameFiles } from './devDataFiles.js';
@@ -15,6 +15,8 @@ export interface StartResult {
   scenarioN: number;
   /** "이어하기"로 골랐으면 그 슬롯의 GameState 스냅샷(직렬화된 것, main.ts가 deserializeGameState로 되먹인다). */
   resumeState?: SerializedGameState;
+  /** 그 슬롯의 환경설정(옛 세이브에는 없다). */
+  resumeSettings?: SaveSlot['settings'];
   /** 전투 중에 저장한 슬롯이면 그 전투 상태. */
   resumeBattle?: BattleSnapshot;
   /** 마을 자유 행동 중 저장이면 그 자리. */
@@ -187,7 +189,7 @@ export function mountStartScreen(root: HTMLElement): Promise<StartResult> {
             status.textContent = '먼저 원본 데이터 폴더를 선택하세요(이어하기도 데이터 파일이 필요합니다).';
             return;
           }
-          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle, resumeTown: slot.town, skipTitle: true });
+          resolve({ files, scenarioN: slot.gameState.scenarioN as number, resumeState: slot.gameState, resumeBattle: slot.battle, resumeTown: slot.town, resumeSettings: slot.settings, skipTitle: true });
         });
         continueList.appendChild(row);
       }

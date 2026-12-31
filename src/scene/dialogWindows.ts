@@ -10,6 +10,8 @@ const hex = (c: RGB | undefined): number => (c ? (c[0] << 16) | (c[1] << 8) | c[
 export class DialogSkin {
   private mark: Uint8Array | null = null;
   private loading: Promise<void> | null = null;
+  /** 회색 무늬 창(종류 1)에 깔 48×48 조각. 원작은 환경설정에서 고른 무늬를 MARK 버퍼의 그 자리에 덮어쓴다(`0x40b367`). null 이면 MARK 그림 그대로. */
+  marbleTile: { key: string; data: Uint8Array } | null = null;
   private cache = new WeakMap<RGB[], Map<string, Texture>>();
   private readonly read: (name: string) => Promise<Uint8Array>;
 
@@ -38,12 +40,14 @@ export class DialogSkin {
   /** MARK 조각 → 텍스처(색 0 = 투명). flipX/flipY 는 원작 `0x421403`(좌우)·`0x42130c`(위아래) 뒤집기. */
   texture(pal: RGB[], offset: number, w: number, h: number, flipX = false, flipY = false): Texture | null {
     if (!this.mark || offset + w * h > this.mark.length) return null;
+    const swap = offset === MARK_WINDOW.marble ? this.marbleTile : null;
+    const src = swap?.data ?? this.mark.subarray(offset);
     let byPal = this.cache.get(pal);
     if (!byPal) {
       byPal = new Map();
       this.cache.set(pal, byPal);
     }
-    const key = `${offset}:${w}:${h}:${flipX ? 1 : 0}${flipY ? 1 : 0}`;
+    const key = `${swap?.key ?? offset}:${w}:${h}:${flipX ? 1 : 0}${flipY ? 1 : 0}`;
     const hit = byPal.get(key);
     if (hit) return hit;
     const out = new Uint8Array(w * h * 4);
@@ -51,7 +55,7 @@ export class DialogSkin {
       for (let x = 0; x < w; x++) {
         const sx = flipX ? w - 1 - x : x;
         const sy = flipY ? h - 1 - y : y;
-        const c = this.mark[offset + sy * w + sx]!;
+        const c = src[sy * w + sx]!;
         const o = (y * w + x) * 4;
         const [r, g, b] = pal[c] ?? [0, 0, 0];
         out[o] = r;

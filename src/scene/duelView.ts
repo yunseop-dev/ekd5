@@ -46,6 +46,8 @@ export interface DuelViewHooks {
   clickSeq(): number;
   /** 메시지 속도 0/1/2(없으면 1). */
   messageSpeed(): number;
+  /** 시작 화면 바탕 무늬(없으면 MARK.E5 조각). */
+  windowTile?(): { key: string; data: Uint8Array } | null;
   /** 원본 비트맵 글꼴(없으면 null). */
   fonts(): FontData | null;
   log(msg: string): void;
@@ -172,6 +174,8 @@ export class DuelView {
   }
 
   private patternTexture(): Texture | null {
+    const tile = this.hooks.windowTile?.(); // 환경설정에서 고른 창 무늬
+    if (tile) return this.cached(`duelPattern:${tile.key}`, () => makeTexture(tile.data, this.pal, 48, 48, false));
     const m = this.mark;
     if (!m || DUEL_PATTERN_OFFSET + 48 * 48 > m.length) return null;
     return this.cached('duelPattern', () => makeTexture(m.subarray(DUEL_PATTERN_OFFSET, DUEL_PATTERN_OFFSET + 48 * 48), this.pal, 48, 48, false));
@@ -308,8 +312,8 @@ export class DuelView {
   }
 
   private async end(): Promise<void> {
-    // `0x44ba60`: 30틱(클릭으로 넘김) → 맵 다시 그림 → BGM 복귀.
-    await this.waitSkippable(30 * DUEL_TICK);
+    // `0x44ba60`~`0x44ba96`: 최대 3초(`0x42ec06(0x1e)`, 누르면 끝) → 맵 다시 그림 → BGM 복귀.
+    await this.waitSkippable(3000);
     this.clear();
     this.layer.visible = false;
     this.hooks.playBgm(this.savedBgm >= 0 ? this.savedBgm : 255);
