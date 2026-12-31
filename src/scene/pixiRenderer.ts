@@ -121,7 +121,7 @@ import { openTerrainListWindow } from './terrainList.js';
 import { Cmd, type CmdId, commandEnabled, type UiModeInput } from './hud/commands.js';
 import { FrameView } from './hud/frameView.js';
 import { battleTitleFor } from './battleTitle.js';
-import { getSettings } from './hud/gameSettings.js';
+import { type DialogType, getSettings, resetSettings } from './hud/gameSettings.js';
 import { MinimapView, type MinimapHost } from './hud/minimapView.js';
 import { MinimapWindow, type Rect } from './hud/minimapWindow.js';
 import { openGeneralListWindow, openItemListWindow, openSettingsWindow, openTreasureWindow, openVersionWindow, type WindowHost } from './hud/windows.js';
@@ -146,7 +146,7 @@ import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battle
 import { loadSmlmap } from '../data/battleMap.js';
 import { LoadGameSignal } from '../vm/loadGame.js';
 import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
-import { cancelTopInfoWindow, confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setRowPattern, setWindowPattern } from './town/winKit.js';
+import { cancelTopInfoWindow, confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setRowPattern, setTextShadow, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -497,6 +497,7 @@ export class PixiRenderer implements SceneRenderer {
       personName: (personId) => displayName(this.state.personName(personId)),
       clickSeq: () => this.clickSeq,
       messageSpeed: () => waitLevel(getSettings()),
+      windowTile: () => this.hudAssets.windowTile(),
       fonts: () => this.fontData,
       log: (msg) => this.logUnimplemented(0x68, msg, -1),
     });
@@ -531,7 +532,7 @@ export class PixiRenderer implements SceneRenderer {
     // 창 틀 그림(툴바·대리석·양피지·아이콘): EKD5.EXE·CMDICON.DLL·LOGO.E5·MARK.E5. 없으면 그림 없이 그린다.
     await this.hudAssets.preload();
     this.hudAssets.setPalette(this.curPalette);
-    setWindowPattern(this.hudAssets.pattern(8));
+    this.applyWindowType(getSettings().dialogType);
     setRowPattern((color) => this.hudAssets.rowPattern(color));
     this.frame.attachWeather(this.weatherView.container);
     this.frame.invalidateArt();
@@ -1594,7 +1595,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private windowHost(): WindowHost {
-    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r) };
+    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r), previewWindowType: (t) => this.applyWindowType(t) };
   }
 
   /** 메뉴·툴바로 연 창(모달). 닫힐 때까지 다른 명령·맵 입력을 막는다. */
@@ -1712,6 +1713,15 @@ export class PixiRenderer implements SceneRenderer {
     if (!s.se) this.seChannel.stop(); // `0x41dfbc`
     if (!s.bgm) this.bgmTrack?.pause();
     else this.startBgm();
+    this.applyWindowType(s.dialogType);
+  }
+
+  /** 「대화 상자의 상태」(`0x40b367`): 이제부터 만드는 창·선택지·일기토의 바탕 무늬와 창 글자의 그림자. */
+  private applyWindowType(type: DialogType): void {
+    this.hudAssets.setWindowType(type);
+    setWindowPattern(this.hudAssets.windowPattern());
+    setTextShadow(type === 1);
+    this.dialogSkin.marbleTile = this.hudAssets.windowTile();
   }
 
   /** 개발 전용: 창 틀 상태(Playwright 확인용). */
@@ -3076,7 +3086,7 @@ export class PixiRenderer implements SceneRenderer {
   private menuArt(): MenuArt {
     return {
       stone: this.hudAssets.pattern(10),
-      marble: this.hudAssets.pattern(8),
+      marble: this.hudAssets.windowPattern(),
       cmdIcon: (i, disabled) => this.hudAssets.commandIcon(i, disabled),
       barTile: (kind) => this.battleArt.barTile(kind),
     };
@@ -5386,6 +5396,7 @@ export class PixiRenderer implements SceneRenderer {
   async showStartMenu(): Promise<StartMenuChoice> {
     this.openModal();
     let choice: StartMenuChoice = { kind: 'quit' };
+    resetSettings(); // `0x40cfef`: 시작 메뉴를 열 때마다 기본값
     try {
       this.clearSceneForLogo();
       await this.ensureLogo();

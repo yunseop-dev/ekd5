@@ -46,6 +46,8 @@ export interface DuelViewHooks {
   clickSeq(): number;
   /** 메시지 속도 0/1/2(없으면 1). */
   messageSpeed(): number;
+  /** 시작 화면 바탕 무늬(없으면 MARK.E5 조각). */
+  windowTile?(): { key: string; data: Uint8Array } | null;
   /** 원본 비트맵 글꼴(없으면 null). */
   fonts(): FontData | null;
   log(msg: string): void;
@@ -172,6 +174,8 @@ export class DuelView {
   }
 
   private patternTexture(): Texture | null {
+    const tile = this.hooks.windowTile?.(); // 환경설정에서 고른 창 무늬
+    if (tile) return this.cached(`duelPattern:${tile.key}`, () => makeTexture(tile.data, this.pal, 48, 48, false));
     const m = this.mark;
     if (!m || DUEL_PATTERN_OFFSET + 48 * 48 > m.length) return null;
     return this.cached('duelPattern', () => makeTexture(m.subarray(DUEL_PATTERN_OFFSET, DUEL_PATTERN_OFFSET + 48 * 48), this.pal, 48, 48, false));

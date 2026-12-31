@@ -32,8 +32,24 @@ export const C = {
 export const WIN_FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
 export const TITLE_H = 18;
 
+/** 창 무늬가 「타이프 2」면 글자에 흰 그림자(+1, +1)를 붙인다(`0x40b4a8` → `0x4733eb`). 흰 글자는 뺀다. */
+let textShadow = false;
+export function setTextShadow(on: boolean): void {
+  textShadow = on;
+}
+
 export function textStyle(color: number = C.text, size = 12, bold = false): TextStyle {
-  return new TextStyle({ fill: color, fontFamily: WIN_FONT, fontSize: size, fontWeight: bold ? 'bold' : 'normal' });
+  const style = new TextStyle({ fill: color, fontFamily: WIN_FONT, fontSize: size, fontWeight: bold ? 'bold' : 'normal' });
+  if (textShadow) {
+    // 글자색은 줄에 마우스를 올리면 흰색으로 바뀌기도 한다 — 바뀔 때마다 다시 본다.
+    const sync = (): void => {
+      const want = style.fill !== 0xffffff;
+      if (want !== !!style.dropShadow) style.dropShadow = want ? { alpha: 1, angle: Math.PI / 4, blur: 0, color: 0xffffff, distance: Math.SQRT2 } : (false as never);
+    };
+    sync();
+    style.on('update', sync);
+  }
+  return style;
 }
 
 export function label(text: string, x: number, y: number, opts: { color?: number; align?: 'left' | 'right' | 'center'; w?: number; size?: number; bold?: boolean; outline?: number } = {}): Text {

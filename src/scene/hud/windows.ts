@@ -15,7 +15,7 @@ import { treasureIds } from '../../vm/systemRecord.js';
 import type { FocusControl } from '../town/dialogFocus.js';
 import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, playDialogSound, sunken, tabs, type ListView } from '../town/winKit.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
-import { DEFAULT_SETTINGS, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
+import { DEFAULT_SETTINGS, DIALOG_TYPE_NAMES, type DialogType, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
 
 export interface WindowHost {
   stage: Container;
@@ -25,6 +25,8 @@ export interface WindowHost {
   battle?: BattleSession | null;
   /** 장수 일람의 줄을 누르면 여는 「장수 정보」 창. */
   generalInfo?(row: GeneralRow): Promise<void>;
+  /** 이제부터 만드는 창의 무늬(환경설정 창의 미리 보기). */
+  previewWindowType?(type: DialogType): void;
 }
 
 /** 짙은 빨강 글자(COLORREF 0x80). */
@@ -107,33 +109,44 @@ export const SETTINGS_WINDOW_POS = { x: 286, y: 67 } as const;
 
 /** 환경설정(KANKYOU). OK 면 저장한 값, 취소면 null. */
 export function openSettingsWindow(host: WindowHost): Promise<GameSettings | null> {
-  return new Promise((resolve) => {
-    const s: GameSettings = { ...DEFAULT_SETTINGS, ...getSettings() };
-    const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, veilAlpha: 0, enter: () => done(true), escape: () => done(false) });
-    const b = win.body;
-    b.addChild(label('항목을 누르고 설정해 주십시오.', dx(9), dy(3)));
-    b.addChild(label('설정을 종료한 후「OK」를 선택해 주십시오.', dx(9), dy(16)));
-    const bgm = checkBox(b, dx(9), dy(34), '게임 중의 BGM을 듣는다', s.bgm, (v) => (s.bgm = v));
-    const se = checkBox(b, dx(9), dy(49), '게임 중의 효과음을 듣는다', s.se, (v) => (s.se = v));
-    const maximize = checkBox(b, dx(9), dy(64), '전투시에 윈도우를 자동적으로 최대화', s.autoMaximize, (v) => (s.autoMaximize = v));
-    const minimap = checkBox(b, dx(9), dy(79), '전투시에 축소 전장도를 자동적으로 표시', s.autoMinimap, (v) => (s.autoMinimap = v));
-    const keep = checkBox(b, dx(9), dy(94), '클릭할 때가지 대화창을 닫지 않는다', s.keepDialog, (v) => (s.keepDialog = v));
-    groupBox(b, dx(9), dy(113), dx(170), dy(22), '메시지 대기시간');
-    const wait = radioGroup(b, [{ x: dx(29), y: dy(122), text: '길다' }, { x: dx(82), y: dy(122), text: '보통' }, { x: dx(135), y: dy(122), text: '짧다' }], s.messageWait, (i) => (s.messageWait = i as 0 | 1 | 2));
-    groupBox(b, dx(9), dy(142), dx(170), dy(22), '장수 이동 속도');
-    const speed = radioGroup(b, [{ x: dx(29), y: dy(151), text: '빠름' }, { x: dx(82), y: dy(151), text: '보통' }, { x: dx(135), y: dy(151), text: '느림' }], s.moveSpeed, (i) => (s.moveSpeed = i as 0 | 1 | 2));
-    b.addChild(label('대화 상자의 상태', dx(9), dy(176)));
-    const state = combo(b, b, dx(98), dy(174), dx(69), ['타이프 1', '타이프 2'], s.dialogType, (i) => (s.dialogType = i as 0 | 1));
-    const done = (ok: boolean): void => {
-      win.destroy();
-      if (ok) saveSettings(s);
-      resolve(ok ? s : null);
-    };
-    const ok = button(b, dx(35), dy(196), dx(50), dy(14), 'OK', () => done(true));
-    const cancel = button(b, dx(104), dy(196), dx(50), dy(14), '취소', () => done(false));
-    // 차례·묶음은 리소스 KANKYOU 그대로(이동 속도가 대기시간보다 앞).
-    win.setFocus(() => [ok.focus('ok', 1), cancel.focus('cancel', 1), bgm('bgm', 2), se('se', 2), maximize('max', 2), ...speed('speed', 3), ...wait('wait', 4), minimap('map', 5), keep('keep', 5), state.focus('state', 6)], { def: 'ok' });
+  return new Promise((resolve) => buildSettingsWindow(host, { ...DEFAULT_SETTINGS, ...getSettings() }, resolve));
+}
+
+/**
+ * 창 하나를 만든다. 「대화 상자의 상태」를 바꾸면 그 무늬로 이 창만 다시 그린다(`0x41e127`~`0x41e2b9`: 그릴 때만 고른 무늬를 읽고 되돌린다).
+ * 다른 창은 OK 뒤에 바뀐다(`0x41e041`).
+ */
+function buildSettingsWindow(host: WindowHost, s: GameSettings, resolve: (v: GameSettings | null) => void, focus?: string): void {
+  host.previewWindowType?.(s.dialogType);
+  const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, veilAlpha: 0, enter: () => done(true), escape: () => done(false) });
+  const b = win.body;
+  b.addChild(label('항목을 누르고 설정해 주십시오.', dx(9), dy(3)));
+  b.addChild(label('설정을 종료한 후「OK」를 선택해 주십시오.', dx(9), dy(16)));
+  const bgm = checkBox(b, dx(9), dy(34), '게임 중의 BGM을 듣는다', s.bgm, (v) => (s.bgm = v));
+  const se = checkBox(b, dx(9), dy(49), '게임 중의 효과음을 듣는다', s.se, (v) => (s.se = v));
+  const maximize = checkBox(b, dx(9), dy(64), '전투시에 윈도우를 자동적으로 최대화', s.autoMaximize, (v) => (s.autoMaximize = v));
+  const minimap = checkBox(b, dx(9), dy(79), '전투시에 축소 전장도를 자동적으로 표시', s.autoMinimap, (v) => (s.autoMinimap = v));
+  const keep = checkBox(b, dx(9), dy(94), '클릭할 때가지 대화창을 닫지 않는다', s.keepDialog, (v) => (s.keepDialog = v));
+  groupBox(b, dx(9), dy(113), dx(170), dy(22), '메시지 대기시간');
+  const wait = radioGroup(b, [{ x: dx(29), y: dy(122), text: '길다' }, { x: dx(82), y: dy(122), text: '보통' }, { x: dx(135), y: dy(122), text: '짧다' }], s.messageWait, (i) => (s.messageWait = i as 0 | 1 | 2));
+  groupBox(b, dx(9), dy(142), dx(170), dy(22), '장수 이동 속도');
+  const speed = radioGroup(b, [{ x: dx(29), y: dy(151), text: '빠름' }, { x: dx(82), y: dy(151), text: '보통' }, { x: dx(135), y: dy(151), text: '느림' }], s.moveSpeed, (i) => (s.moveSpeed = i as 0 | 1 | 2));
+  b.addChild(label('대화 상자의 상태', dx(9), dy(176)));
+  const state = combo(b, b, dx(98), dy(174), dx(69), [...DIALOG_TYPE_NAMES], s.dialogType, (i) => {
+    s.dialogType = i as DialogType;
+    win.destroy();
+    buildSettingsWindow(host, s, resolve, 'state');
   });
+  const done = (ok: boolean): void => {
+    win.destroy();
+    if (ok) saveSettings(s);
+    resolve(ok ? s : null);
+  };
+  const ok = button(b, dx(35), dy(196), dx(50), dy(14), 'OK', () => done(true));
+  const cancel = button(b, dx(104), dy(196), dx(50), dy(14), '취소', () => done(false));
+  // 차례·묶음은 리소스 KANKYOU 그대로(이동 속도가 대기시간보다 앞).
+  win.setFocus(() => [ok.focus('ok', 1), cancel.focus('cancel', 1), bgm('bgm', 2), se('se', 2), maximize('max', 2), ...speed('speed', 3), ...wait('wait', 4), minimap('map', 5), keep('keep', 5), state.focus('state', 6)], { def: 'ok', initial: focus });
+  host.previewWindowType?.(getSettings().dialogType);
 }
 
 // ---- 소유 아이템 일람 ----

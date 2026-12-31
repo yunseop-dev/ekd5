@@ -16,6 +16,7 @@ import { LoadGameSignal } from '../vm/loadGame.js';
 import { hasImsg, setImsg } from '../vm/imsgStore.js';
 import { GameState } from '../vm/state.js';
 import { recordHeldTreasures } from '../town/personSheet.js';
+import { applySavedSettings } from '../scene/hud/gameSettings.js';
 import { deserializeGameState, serializeGameState, type SaveSlot } from './saveData.js';
 
 function pad2(n: number): string {
@@ -47,7 +48,7 @@ export interface GameLoopHooks extends DebugHooks {
   /** 이긴 전투 뒤 「여기서 저장하겠습니까?」의 시작/끝(null) — 저장해도 되는 경계(state 는 다음 시나리오를 가리킨다). */
   onSavePoint?(info: { battleTitle: string } | null): void;
   /** 시작 메뉴 「저장 데이터를 불러온다」에서 고른 슬롯을 읽는다(main.ts = localStorage). 없거나 못 읽으면 null(메뉴로 돌아간다). */
-  loadSlot?(index: number): Pick<SaveSlot, 'gameState' | 'battle' | 'town'> | null;
+  loadSlot?(index: number): Pick<SaveSlot, 'gameState' | 'battle' | 'town' | 'settings'> | null;
   /** 게임 종료(게임 오버의 「아니오」, 시작 메뉴 「게임 종료」, 엔딩이 끝난 뒤). 원작은 여기서 프로그램이 끝난다(`0x42e658`). onHalt 다음에 부른다. */
   onQuit?(): void;
 }
@@ -101,6 +102,7 @@ function applySlot(state: GameState, hooks: GameLoopHooks, index: number): boole
   recordHeldTreasures(state);
   state.battleResume = slot.battle ?? null;
   state.townResume = slot.town ?? null;
+  applySavedSettings(slot.settings);
   return true;
 }
 
