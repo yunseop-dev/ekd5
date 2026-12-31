@@ -3,9 +3,10 @@
 import { Container, Graphics, Text } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attackCells } from '../../src/battle/attackRange.js';
+import { UnitStatus } from '../../src/battle/types.js';
 import { buildActionMenu, buildTableWindow } from '../../src/scene/battleUi/menus.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
-import { makeInfoWindow, setDialogSound } from '../../src/scene/town/winKit.js';
+import { makeInfoWindow, setDialogSound, setWindowClientWidth } from '../../src/scene/town/winKit.js';
 
 // 글자 폭 재기는 캔버스가 필요하다.
 beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
@@ -30,6 +31,7 @@ function fake(mode: string): Any {
   });
   r.battleConfirm.visible = false;
   r.battleMenu.visible = false;
+  r.generalInfo = { visible: false, active: false, contains: () => false, setActive: (on: boolean) => void (r.generalInfo.active = on) };
   return r;
 }
 /** 커서에 그려진 획 수: 흰·회색 테두리 2개 + 효과 범위 칸마다 1개. */
@@ -120,9 +122,6 @@ describe('맵 입력 루프(0x450130·0x456189) 밖의 커서·스크롤', () =>
       battlePointer: { x: 623, y: 300 },
       battleGrid: () => ({ w: 20, h: 20 }),
       minimap: { contains: () => false },
-      app: { canvas: { style: { cursor: '' } } },
-      edgeCursorCss: new Map(),
-      edgeCursorOn: null,
       edgeScrollAt: -1e9,
       battleLeftHeld: false,
       hudWindowCount: 0,
@@ -170,7 +169,23 @@ describe('맵 입력 루프(0x450130·0x456189) 밖의 커서·스크롤', () =>
     expect(after('idle', (r) => (r.bp = null))).toBeNull();
     expect(after('selected', (r) => (r.bp.mode = 'moving'))).toEqual({ x: 5, y: 5 });
   });
-  it('빈 칸 왼쪽 단추: SE00 → 지형 창 → 다음 누름이 창만 닫고 SE01', async () => {
+  it('「장수 정보」 창이 활성이면 네모 커서와 가장자리 스크롤이 멈추고(`0x4567a2`), 창 위에서도 스크롤하지 않는다', () => {
+    const r = setup('idle');
+    r.generalInfo.active = true;
+    r.tickBattleScroll();
+    expect(r.battleScroll.x).toBe(0);
+    r.battlePointer = { x: 300, y: 300 };
+    r.syncHover();
+    expect(r.battleHover).toEqual({ x: 5, y: 5 });
+    r.generalInfo.active = false;
+    r.syncHover();
+    expect(r.battleHover).toEqual({ x: 6, y: 5 });
+    r.battlePointer = { x: 623, y: 300 };
+    r.generalInfo.contains = () => true;
+    r.tickBattleScroll();
+    expect(r.battleScroll.x).toBe(0);
+  });
+  it('빈 칸 왼쪽 단추: SE00 → 지형 창 → 다음 클릭이 뗄 때 창만 닫고 SE01(`0x457bf6`)', async () => {
     const r = setup('idle');
     const se: number[] = [];
     Object.assign(r, {
@@ -186,7 +201,12 @@ describe('맵 입력 루프(0x450130·0x456189) 밖의 커서·스크롤', () =>
     expect(r.showTerrainPopup).toHaveBeenCalledWith(6, 5, 0);
     expect(r.bp.mode).toBe('terrain');
     r.trySelectBattleUnit = vi.fn();
-    proto.handleBattlePointerDown.call(r, { button: 0, x: 300, y: 300 });
+    const e = { button: 0, x: 300, y: 300 };
+    proto.handleBattlePointerUp.call(r, e); // 창을 연 누름의 뗌
+    proto.handleBattlePointerDown.call(r, e);
+    await Promise.resolve();
+    expect([se, r.bp.mode]).toEqual([[], 'terrain']);
+    proto.handleBattlePointerUp.call(r, e);
     await done;
     expect(se).toEqual([1]);
     expect(r.bp.mode).toBe('idle');
@@ -264,9 +284,12 @@ describe('오른쪽 단추 취소 소리', () => {
 
 describe('왼쪽 단추 소리(SE00)', () => {
   const art = { stone: null, marble: null, cmdIcon: () => null };
-  const click = (r: Any, x: number, y: number): void => {
+  /** to = 뗀 자리(없으면 누른 자리). */
+  const click = (r: Any, x: number, y: number, to?: [number, number]): void => {
     r.canvasToStage = () => ({ x, y });
     proto.handleBattlePointerDown.call(r, { button: 0 } as PointerEvent);
+    if (to) r.canvasToStage = () => ({ x: to[0], y: to[1] });
+    proto.handleBattlePointerUp.call(r, { button: 0 } as PointerEvent);
   };
   const setup = (mode: string): Any => {
     const r = fake(mode);
@@ -282,6 +305,46 @@ describe('왼쪽 단추 소리(SE00)', () => {
     proto.rebuildBattleHits.call(r);
     for (const y of [10, 30, 80, 100]) click(r, 20, y);
     expect(r.order).toEqual(['SE0', 'tactic', 'SE0', 'wait', 'SE0', 'cancel']);
+    // 누르면 소리와 눌린 그림뿐이고, 다른 단추 위에서 떼면 취소된다.
+    r.order.length = 0;
+    click(r, 20, 30, [20, 80]);
+    expect(r.order).toEqual(['SE0']);
+  });
+
+  it('꺼진 단추·바탕을 끌면 창이 움직인다(`0x4709b8`)', () => {
+    const r = setup('menu');
+    proto.fillBattleMenu.call(r, buildActionMenu(art, { attack: null, tactic: null, item: null, wait: vi.fn(), cancel: vi.fn() }), 83, 116);
+    proto.rebuildBattleHits.call(r);
+    r.canvasToStage = () => ({ x: 20, y: 10 });
+    proto.handleBattlePointerDown.call(r, { button: 0 } as PointerEvent);
+    r.canvasToStage = () => ({ x: 70, y: 45 });
+    proto.handleBattlePointerMove.call(r, {} as PointerEvent);
+    proto.handleBattlePointerUp.call(r, { button: 0 } as PointerEvent);
+    expect([r.battleMenu.x, r.battleMenu.y, r.battleHits[0].y - r.battleMenu.children.find((c: Any) => c.onClick).y]).toEqual([50, 35, 35]);
+    r.canvasToStage = () => ({ x: 200, y: 200 });
+    proto.handleBattlePointerMove.call(r, {} as PointerEvent);
+    expect(r.battleMenu.x).toBe(50);
+    expect(r.order).toEqual([]);
+  });
+
+  it('오른쪽 단추: 창에서 누른 것을 뗄 때 줄이면 정보 창, 아니면 SE01 과 취소(`0x46728d`·`0x470931`)', () => {
+    const r = setup('tactic-pick');
+    const onInfo = vi.fn();
+    r.battleCancel = vi.fn();
+    const t = buildTableWindow(art, 100, [{ title: '책략', width: 80 }], [{ cells: ['a'], onClick: null, onInfo }], vi.fn(), null);
+    proto.fillBattleMenu.call(r, t.children, t.w, t.h, t);
+    proto.rebuildBattleHits.call(r);
+    const right = (x: number, y: number): void => {
+      r.canvasToStage = () => ({ x, y });
+      proto.handleBattlePointerDown.call(r, { button: 2 } as PointerEvent);
+      expect([onInfo.mock.calls.length, r.battleCancel.mock.calls.length]).toEqual(before);
+      proto.handleBattlePointerUp.call(r, { button: 2 } as PointerEvent);
+    };
+    let before = [0, 0];
+    right(t.rows[0]!.x + 5, t.rows[0]!.y + 5);
+    before = [1, 0];
+    right(300, 300);
+    expect([onInfo.mock.calls.length, r.battleCancel.mock.calls.length, r.order]).toEqual([1, 1, ['SE1']]);
   });
 
   it('목록 줄과 「취소」도 낸다(`0x468337`·`0x473da7`), 못 고르는 줄은 조용하다', () => {
@@ -293,15 +356,25 @@ describe('왼쪽 단추 소리(SE00)', () => {
     expect(r.order).toEqual(['SE0', 'row', 'SE0', 'cancel']);
   });
 
-  it('턴 종료 확인의 예·아니오도 낸다', () => {
+  it('턴 종료 확인: 본 창 바깥 테두리의 가운데(312, 201)에 놓이고(`0x464386`) 답을 넘긴다', async () => {
     const r = setup('idle');
-    Object.assign(r, { confirmButtons: [{ x: 0, y: 0, w: 50, h: 20, yes: true }, { x: 60, y: 0, w: 50, h: 20, yes: false }], battleConfirmAccepts: () => true, onBattleConfirm: (yes: boolean) => r.order.push(String(yes)) });
-    r.battleConfirm.visible = true;
-    proto.rebuildBattleHits.call(r);
-    click(r, 5, 5);
-    click(r, 65, 5);
-    click(r, 200, 200);
-    expect(r.order).toEqual(['SE0', 'true', 'SE0', 'false']);
+    const stage = new Container();
+    const onBattleConfirm = vi.fn();
+    Object.assign(r, { app: { stage }, messageIcon: async () => null, hideUnitPopup: vi.fn(), onBattleConfirm });
+    setWindowClientWidth(624);
+    proto.openBattleConfirm.call(r);
+    expect(r.battleConfirm.visible).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    setWindowClientWidth(640);
+    const frame = r.battleConfirmBox.root.children[1] as Container;
+    const { x, y, width, height } = frame.children[0]!.getLocalBounds();
+    expect([Math.abs(frame.x + x + width / 2 - 312) <= 1, Math.abs(frame.y + y + height / 2 - 201) <= 1]).toEqual([true, true]);
+    r.battleConfirmBox.choose(0);
+    await Promise.resolve();
+    expect(onBattleConfirm).toHaveBeenCalledWith(true);
+    proto.closeBattleConfirm.call(r);
+    expect([r.battleConfirm.visible, stage.children.length]).toEqual([false, 0]);
   });
 
   it('이동할 칸 고르기에서 제자리를 누르면 SE00 뒤 행동 메뉴(`0x43fae4`)', () => {
@@ -314,11 +387,17 @@ describe('왼쪽 단추 소리(SE00)', () => {
     expect(r.bp.mode).toBe('menu');
   });
 
-  it('장수 정보를 열 때 낸다(`0x47b955`)', async () => {
+  it('장수 정보: 안 떠 있을 때만 SE00 을 내고(`0x47b955`), 같은 편의 맵 위 부대를 장수 번호 순으로 넘긴다', () => {
     const r = setup('idle');
-    Object.assign(r, { battleViewSession: { units: [{}] }, hideUnitPopup: () => undefined, openModal: () => undefined, closeModal: () => undefined, showGeneralInfo: async () => void r.order.push('info') });
-    await proto.openGeneralInfoFor.call(r, 0);
-    expect(r.order).toEqual(['SE0', 'info']);
+    const unit = (slot: number, personId: number, status: number = UnitStatus.OnMap) => ({ slot, personId, status });
+    const show = vi.fn(() => (r.generalInfo.visible = true));
+    Object.assign(r.generalInfo, { show, view: null });
+    Object.assign(r, { battleViewSession: { units: [unit(0, 9), unit(1, 3), unit(2, 5, UnitStatus.Waiting)] }, hideUnitPopup: () => undefined, generalInfoHost: () => ({}) });
+    proto.openGeneralInfoFor.call(r, 0);
+    proto.openGeneralInfoFor.call(r, 1);
+    expect(r.order).toEqual(['SE0']);
+    expect((show.mock.calls as unknown as [{ order: number[] }, number][]).map(([s, id]) => [s.order, id])).toEqual([[[1, 0], 0], [[1, 0], 1]]);
+    expect(r.generalInfo.active).toBe(true);
   });
 });
 

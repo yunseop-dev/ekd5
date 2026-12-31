@@ -2,21 +2,21 @@
 // 영상 711s(오른쪽 클릭으로 연 조조): 얼굴, 이름 「조조」, 【아군】, 소지금 0, 부대 속성 「군웅 Lv 3 Exp 0/100」, 상태 HP 117/117(초록)·
 // MP 33/33(노랑)·「정상」, 탭 「장수열전 | 부대특성」(뒤 줄)·「능력 | 장비 | 책략」(앞 줄), 능력 탭 = 공격력~사기 파란 막대 + 이동력,
 // 아래 「앞의 장수로」「다음 장수로」「닫음」 [확인: 리소스 덤프·영상].
-// 데이터 조립(generalInfoData)은 순수 함수, 그리기(openGeneralInfo)는 winKit.
+// 데이터 조립(generalInfoData)은 순수 함수, 창(GeneralInfoWindow)은 winKit 부품으로 그린다.
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { attackCells } from '../../battle/attackRange.js';
 import { computeCombatStats } from '../../battle/combatStats.js';
 import { buildEquipment, equipEffectValue } from '../../battle/items.js';
 import type { Item, Tactic } from '../../data/master.js';
 import type { BattleSession } from '../../battle/session.js';
-import { AILMENT_NAMES, type BattleUnit } from '../../battle/types.js';
+import { Ailment, type BattleUnit } from '../../battle/types.js';
 import { CLASS_NAMES, personSheet, toEquipState } from '../../town/personSheet.js';
 import { itemAttrName } from '../../town/shop.js';
 import type { GameState } from '../../vm/state.js';
 import { buildUnitInfo, personBiography } from '../unitInfoView.js';
 import { equipEffectLines } from '../town/personPanel.js';
 import { type SortedColumn, compareTactics, stretchColumns } from '../../town/listSort.js';
-import { C, bar, button, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, playDialogSound, sunken, wrapByWidth } from '../town/winKit.js';
+import { C, type GaugeOptions, TITLE_H, bar, button, clampDraggedFrame, closeBox, dragFrame, dx, dy, expGauge, gaugeText, groupBox, label, listClientWidth, listView, patternFill, playDialogSound, raised, sunken, textWidth, titleBar, wrapByWidth } from '../town/winKit.js';
 import { aptitudeRows, classDescription, classGradeRows, HIT_COLORS, hitAreaFromImage, hitAreaPixels, hitAreaRuns, type HitColor, lastGeneralInfoTab, rememberGeneralInfoTab } from './generalInfoModel.js';
 import { tacticEffectName } from './menus.js';
 
@@ -43,6 +43,13 @@ export interface GeneralInfoData {
   mp: number;
   maxMp: number;
   status: string;
+  /** 독이면 HP 막대, 금책이면 MP 막대의 무늬가 바뀐다(`0x47b752`·`0x47b776`). */
+  ailments: number;
+  /** 능력별 전투 중 증감 단계(공격·방어·정신·순발·사기·이동, 3 = 그대로). */
+  buffs: readonly number[];
+  /** 증감·부동을 빼고 장비까지 더한 값(`Person_Get…Base`). */
+  base: GeneralInfoData['stats'];
+  /** 지금 값(`Unit_Get…`). */
   stats: { atk: number; spi: number; def: number; agi: number; mor: number; move: number };
   equip: { title: string; itemId: number | null; name: string; level: number; exp: number; effects: string[] }[];
   tactics: { id: number; name: string; effect: string; effectType: number; mp: number }[];
@@ -59,11 +66,64 @@ export interface GeneralInfoData {
   classDescription: string | null;
 }
 
-/** 원작 상태 칸: 상태이상이 없으면 「정상」. */
-export function statusText(ailments: number): string {
-  const names = AILMENT_NAMES.filter(([bit]) => (ailments & bit) !== 0).map(([, n]) => n);
-  return names.length ? names.join(' ') : '정상';
+/** 증감이 붙는 능력의 이름과 단계 자리. 적는 차례는 `0x47ad5c`~`0x47b100`(공격력·정신력·방어력·순발력·사기). */
+const STATUS_STATS: readonly (readonly [string, number])[] = [
+  ['공격력', 0],
+  ['정신력', 2],
+  ['방어력', 1],
+  ['순발력', 3],
+  ['사기', 4],
+];
+const STATUS_AILMENTS: readonly (readonly [number, string])[] = [
+  [Ailment.Confusion, '혼란'],
+  [Ailment.Immobile, '부동'],
+  [Ailment.Poison, '독'],
+  [Ailment.Silence, '금책'],
+];
+const NO_BUFFS: readonly number[] = [3, 3, 3, 3, 3, 3];
+
+/**
+ * 상태 칸(`0x47ac15`): 혼란·부동·독·금책 → 능력마다 단계 4 이상 「…증가」, 2 이하 「…감소」 → 하나도 없으면 「정상」 → 행동을 마쳤으면
+ * 「행동 끝났음」. 사이는 빈칸 하나다.
+ */
+export function statusText(ailments: number, buffs: readonly number[] = NO_BUFFS, actionDone = false): string {
+  const words = STATUS_AILMENTS.filter(([bit]) => (ailments & bit) !== 0).map(([, n]) => n);
+  for (const [name, k] of STATUS_STATS) {
+    const level = buffs[k] ?? 3;
+    if (level >= 4) words.push(`${name}증가`);
+    else if (level <= 2) words.push(`${name}감소`);
+  }
+  if (!words.length) words.push('정상');
+  if (actionDone) words.push('행동 끝났음');
+  return words.join(' ');
 }
+
+/** 정적 칸(SS_LEFT)의 줄바꿈: 빈칸에서 끊는다. */
+function wrapWords(text: string, width: number): string[] {
+  const out: string[] = [];
+  for (const word of text.split(' ')) {
+    const last = out.at(-1);
+    if (last !== undefined && textWidth(`${last} ${word}`) <= width) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
+}
+
+/** 이동력 칸(`0x478b77`): 이동 상승(단계 4 이상)이면 「%u ( +%d )」 = 오른 값과 +2, 그 밖에는(부동·하강 포함) 기본값. */
+export function movePowerText(base: number, level: number): string {
+  return level >= 4 ? `${base + 2} ( +2 )` : String(base);
+}
+
+/**
+ * 능력 막대(`0x478f45`~`0x47900b`): 단계 4 이상 = 양식 8(앞 기본, 뒤 지금), 2 이하 = 양식 7(앞 지금, 뒤 기본), 그 밖 = 양식 6(기본만). 최대는 다섯
+ * 능력 모두 400. 글은 두 경우 모두 「지금/기본」이다(양식 8 은 두 값을 바꿔 적는다, `0x463544`~`0x463560`).
+ */
+export function abilityGauge(base: number, now: number, level: number): GaugeOptions {
+  if (level >= 4) return { style: 8, value: base, second: now, max: 400, text: gaugeText(now, base) };
+  if (level <= 2) return { style: 7, value: now, second: base, max: 400, text: gaugeText(now, base) };
+  return { style: 6, value: base, max: 400, text: gaugeText(base) };
+}
+const gauge = (p: Container, x: number, y: number, w: number, flat: number, o: GaugeOptions): void => void bar(p, x, y, w, dy(9), o.max > 0 ? o.value / o.max : 0, flat, o);
 
 /** 전적 줄(`0x47a710`~`0x47a769`): 동료(`0x41c710`)면 `0x4994ac` 「출진수 %2d  퇴각수 %2d」(+0x27, +0x29), 아니면 빈 글. */
 export function battleRecordText(state: Pick<GameState, 'partyMembers' | 'battleRecord'>, personId: number): string {
@@ -100,7 +160,7 @@ export function partyInfoData(state: GameState, personId: number): GeneralInfoDa
     slot: personId,
     personId,
     name: s.name,
-    belong: '【아군】',
+    belong: '', // 편은 전장에 나와 있을 때만 보인다(`0x47a982`~`0x47a996`)
     gold: personId === 0 ? state.gold : null,
     className: s.className,
     level: s.level,
@@ -110,6 +170,9 @@ export function partyInfoData(state: GameState, personId: number): GeneralInfoDa
     mp: s.maxMp,
     maxMp: s.maxMp,
     status: statusText(0),
+    ailments: 0,
+    buffs: NO_BUFFS,
+    base: { atk: s.atk, spi: s.spi, def: s.def, agi: s.agi, mor: s.mor, move: s.move },
     stats: { atk: s.atk, spi: s.spi, def: s.def, agi: s.agi, mor: s.mor, move: s.move },
     equip: [slot('무기', eq.weaponId, Math.max(1, eq.weaponLevel), eq.weaponExp ?? 0), slot('방어구', eq.armorId, Math.max(1, eq.armorLevel), eq.armorExp ?? 0), slot('보조', eq.accessoryId, 1, 0)],
     tactics: tacticRows(state.tactics, s.classId, s.level),
@@ -128,6 +191,7 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
   const info = buildUnitInfo(unit, session, state);
   const items = session.getItems();
   const stats = computeCombatStats(unit, session.getClasses(), items);
+  const base = computeCombatStats({ ...unit, ailments: 0, buffs: [3, 3, 3, 3, 3, 3] }, session.getClasses(), items);
   const eq = unit.equip;
   const slot = (title: string, id: number | null, level: number, exp: number) => {
     const item = id !== null ? items[id] : undefined;
@@ -155,7 +219,10 @@ export function generalInfoData(unit: BattleUnit, session: BattleSession, state:
     maxHp: unit.maxHp,
     mp: unit.mp,
     maxMp: unit.maxMp,
-    status: statusText(unit.ailments),
+    status: statusText(unit.ailments, unit.buffs, unit.actionDone),
+    ailments: unit.ailments,
+    buffs: [...unit.buffs],
+    base: { atk: base.atk, spi: base.spi, def: base.def, agi: base.agi, mor: base.mor, move: base.movePower },
     stats: { atk: info.stats.atk, spi: info.stats.spi, def: info.stats.def, agi: info.stats.agi, mor: info.stats.mor, move: info.stats.movePower },
     equip: [slot('무기', eq.weaponId, eq.weaponLevel, eq.weaponExp), slot('방어구', eq.armorId, eq.armorLevel, eq.armorExp), slot('보조', eq.accessoryId, 1, 0)],
     tactics,
@@ -183,93 +250,231 @@ export interface GeneralInfoHost {
   tacticInfo?(tacticId: number): Promise<void>;
 }
 
+/** 창을 여는 쪽이 넘기는 것: 그림 창구, 장수 하나의 자료(없으면 null), 앞/다음 장수 차례. */
+export interface GeneralInfoSource {
+  host: GeneralInfoHost;
+  dataOf(id: number): GeneralInfoData | null;
+  order: readonly number[];
+}
+
 /**
- * 장수 정보 창을 연다. order = 앞/다음 장수로 넘길 슬롯 순서. 닫히면 resolve.
- * 창은 맵 오른쪽(영상 711s: 클라이언트 x 333~612, y 71~403)에 뜬다. 원작 리소스 위치는 (360, 10) DLU 라 처음엔 오른쪽 끝에
- * 걸쳐 뜨고(영상 1784s), 1787s 의 가운데 왼쪽 위치는 방송자가 끌어 옮긴 것이다(1784s→1785s) — 여기는 끌기가 없어 화면 안에 둔다.
- * initialTab 기본값 = 마지막으로 고른 탭(generalInfoModel.ts lastGeneralInfoTab, 처음엔 「능력」).
+ * 처음 뜨는 자리. 리소스의 자리(360, 10 DLU)는 본 창 오른쪽 끝에 걸친다(영상 S_01 1779~1785 s: 클라이언트 x 540, y 37). 웹은 캔버스 밖에
+ * 그릴 수 없어 넘치는 만큼만 왼쪽으로 당긴다.
  */
-export function openGeneralInfo(host: GeneralInfoHost, dataOf: (slot: number) => GeneralInfoData | null, order: number[], startSlot: number, initialTab = lastGeneralInfoTab()): Promise<void> {
-  return new Promise((resolve) => {
-    let idx = Math.max(0, order.indexOf(startSlot));
-    let tab = initialTab;
-    let win: ReturnType<typeof makeWindow> | null = null;
-    // 책략 목록의 정렬. 탭 쪽은 감췄다 보일 뿐이라(`0x47b2e0` ShowWindow) 탭을 오가도 남고, 장수가 바뀌면 다시 채워 책략명 순으로 돌아간다(`0x4679c3`).
-    let tacticSort: TacticSort | null = null;
-    const close = (): void => {
-      win?.destroy();
-      win = null;
-      resolve();
-    };
-    const draw = (): void => {
-      win?.destroy();
-      const d = dataOf(order[idx] ?? startSlot);
-      if (!d) {
-        close();
+const FRAME_W = dx(184) + 6;
+const FRAME_H = dy(207) + TITLE_H + 6;
+const FIRST_AT = { x: 640 - FRAME_W, y: 37 } as const;
+
+/**
+ * 「장수 정보」 창. 게임에 하나뿐인 모달리스 창이다(`0x47bd5f` 가 시작할 때 만들어 감춰 두고 `0x47b92e` 가 채워서 보인다): 이미 떠 있으면 내용만
+ * 바뀌고, 뒤의 지도·마을 입력을 막지 않으며, 제목을 끌어 옮긴 자리는 닫았다 열어도 남는다. 메시지 루프가 IsDialogMessage 를 부르지 않아
+ * Esc·Enter·Tab 이 듣지 않는다 — 닫음·× 만.
+ */
+export class GeneralInfoWindow {
+  private at: { x: number; y: number } = { ...FIRST_AT };
+  private root: Container | null = null;
+  private body = new Container();
+  private paintTitle: () => void = () => undefined;
+  private src: GeneralInfoSource | null = null;
+  private idx = 0;
+  private tab = lastGeneralInfoTab();
+  private drawn = '';
+  // 책략 목록의 정렬. 탭 쪽은 감췄다 보일 뿐이라(`0x47b2e0` ShowWindow) 탭을 오가도 남고, 다시 채우면 책략명 순으로 돌아간다(`0x4679c3`).
+  private tacticSort: TacticSort | null = null;
+  private isActive = false;
+  private readonly events: { onPress?(): void; /** 이 자리(화면 좌표)를 위에 뜬 다른 창이 덮고 있는가. */ covered?(x: number, y: number): boolean };
+
+  constructor(events: GeneralInfoWindow['events'] = {}) {
+    this.events = events;
+  }
+
+  get visible(): boolean {
+    return this.root !== null && !this.root.destroyed;
+  }
+  /** 지금 보이는 장수(dataOf 의 번호). 닫혀 있으면 null. */
+  get current(): number | null {
+    return this.visible ? (this.src?.order[this.idx] ?? null) : null;
+  }
+  get view(): Container | null {
+    return this.visible ? this.root : null;
+  }
+  get rect(): { x: number; y: number; w: number; h: number } | null {
+    return this.visible ? { ...this.at, w: FRAME_W, h: FRAME_H } : null;
+  }
+  contains(x: number, y: number): boolean {
+    const r = this.rect;
+    return r !== null && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+  }
+
+  get active(): boolean {
+    return this.isActive;
+  }
+  get order(): readonly number[] {
+    return this.src?.order ?? [];
+  }
+
+  /** 활성 창인가(제목 막대 색). */
+  setActive(on: boolean): void {
+    if (on === this.isActive) return;
+    this.isActive = on;
+    if (this.visible) this.paintTitle();
+  }
+
+  /** 띄우거나(닫혀 있을 때) 내용을 바꾼다. */
+  show(src: GeneralInfoSource, id: number): void {
+    this.src = src;
+    this.idx = Math.max(0, src.order.indexOf(id));
+    if (!src.dataOf(src.order[this.idx]!)) return;
+    if (!this.visible) this.build(src.host.stage);
+    this.refill();
+  }
+
+  /**
+   * 값이 바뀌었으면 다시 채운다(`0x47bc07`: 경험치·HP·아이템·장비·상태가 바뀔 때마다 불린다). order 를 주면 차례도 새로 놓는다: 보던 부대가
+   * 전장을 떠났으면 앞 차례의 부대(맨 앞이면 다음)로 넘어가고, 남은 부대가 없으면 닫힌다.
+   */
+  sync(order?: readonly number[]): void {
+    if (!this.visible || !this.src) return;
+    if (order) {
+      const at = order.indexOf(this.current ?? -1);
+      this.idx = at >= 0 ? at : Math.min(Math.max(0, this.idx - 1), order.length - 1);
+      this.src = { ...this.src, order };
+      if (!order.length) {
+        this.close();
         return;
       }
-      // 이 창만 모달리스(`0x47bd96` CreateDialogParam)라 원작에서도 Esc·Enter 로 닫히지 않는다 — 닫음·× 만(winKit 대화상자 키보드).
-      win = makeWindow(host.stage, '장수 정보', 184, 207, 640, 480, { veilAlpha: 0, x: 333, y: 71, onClose: close });
-      const b = win.body;
-      // 얼굴(1076: 3,3,38,57)
-      const fg = new Graphics();
-      sunken(fg, dx(3), dy(3), dx(38), dy(57), 0x000000);
-      b.addChild(fg);
-      const face = host.faceTexture(d.personId);
-      if (face) {
-        const sp = new Sprite(face);
-        sp.position.set(dx(3) + Math.round((dx(38) - 64) / 2), dy(3) + Math.round((dy(57) - 80) / 2));
-        sp.width = Math.min(64, dx(38) - 2);
-        sp.height = Math.min(80, dy(57) - 2);
-        b.addChild(sp);
-      }
-      b.addChild(label(d.name, dx(45), dy(9)), label(d.belong, dx(45), dy(21)));
-      if (d.gold !== null) {
-        groupBox(b, dx(45), dy(36), dx(35), dy(20), '소지금');
-        b.addChild(label(String(d.gold), dx(46), dy(45), { align: 'right', w: dx(29) }));
-      }
-      groupBox(b, dx(2), dy(62), dx(77), dy(41), '부대 속성');
-      b.addChild(label(d.className, dx(6), dy(76)));
-      b.addChild(label('Lv', dx(8), dy(89)), label(String(d.level), dx(18), dy(89)));
-      b.addChild(label('Exp', dx(30), dy(89)));
-      const eb = new Graphics();
-      sunken(eb, dx(44), dy(88), dx(31), dy(9), C.window);
-      b.addChild(eb, label(`${d.exp}/100`, dx(44), dy(88) + 1, { align: 'right', w: dx(31) - 3, size: 11 }));
-      groupBox(b, dx(2), dy(107), dx(77), dy(78), '상태');
-      b.addChild(label('HP', dx(6), dy(118)), label('MP', dx(6), dy(131)));
-      bar(b, dx(18), dy(117), dx(57), dy(9), d.maxHp > 0 ? d.hp / d.maxHp : 0, 0x20c030);
-      bar(b, dx(18), dy(130), dx(57), dy(9), d.maxMp > 0 ? d.mp / d.maxMp : 0, 0xd8d020);
-      b.addChild(label(`${d.hp}/${d.maxHp}`, dx(18), dy(117) + 1, { align: 'right', w: dx(57) - 3, size: 11 }));
-      b.addChild(label(`${d.mp}/${String(d.maxMp).padStart(3, ' ')}`, dx(18), dy(130) + 1, { align: 'right', w: dx(57) - 3, size: 11 }));
-      const sb = new Graphics();
-      sunken(sb, dx(7), dy(146), dx(67), dy(33));
-      b.addChild(sb, label(d.status, dx(7) + 4, dy(146) + 4));
-      // 탭(1029: 82,3,99,182) 두 줄.
-      drawTabs(b, tab, (t) => {
-        tab = t;
-        rememberGeneralInfoTab(t);
-        playDialogSound(0);
-        draw();
-      });
-      const page = new Container();
-      page.position.set(dx(84), dy(28));
-      b.addChild(page);
-      drawPage(host, page, d, tab, tacticSort, (s) => (tacticSort = s));
-      const nav = (step: number): void => {
-        if (idx + step < 0 || idx + step >= order.length) return;
-        idx += step;
-        tacticSort = null;
-        draw();
-      };
-      const prev = button(b, dx(4), dy(189), dx(50), dy(13), '앞의 장수로', () => nav(-1));
-      const next = button(b, dx(54), dy(189), dx(50), dy(13), '다음 장수로', () => nav(1));
-      // 돌지 않는다 — 양 끝에서 그쪽 단추가 꺼진다(`0x47a8aa`·`0x47b51a`·`0x47b55d`).
-      prev.setEnabled(idx > 0);
-      next.setEnabled(idx < order.length - 1);
-      button(b, dx(130), dy(189), dx(50), dy(13), '닫음', close);
+    }
+    if (this.signature() !== this.drawn) this.refill();
+  }
+
+  close(): void {
+    this.root?.destroy({ children: true });
+    this.root = null;
+    this.isActive = false; // 감추면 Windows 가 본 창을 활성으로 돌린다
+  }
+
+  /** 이 창에서 연 아이템·책략 정보(167·285)의 주인은 이 창이라(`0x4797a5` GetParent, `0x46786d`), 닫히면 이 창이 다시 활성이 된다. */
+  private async reactivateAfter(opened: Promise<void> | undefined): Promise<void> {
+    if (!opened) return;
+    await opened;
+    if (this.visible) this.setActive(true);
+  }
+
+  /** 창 바탕 무늬나 글자 그림자를 바꾼 뒤(환경 설정) 다시 만든다. 자리·탭·정렬·앞뒤 차례와 활성은 그대로다. */
+  repaint(): void {
+    if (!this.visible) return;
+    const old = this.root!;
+    const { parent } = old;
+    if (!parent) return;
+    const z = parent.getChildIndex(old);
+    old.destroy({ children: true });
+    this.build(parent);
+    parent.setChildIndex(this.root!, z);
+    this.draw();
+  }
+
+  private signature(): string {
+    const src = this.src!;
+    return JSON.stringify([src.dataOf(src.order[this.idx]!), this.idx > 0, this.idx < src.order.length - 1]);
+  }
+
+  private refill(): void {
+    this.tacticSort = null;
+    this.drawn = this.signature();
+    this.draw();
+  }
+
+  private build(stage: Container): void {
+    const root = new Container();
+    root.label = 'general-info';
+    root.position.set(this.at.x, this.at.y);
+    root.eventMode = 'static';
+    root.hitArea = { contains: (x, y) => x >= 0 && x < FRAME_W && y >= 0 && y < FRAME_H && !this.events.covered?.(this.at.x + x, this.at.y + y) };
+    root.on('pointerdowncapture', () => this.events.onPress?.());
+    root.addChild(raised(new Graphics(), 0, 0, FRAME_W, FRAME_H));
+    patternFill(root, 3, 3 + TITLE_H, FRAME_W - 6, FRAME_H - TITLE_H - 6);
+    const title = new Graphics();
+    const caption = label('장수 정보', 6, 4, { bold: true });
+    root.addChild(title, caption);
+    this.paintTitle = () => {
+      title.clear();
+      if (this.isActive) titleBar(title, 3, 3, FRAME_W - 6, TITLE_H - 1);
+      else title.rect(3, 3, FRAME_W - 6, TITLE_H - 1).fill(0x808080);
+      caption.style.fill = this.isActive ? C.titleText : 0xd4d0c8;
     };
-    draw();
-  });
+    this.paintTitle();
+    // 제목 막대를 끌면 창이 움직인다(다른 창과 같은 부품). 자리는 닫은 뒤에도 기억한다.
+    const grip = new Container();
+    grip.eventMode = 'static';
+    grip.hitArea = new Rectangle(3, 3, FRAME_W - 6, TITLE_H - 1);
+    dragFrame(grip, root, (p) => (this.at = clampDraggedFrame(p, FRAME_W)), false);
+    const x = closeBox(FRAME_W, () => this.close());
+    this.body = new Container();
+    this.body.position.set(3, 3 + TITLE_H);
+    root.addChild(grip, x, this.body);
+    stage.addChild(root);
+    this.root = root;
+  }
+
+  private draw(): void {
+    const { host, dataOf, order } = this.src!;
+    const d = dataOf(order[this.idx]!);
+    const b = this.body;
+    for (const c of b.removeChildren()) c.destroy({ children: true });
+    if (!d) return;
+    // 얼굴(1076: 3,3,38,57)
+    const fg = new Graphics();
+    sunken(fg, dx(3), dy(3), dx(38), dy(57), 0x000000);
+    b.addChild(fg);
+    const face = host.faceTexture(d.personId);
+    if (face) {
+      const sp = new Sprite(face);
+      sp.position.set(dx(3) + Math.round((dx(38) - 64) / 2), dy(3) + Math.round((dy(57) - 80) / 2));
+      sp.width = Math.min(64, dx(38) - 2);
+      sp.height = Math.min(80, dy(57) - 2);
+      b.addChild(sp);
+    }
+    b.addChild(label(d.name, dx(45), dy(9)), label(d.belong, dx(45), dy(21)));
+    if (d.gold !== null) {
+      groupBox(b, dx(45), dy(36), dx(35), dy(20), '소지금');
+      b.addChild(label(String(d.gold), dx(46), dy(45), { align: 'right', w: dx(29) }));
+    }
+    groupBox(b, dx(2), dy(62), dx(77), dy(41), '부대 속성');
+    b.addChild(label(d.className, dx(6), dy(76)));
+    b.addChild(label('Lv', dx(8), dy(89)), label(String(d.level), dx(18), dy(89)));
+    b.addChild(label('Exp', dx(30), dy(89)));
+    gauge(b, dx(44), dy(88), dx(31), 0xf070d0, expGauge(d.exp));
+    groupBox(b, dx(2), dy(107), dx(77), dy(78), '상태');
+    b.addChild(label('HP', dx(6), dy(118)), label('MP', dx(6), dy(131)));
+    gauge(b, dx(18), dy(117), dx(57), 0x20c030, { value: d.hp, max: d.maxHp, style: d.ailments & Ailment.Poison ? 2 : 1, text: gaugeText(d.hp, d.maxHp) });
+    gauge(b, dx(18), dy(130), dx(57), 0xd8d020, { value: d.mp, max: d.maxMp, style: d.ailments & Ailment.Silence ? 4 : 3, text: gaugeText(d.mp, d.maxMp) });
+    b.addChild(sunken(new Graphics(), dx(7), dy(146), dx(67), dy(33)));
+    wrapWords(d.status, dx(67) - 2)
+      .slice(0, Math.floor((dy(33) - 2) / 12))
+      .forEach((l, i) => b.addChild(label(l, dx(7) + 1, dy(146) + 1 + i * 12)));
+    // 탭(1029: 82,3,99,182) 두 줄.
+    drawTabs(b, this.tab, (t) => {
+      this.tab = t;
+      rememberGeneralInfoTab(t);
+      playDialogSound(0);
+      this.draw();
+    });
+    const page = new Container();
+    page.position.set(dx(84), dy(28));
+    b.addChild(page);
+    const pageHost = { ...host, itemInfo: (id: number, lv: number, exp: number) => this.reactivateAfter(host.itemInfo?.(id, lv, exp)), tacticInfo: (id: number) => this.reactivateAfter(host.tacticInfo?.(id)) }; drawPage(pageHost, page, d, this.tab, this.tacticSort, (s) => (this.tacticSort = s));
+    const nav = (step: number): void => {
+      if (this.idx + step < 0 || this.idx + step >= order.length) return;
+      this.idx += step;
+      this.refill();
+    };
+    const prev = button(b, dx(4), dy(189), dx(50), dy(13), '앞의 장수로', () => nav(-1));
+    const next = button(b, dx(54), dy(189), dx(50), dy(13), '다음 장수로', () => nav(1));
+    // 돌지 않는다 — 양 끝에서 그쪽 단추가 꺼진다(`0x47a8aa`·`0x47b51a`·`0x47b55d`).
+    prev.setEnabled(this.idx > 0);
+    next.setEnabled(this.idx < order.length - 1);
+    button(b, dx(130), dy(189), dx(50), dy(13), '닫음', () => this.close());
+  }
 }
 
 function drawTabs(b: Container, active: number, onPick: (t: number) => void): void {
@@ -305,9 +510,9 @@ function drawTabs(b: Container, active: number, onPick: (t: number) => void): vo
       hc.eventMode = 'static';
       hc.cursor = 'pointer';
       hc.hitArea = new Rectangle(0, 0, ww, hh);
-      hc.on('pointertap', (e: FederatedPointerEvent) => {
-        e.stopPropagation();
-        if (t !== active) onPick(t);
+      hc.on('pointerdown', (e: FederatedPointerEvent) => {
+        // SysTabControl32 는 왼쪽 단추를 누르는 순간 바뀐다.
+        if (e.button === 0 && t !== active) onPick(t);
       });
       b.addChild(hc);
     });
@@ -382,55 +587,63 @@ function drawPage(host: GeneralInfoHost, p: Container, d: GeneralInfoData, tab: 
     return;
   }
   if (tab === 2) {
-    // 178 능력: 막대 5 + 이동력. 막대 최대 400(사기 300) — 마을 출진 창과 같은 비율 [추정].
-    const rows: [string, number, number][] = [
-      ['공격력', d.stats.atk, 400],
-      ['정신력', d.stats.spi, 400],
-      ['방어력', d.stats.def, 400],
-      ['순발력', d.stats.agi, 400],
-      ['사기', d.stats.mor, 300],
+    // 178 능력: 막대 다섯(5, 15 + 25k, 84×9 DLU, 글자는 막대 안) + 이동력(31, 140, 53×8 오른쪽 맞춤).
+    const rows: [string, 'atk' | 'spi' | 'def' | 'agi' | 'mor', number][] = [
+      ['공격력', 'atk', 0],
+      ['정신력', 'spi', 2],
+      ['방어력', 'def', 1],
+      ['순발력', 'agi', 3],
+      ['사기', 'mor', 4],
     ];
-    rows.forEach(([n, v, max], k) => {
+    rows.forEach(([n, key, buff], k) => {
       groupBox(p, dx(2), dy(5 + 25 * k), dx(91), dy(23), n);
-      bar(p, dx(5), dy(15 + 25 * k), dx(60), dy(9), v / max, 0x1048d8);
-      p.addChild(label(String(v), dx(65), dy(15 + 25 * k), { align: 'right', w: dx(24) }));
+      gauge(p, dx(5), dy(15 + 25 * k), dx(84), 0x1048d8, abilityGauge(d.base[key], d.stats[key], d.buffs[buff] ?? 3));
     });
     groupBox(p, dx(2), dy(130), dx(91), dy(22), '이동력');
-    p.addChild(label(String(d.stats.move), dx(31), dy(140), { align: 'right', w: dx(53) }));
+    p.addChild(label(movePowerText(d.base.move, d.buffs[5] ?? 3), dx(31), dy(140), { align: 'right', w: dx(53) }));
     return;
   }
   if (tab === 3) {
-    // 179 장비: 무기(4,4)·방어구(4,54)·보조(4,105).
+    // 179 장비: 무기(4,4)·방어구(4,54)·보조(4,105). 제목부터 효과 줄(1401·1400·1402)까지가 한 칸이다(`0x47952c`): 올리면 제목이 강조색
+    // (COLOR_HIGHLIGHT, `0x4797b6`)이 되고, 어느 단추든 떼면 아이템 정보가 열린다(`0x47972d`). 빈 칸은 강조만 된다(아이템 0x68 이상, `0x4721ae`).
     const ys = [4, 54, 105];
     d.equip.forEach((e, k) => {
       const y = ys[k]!;
-      p.addChild(label(`${e.title}: ${e.name}`, dx(4), dy(y)));
-      const ig = new Graphics();
-      sunken(ig, dx(5), dy(y + 11), 34, 34, C.face);
-      p.addChild(ig);
+      const effectY = y + (k < 2 ? 35 : 36);
+      const zone = new Container();
+      zone.eventMode = 'static';
+      zone.hitArea = new Rectangle(dx(4), dy(y), dx(87), dy(effectY + 8 - y));
+      const mark = new Graphics().rect(dx(4), dy(y), dx(88), dy(8)).fill(C.select);
+      mark.visible = false;
+      const title = label(`${e.title}: ${e.name}`, dx(4), dy(y));
+      zone.addChild(mark, title);
+      const light = (on: boolean): void => {
+        mark.visible = on;
+        title.style.fill = on ? C.selectText : C.text;
+      };
+      zone.on('pointerover', () => light(true));
+      zone.on('pointerout', () => light(false));
+      p.addChild(zone);
+      zone.addChild(sunken(new Graphics(), dx(5), dy(y + 11), 34, 34, C.face));
       if (e.itemId !== null) {
+        const id = e.itemId;
         const sp = new Sprite();
         sp.position.set(dx(5) + 1, dy(y + 11) + 1);
-        p.addChild(sp);
-        void host.itemIcon(e.itemId, 32).then((t) => {
+        zone.addChild(sp);
+        void host.itemIcon(id, 32).then((t) => {
           if (t && !sp.destroyed) sp.texture = t;
         });
-        const id = e.itemId;
-        ig.eventMode = 'static';
-        ig.cursor = 'pointer';
-        ig.hitArea = new Rectangle(dx(5), dy(y + 11), 34, 34);
-        const info = (ev: FederatedPointerEvent): void => {
+        zone.cursor = 'pointer';
+        zone.on('pointertap', (ev: FederatedPointerEvent) => {
           ev.stopPropagation();
           void host.itemInfo?.(id, e.level, e.exp);
-        };
-        ig.on('pointertap', info);
+        });
         if (k < 2) {
-          p.addChild(label('Lv', dx(31), dy(y + 12)), label(String(e.level), dx(46), dy(y + 12)));
-          p.addChild(label('Exp', dx(31), dy(y + 22)));
-          bar(p, dx(46), dy(y + 21), dx(45), dy(9), e.exp >= 0xff ? 1 : e.exp / 100, 0xf070d0);
-          p.addChild(label(e.exp >= 0xff ? 'MAX' : `${e.exp}/100`, dx(46), dy(y + 21) + 1, { align: 'right', w: dx(45) - 3, size: 11 }));
+          zone.addChild(label('Lv', dx(31), dy(y + 12)), label(String(e.level), dx(46), dy(y + 12)));
+          zone.addChild(label('Exp', dx(31), dy(y + 22)));
+          gauge(zone, dx(46), dy(y + 21), dx(45), 0xf070d0, expGauge(e.exp));
         }
-        e.effects.forEach((t, i) => p.addChild(label(t, dx(4), dy(y + (k < 2 ? 35 : 36)) + i * 13)));
+        e.effects.forEach((t, i) => zone.addChild(label(t, dx(4), dy(effectY) + i * 13)));
       }
       if (k < 2) p.addChild(new Graphics().rect(0, dy(ys[k + 1]! - 5), dx(95), 1).fill(C.shadow));
     });

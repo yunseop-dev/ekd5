@@ -779,7 +779,7 @@ export async function runBattleSection(triggers: Trigger[], ctx: ExecCtx, sessio
         if (session.turn >= session.setup.turnLimit) {
           // 제한 턴 초과(`0x450f4d`~`0x450fe9`): 메시지 → 조조만(없으면 슬롯 0) HP 0 과 같은 방식으로 퇴각(퇴각수 +1) → 결과 3.
           // 트리거를 보지 않고 루프를 나가므로(`0x42e8fe`) 대본의 패배 본문 없이 게임 오버로 간다.
-          await renderer.showMessage('전투를 오래 끌었으므로 퇴각하겠습니다.');
+          await renderer.showMessage('전투를 오래 끌었으므로 퇴각하겠습니다.', { strip: true });
           await withdrawTurnLimitWithFx(state, renderer);
           session.result = BattleResult.Lose;
           state.battleOutcome = 'lose';

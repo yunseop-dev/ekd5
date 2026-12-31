@@ -12,11 +12,15 @@ import type { RGB } from '../../data/gfx.js';
 import { load } from '../../data/ls12.js';
 import { extractBitmapResource, imageListMaskedRgba, type DecodedBitmap } from '../../data/peResources.js';
 import { readExeOnce } from '../../data/exeFile.js';
+import { dyeRgba } from '../../data/fxBlend.js';
+import { SORTIE_SORT_BAND, SORTIE_SORT_RECTS } from '../../town/sortieModel.js';
 
 export function rgbaTexture(rgba: Uint8ClampedArray | Uint8Array, w: number, h: number): Texture {
   const buf = rgba instanceof Uint8Array ? rgba : new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
   return new Texture({ source: new BufferImageSource({ resource: buf, width: w, height: h, scaleMode: 'nearest' }) });
 }
+
+const solidTexture = (r: number, g: number, b: number): Texture => rgbaTexture(new Uint8Array(Array.from({ length: 16 }, () => [r, g, b, 255]).flat()), 4, 4);
 
 /** rowPattern 의 화소 계산. */
 export function tintRow(rgba: Uint8Array, pal: readonly RGB[], color: number): void {
@@ -83,6 +87,21 @@ export function toolbarIconRgba(bmp: DecodedBitmap, image: number, disabled: boo
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) put(x + 1, y + 1, 255);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) put(x, y, 128);
   return { rgba: out, w, h };
+}
+
+/**
+ * 출진 창 정렬 단추의 띠: 창을 열 때 격자 바탕에서 띠 자리(단추 +2,+4)를 `0x432c5a(빨강 0, 초록 0x70, 파랑 0xF0, 기준 0x3D)` 로 다시 칠한다
+ * (`0x45fbaa`~`0x45fc62`). 그래서 테두리 없이 바탕 무늬가 비치는 밝은 청록 띠가 된다.
+ */
+export function dyeSortBands(rgba: Uint8Array, w: number, pal: readonly RGB[]): void {
+  const { dx, dy, w: bw, h: bh } = SORTIE_SORT_BAND;
+  for (const r of SORTIE_SORT_RECTS) {
+    const row = (y: number): number => ((r.y + dy + y) * w + r.x + dx) * 4;
+    const cut = new Uint8Array(bw * bh * 4);
+    for (let y = 0; y < bh; y++) cut.set(rgba.subarray(row(y), row(y) + bw * 4), y * bw * 4);
+    const dyed = dyeRgba(cut, 0, 0x70, 0xf0, 0x3d, pal);
+    for (let y = 0; y < bh; y++) rgba.set(dyed.subarray(y * bw * 4, (y + 1) * bw * 4), row(y));
+  }
 }
 
 /** MARK.E5 안 그림 위치(바이트 오프셋, 크기). */
@@ -216,13 +235,36 @@ export class HudAssets {
     });
   }
 
+  /** 「대화 상자의 상태」(gameSettings.ts DialogType): 0~3 = LOGO.E5[8 + n], 4 = 무늬 없음. */
+  private windowType = 0;
+  /** 무늬 없음을 골라도 게임 안 창·선택지·일기토 바탕은 앞서 읽은 무늬가 남는다(`0x40b367`: 4 면 버퍼 `0x4b92c8` + 0x1a8c0 을 안 바꾼다). */
+  private tileType = 0;
+
+  setWindowType(type: number): void {
+    this.windowType = type;
+    if (type < 4) this.tileType = type;
+  }
+
+  /** 대화상자 바탕. 「무늬 없음」은 단추 표면색(COLOR_BTNFACE)이다. */
+  windowPattern(): Texture | null {
+    if (this.windowType < 4) return this.pattern((8 + this.windowType) as 8 | 9 | 10 | 11);
+    return this.memo('plain', () => solidTexture(0xc0, 0xc0, 0xc0));
+  }
+
+  /** 선택지·일기토 바탕에 까는 48×48 조각(팔레트 번호). LOGO.E5 가 없으면 null. */
+  windowTile(): { key: string; data: Uint8Array } | null {
+    const e = this.logo?.[8 + this.tileType];
+    return e ? { key: `logo${8 + this.tileType}`, data: e.subarray(0, 48 * 48) } : null;
+  }
+
   /**
-   * 목록 줄 바탕 무늬: 대리석 무늬(LOGO.E5[8])를 팔레트 color 번 색으로 물들인 타일(`0x40ae29`). 화소마다 밝기(R+G+B)를 바탕색 0x16 의
+   * 목록 줄 바탕 무늬: 지금 고른 창 무늬(LOGO.E5[8~11], 「무늬 없음」이면 단색)를 팔레트 color 번 색으로 물들인 타일(`0x40ae29`). 화소마다 밝기(R+G+B)를 바탕색 0x16 의
    * 밝기로 나눈 비율을 color 에 곱하고 255 에서 자른다. 색은 원작 팔레트 `0x4a1ee8` 처럼 4비트(×16)로 줄여서 셈한다 [확인].
    */
   rowPattern(color: number): Texture | null {
-    return this.memo(`row:${color}`, () => {
-      const e = this.logo?.[8];
+    return this.memo(`row:${this.windowType}:${color}`, () => {
+      if (this.windowType >= 4 && this.pal.length) return solidTexture(...(this.pal[color] as [number, number, number]));
+      const e = this.logo?.[8 + this.windowType];
       if (!e || !this.pal.length) return null;
       const rgba = indexedRgba(e, 48, 48, this.pal);
       tintRow(rgba, this.pal, color);
@@ -236,7 +278,18 @@ export class HudAssets {
       const e = this.sortie?.[index];
       if (!e || !this.pal.length) return null;
       const [w, h] = index === 3 ? [400, 296] : index === 4 ? [400, 128] : [50, 50];
-      return rgbaTexture(indexedRgba(e, w, h, this.pal, index < 3 ? 0 : undefined), w, h);
+      const rgba = indexedRgba(e, w, h, this.pal, index < 3 ? 0 : undefined);
+      if (index === 3) dyeSortBands(rgba, w, this.pal);
+      return rgbaTexture(rgba, w, h);
+    });
+  }
+
+  /** 창 안 막대의 8×8 무늬(MARK.E5 바이트 오프셋, winKit GAUGE_STYLES). */
+  gaugeTile(off: number): Texture | null {
+    return this.memo(`gauge:${off}`, () => {
+      const m = this.mark;
+      if (!m || !this.pal.length || m.length < off + 64) return null;
+      return rgbaTexture(indexedRgba(m.subarray(off, off + 64), 8, 8, this.pal), 8, 8);
     });
   }
 
@@ -257,6 +310,11 @@ export class HudAssets {
       if (!e || !this.pal.length) return null;
       return new Texture({ source: new BufferImageSource({ resource: indexedRgba(e, 64, 64, this.pal, 0), width: 64, height: 64, scaleMode: 'linear' }) });
     });
+  }
+
+  /** MARK.E5 원본 바이트(띠 라벨 무늬 stripLabel.ts). */
+  markBytes(): Uint8Array | null {
+    return this.mark ?? null;
   }
 
   markIcon(name: MarkIcon): Texture | null {

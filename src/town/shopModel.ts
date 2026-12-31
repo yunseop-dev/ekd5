@@ -271,3 +271,17 @@ export function equipBagRows(state: GameState, personId: number): ItemRow[] {
     return { itemId, level, exp, cells: cellsFor(state, cols, itemId, level, { equipOk, exp }), enabled: equipOk };
   });
 }
+
+/**
+ * 다시 만든 줄을 지금 화면의 차례대로 놓는다. 원작은 목록을 다시 채우지 않고 줄 하나를 빼거나 끼우므로 머리로 정렬한 차례가 남고 새 줄만 맨 끝에
+ * 붙는다(`0x465d59`·`0x465dd0`).
+ */
+export function keepRowOrder(shown: readonly Pick<ItemRow, 'itemId' | 'level' | 'exp' | 'unstored'>[], next: readonly ItemRow[]): ItemRow[] {
+  const rest = [...next];
+  const out: ItemRow[] = [];
+  for (const s of shown) {
+    const i = rest.findIndex((r) => r.itemId === s.itemId && r.level === s.level && (r.exp ?? 0) === (s.exp ?? 0) && !!r.unstored === !!s.unstored);
+    if (i >= 0) out.push(...rest.splice(i, 1));
+  }
+  return [...out, ...rest];
+}

@@ -58,6 +58,25 @@ describe('효과음 채널', () => {
     expect([0, 42, 43, 99, 100, 136, 137, 200, 208, 209].map(seFile)).toEqual(['SE00.WAV', 'SE42.WAV', null, null, 'SE_M_00.WAV', 'SE_M_36.WAV', null, 'SE_E_00.WAV', 'SE_E_08.WAV', null]);
   });
 
+  it('창이 숨으면 되풀이하는 소리만 끊고, 돌아오면 다시 건다(`0x476944`·`0x476962`). 그사이 새 소리는 계속 무시', async () => {
+    const s = setup();
+    await s.play(4, 0);
+    s.ch.suspend();
+    expect(s.log.splice(0)).toEqual(['stop SE04']);
+    expect(await s.play(0, 1)).toEqual([]);
+    s.ch.resume();
+    expect(s.log.splice(0)).toEqual(['play SE04 loop']);
+    s.ch.stop();
+    s.ch.suspend();
+    s.log.length = 0;
+    expect(await s.play(4, 0)).toEqual([]); // 숨은 동안 건 되풀이는 돌아온 뒤 울린다
+    s.ch.resume();
+    expect(s.log.splice(0)).toEqual(['play SE04 loop']);
+    s.ch.stop();
+    s.log.length = 0;
+    expect(await s.play(0, 1)).toEqual(['play SE00']);
+  });
+
   it('1: 앞 소리를 끊고 낸다(같은 소리도 처음부터)', async () => {
     const s = setup();
     expect(await s.play(0, 1)).toEqual(['play SE00']);
@@ -151,7 +170,7 @@ describe('창을 닫는 단추: 2틱 뒤에 앞 소리를 끊고 울린다', () 
     const { got, go } = run();
     const stage = new Container();
     const done = vi.fn();
-    void merchantConfirmBox(stage, 0, 0, '구입', 9).then(done);
+    void merchantConfirmBox(stage, '구입', 9).then(done);
     dispatchDialogKey('Enter');
     dispatchDialogKey('Enter');
     dispatchDialogKey('Escape');
@@ -168,7 +187,7 @@ describe('창을 닫는 단추: 2틱 뒤에 앞 소리를 끊고 울린다', () 
       const { got, go } = run();
       const stage = new Container();
       const done = vi.fn();
-      void merchantQuantityBox(stage, 0, 0, '', 1, 5, '', () => undefined, closing).then(done);
+      void merchantQuantityBox(stage, '', 1, 5, '', () => undefined, closing).then(done);
       dispatchDialogKey(key);
       await flush();
       expect(got).toEqual(want);

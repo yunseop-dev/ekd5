@@ -267,11 +267,32 @@ export function itemEffectText(item: Item, level = 1): string {
 
 /** 고유 장비의 「추가 효과」·보조구/소모품의 효과 값 글자(`0x46419b`). */
 export function itemSubEffectText(item: Item): string {
-  const code = itemEffectCode(item);
-  const idx = code - 0x12;
-  if (idx < 0 || idx > 0x3a) return '--';
-  const kind = GROUP_KIND[EFFECT_GROUP[idx]!]!;
+  const { kind, value } = effectValueOf(item);
+  return formatEffectValue(kind, value);
+}
+
+function effectValueOf(item: Item): { kind: 'none' | 'num' | 'pctUp' | 'pctDown'; value: number } {
+  const idx = itemEffectCode(item) - 0x12;
+  if (idx < 0 || idx > 0x3a) return { kind: 'none', value: 0 };
   const kindItem = itemKind(item);
-  const v = (kindItem === 'weapon' || kindItem === 'armor') && isUniqueType(item.type) ? item.specialEffectValue : item.power;
-  return formatEffectValue(kind, v);
+  const value = (kindItem === 'weapon' || kindItem === 'armor') && isUniqueType(item.type) ? item.specialEffectValue : item.power;
+  return { kind: GROUP_KIND[EFFECT_GROUP[idx]!]!, value };
+}
+
+/**
+ * 「효능 이름 + 값」 한 줄(`0x463ed3`, 고유 장비의 둘째 효과 줄·보조구·보물도감이 함께 쓴다): 일반 무기·방어구는 빈 글, 값이 0 이면 이름만,
+ * 0xFF 면 「이름 (값)」, 그 밖은 「이름 값」. 값이 없는 효능(`0x46419b` 의 갈래)은 0 으로 친다.
+ */
+export function itemEfficacyLine(item: Item): string {
+  const name = itemEfficacyName(item);
+  if (!name) return '';
+  const { kind, value } = effectValueOf(item);
+  if (kind === 'none' || value === 0) return name;
+  const text = formatEffectValue(kind, value);
+  return value === 0xff ? `${name} (${text})` : `${name} ${text}`;
+}
+
+/** 도구를 이미 99개 가졌을 때 상인의 말(0x48ff08). */
+export function toolFullText(itemName: string): string {
+  return `${itemName}${topicParticle(itemName)} 창고에 충분히 있습니다.\n구입할 필요는 없습니다.`;
 }

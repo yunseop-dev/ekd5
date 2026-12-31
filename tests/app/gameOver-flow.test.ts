@@ -74,6 +74,15 @@ describe('게임 오버 → 「한번 더 플레이하시겠습니까?」 → �
     expect(t.state.scenarioN).toBe(0);
   });
 
+  it('끝내기 전에 끝맺음 그림(`0x42ddbc`)을 보인다', async () => {
+    for (const opts of [{ gameOver: [false] }, { gameOver: [true], menu: [{ kind: 'quit' as const }] }]) {
+      const t = runLost(opts);
+      Object.assign(t.renderer, { showClosing: async () => void t.log.push('closing') });
+      await t.done;
+      expect(t.log.slice(-3)).toEqual(['closing', 'halt:게임 종료(게임 오버 — S_00.EEX 없음)', 'quit']);
+    }
+  });
+
   it('예 → 시작 메뉴 「게임 종료」 → 게임 종료', async () => {
     const t = runLost({ gameOver: [true], menu: [{ kind: 'quit' }] });
     await t.done;

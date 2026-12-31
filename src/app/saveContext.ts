@@ -1,6 +1,7 @@
 // 「지금 저장할 수 있는가」와 「지금 저장하면 무엇이 담기는가」를 한곳에서 정한다. 캔버스 「데이터 보존」 창, 개발용 HTML 패널,
 // window.__ekd5.saveToSlot 이 모두 이것을 쓴다.
 import { battleTitleFor } from '../scene/battleTitle.js';
+import { savedSettings } from '../scene/hud/gameSettings.js';
 import type { BattleViewState, TownViewState } from '../scene/renderer.js';
 import type { SaveDialogStore } from '../scene/saveDialog.js';
 import { captureBattle, type BattleSnapshot } from '../vm/battleSnapshot.js';
@@ -45,7 +46,7 @@ export function createSaveContext(state: GameState, availability: SaveAvailabili
     else if (battle) title = battleSaveTitle(chapter, battleTitleFor(battle.mapIndex, state.battleNames), battle.turn + 1);
     else title = townSaveTitle(chapter, town?.view.labels.right ?? labels.right);
     const cao = battle?.units.find((u) => u.personId === 0 && u.slot < 15);
-    return createSaveSlot(state, { title, level: cao?.level ?? state.personLevel(0), battle, town });
+    return createSaveSlot(state, { title, level: cao?.level ?? state.personLevel(0), battle, town, settings: savedSettings() });
   }
 
   return {

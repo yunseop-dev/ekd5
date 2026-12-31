@@ -68,6 +68,38 @@ export function sortieSlotPos(index: number): { x: number; y: number } {
   return { x: (index % 8) * 50 + 1, y: Math.floor(index / 8) * 64 + 1 };
 }
 
+/**
+ * 마우스 판정 영역(누르기·오른쪽 단추·올림이 모두 같다). 격자는 (8,8)부터 56×72 칸이 빈틈없이 7×4(`0x45e57a`),
+ * 아래 패널은 그림 자리(+1)와 달리 (0,0)부터 50×64 칸이 8×2(`0x45e614`)다.
+ */
+export const SORTIE_CELL_HIT = { x: 0, y: 0, w: 56, h: 72 } as const;
+/** sortieSlotPos 기준. */
+export const SORTIE_SLOT_HIT = { x: -1, y: -1, w: 50, h: 64 } as const;
+
+/** 격자 안 좌표가 든 칸 번호, 칸 밖이면 -1(`0x45e57a`). */
+export function sortieCellAt(x: number, y: number): number {
+  const col = Math.floor((x - 8) / SORTIE_CELL_HIT.w);
+  const row = Math.floor((y - 8) / SORTIE_CELL_HIT.h);
+  return col >= 0 && col < 7 && row >= 0 && row < 4 ? row * 7 + col : -1;
+}
+
+/** 아래 패널 안 좌표가 든 칸 번호, 칸 밖이면 -1(`0x45e614`). */
+export function sortieSlotAt(x: number, y: number): number {
+  const col = Math.floor(x / SORTIE_SLOT_HIT.w);
+  const row = Math.floor(y / SORTIE_SLOT_HIT.h);
+  return col >= 0 && col < 8 && row >= 0 && row < 2 ? row * 8 + col : -1;
+}
+
+/** 정렬 단추 두 개의 판정 사각형(격자 안 좌표, 표 0x48f7f0 · `0x45ff3c`) [확인]. */
+export const SORTIE_SORT_RECTS = [
+  { x: 300, y: 244, w: 88, h: 16 },
+  { x: 300, y: 266, w: 88, h: 16 },
+] as const;
+/** 뒤에 깔리는 띠는 판정 사각형보다 오른쪽 2·아래 4 에 놓이고, 글자는 판정 사각형 자리에 있다(`0x460158`, 영상 2431s 의 띠도 (302,248)·(302,270)) [확인]. */
+export const SORTIE_SORT_BAND = { dx: 2, dy: 4, w: 88, h: 16 } as const;
+/** 두 정렬 단추를 다시 그릴 때 먼저 되돌리는 바탕(격자 안, `0x460432`: 격자 무늬에 띠를 입힌 90×42 조각). */
+export const SORTIE_SORT_BACK = { x: 300, y: 244, w: 90, h: 42 } as const;
+
 /** "출진장수  - %2d/%2d"(0x498ce8) [확인]. */
 export function sortieCountText(selected: number, max: number): string {
   return `출진장수  - ${String(selected).padStart(2, ' ')}/${String(max).padStart(2, ' ')}`;
@@ -123,7 +155,7 @@ export function initialSortieSortState(): SortieSortState {
 }
 
 /** 오른쪽 단추 글자(`0x460466`~`0x460561`: "<%s%s%s>%s" + 0x48f808[모드] + "순"). 모드 2~5 = 레벨·공격력·정신력·방어력. */
-export const SORTIE_SORT_LABELS: Record<number, string> = { 1: '부대속성순', 2: '〈 레벨 〉순', 3: '〈공격력〉순', 4: '〈정신력〉순', 5: '〈방어력〉순' };
+export const SORTIE_SORT_LABELS: Record<number, string> = { 1: '부대속성순', 2: '< 레벨 >순', 3: '<공격력>순', 4: '<정신력>순', 5: '<방어력>순' };
 
 /**
  * 정렬 단추를 눌렀을 때(`0x460063`~`0x460116`) [확인]: 오른쪽 단추(1)를 이미 레벨 계열(2~5)일 때 누르면 다음 모드로

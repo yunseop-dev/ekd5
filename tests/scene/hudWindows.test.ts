@@ -13,6 +13,7 @@ import { stretchColumns } from '../../src/town/listSort.js';
 import { battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../src/town/generalList.js';
 import { setup } from '../battle/resultSetup.js';
 import { tabEffectLine } from '../../src/scene/battleUi/generalInfo.js';
+import { staticLine } from '../../src/scene/town/winKit.js';
 import { equipEffectLines } from '../../src/scene/town/personPanel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir } from '../helpers.js';
@@ -33,7 +34,9 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
     expect(ids).toHaveLength(50);
     expect(master!.items[ids[2]!]!.name).toBe('의천검');
     const t = treasureCellText(3, master!.items[ids[2]!], true);
-    expect(t).toEqual({ title: 'No. 3: 의천검', sub: '공격 방어 보조' });
+    expect(t).toEqual({ title: 'No. 3: 의천검', sub: '공격 방어 보조 +15%' });
+    expect(staticLine(t.sub, 108)).toBe('공격 방어 보조'); // 칸 72 DLU 에서는 값이 다음 줄로 밀려 안 보인다
+    expect(treasureCellText(9, master!.items[24]!, true).sub).toBe('순발력 보조 +10');
     expect(treasureCellText(1, master!.items[ids[0]!], false)).toEqual({ title: 'No. 1: 미발견', sub: '' });
   });
 
@@ -142,7 +145,7 @@ describe.skipIf(!hasDataDir)('메뉴 창 데이터(실데이터 DATA.E5)', () =>
   });
 
   it('장비 효과 줄: 의천검 「공격력 +16」 + 「공격 방어 보조」, 태평청령서 「매턴 상태 회복」(영상 2409s)', () => {
-    expect(equipEffectLines(master!.items[23]!, 1)).toEqual(['공격력 +16', '공격 방어 보조']);
+    expect(equipEffectLines(master!.items[23]!, 1)).toEqual(['공격력 +16', '공격 방어 보조 +15%']);
     expect(equipEffectLines(master!.items[38]!, 1)).toEqual(['방어력 +10']);
     expect(equipEffectLines(master!.items[76]!, 1)[0]).toContain('매턴 상태 회복');
   });

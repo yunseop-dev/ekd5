@@ -46,8 +46,3 @@ export function reachedCells(range: Pick<MoveRangeResult, 'dist'>, gridW: number
   for (let i = 0; i < range.dist.length; i++) if (range.dist[i] !== UNREACHED) out.push({ x: i % gridW, y: Math.floor(i / gridW) });
   return out;
 }
-
-/** 거절 띠 자리(화면 좌표): 띠 가운데 x = 칸 가운데, 위 끝 = 칸 위 + 40(영상 386s: 칸 아래 끝 바로 위로 조금 겹침) [근사: 1장면]. */
-export function rejectStripAnchor(cellStage: { x: number; y: number }, cellPx = 48): { x: number; y: number } {
-  return { x: cellStage.x + cellPx / 2, y: cellStage.y + 40 };
-}

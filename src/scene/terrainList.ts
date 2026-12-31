@@ -240,7 +240,7 @@ export function openTerrainListWindow(host: TerrainListHost): Promise<void> {
       win.destroy();
       resolve();
     };
-    const win = makeWindow(host.stage, '지형 정보 일람', 393, 253, 640, 480, { enter: close, escape: close });
+    const win = makeWindow(host.stage, '지형 정보 일람', 393, 253, 640, 480, { onClose: close, enter: close, escape: close });
     const pages: Container[] = [];
     // 탭을 바꾸면 SE00(tabs) 뒤 다른 목록을 보인다(`0x470ecc`). 두 목록은 처음부터 있어 스크롤·정렬 상태가 따로 남는다.
     const tabBar = tabs(win.body, dx(4), dy(2), dx(385), dy(233), ['지형 효과', '소비 이동력'], (i) => {

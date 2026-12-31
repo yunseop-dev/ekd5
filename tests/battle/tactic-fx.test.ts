@@ -122,6 +122,25 @@ describe('presentTactic 호출 순서', () => {
     expect(hits).toEqual([[36], [35], [36]]);
   });
 
+  it('현무(66, `0x4273a6`): 대상별 MEFF 없이 효과가 있는 대상마다 SE124 → 화면 맞춤 → 2틱. 백호(67)는 조용히 적용만', async () => {
+    const run = async (id: number): Promise<{ calls: string[]; hp: number }> => {
+      const s = session();
+      const hp = s.units[1]!.hp;
+      const r = new FakeRenderer();
+      await presentTactic(s, cast(id, [eff(1, { heal: 5, kind: 0x80 }), eff(0, { kind: 0x71 }), eff(35, { hit: false })]), '사신', r);
+      const calls = trace(r);
+      return { calls: calls.slice(calls.indexOf('step:applyStart') + 1).filter((c) => !c.startsWith('step:reveal')), hp: s.units[1]!.hp - hp };
+    };
+    const black = await run(66);
+    expect(black.hp).toBe(5);
+    expect(black.calls.slice(0, 6)).toEqual(['playSe(124,1)', 'battleScrollTo(2,5)', 'wait(100)', 'playSe(124,1)', 'battleScrollTo(2,6)', 'wait(100)']);
+    expect(black.calls.filter((c) => c === 'playSe(124,1)')).toHaveLength(2);
+    const white = await run(67);
+    expect(white.hp).toBe(5);
+    for (const c of [black.calls, white.calls]) expect(c.some((v) => v.startsWith('battleEffect'))).toBe(false);
+    expect(white.calls).not.toContain('playSe(124,1)');
+  });
+
   it('날씨 책략(58~60, `0x426297`): 바뀌면 SE 0x86 → 30틱 → 날씨 창 연출(그림 종류가 바뀔 때만), 그대로면 MEFF 45', async () => {
     const run = async (o: Partial<TacticCastResult>): Promise<string[]> => {
       const r = new FakeRenderer();

@@ -6,6 +6,7 @@ import {
   brightenRgba,
   colorCube,
   dimRgba,
+  dyeRgba,
   encodeBlend,
   encodeFxStep,
   fadeLevel,
@@ -123,5 +124,19 @@ describe('화면 팔레트 그림에 거는 셈 = 원작 기계어 결과', () =
   it('화면 페이드(`0x4207e1`·`0x4209b5`): 4비트 성분 × 단계 / 10 을 버림', () => {
     expect([10, 9, 5, 1, 0].map((s) => fadeLevel(0xf0, s))).toEqual([0xf0, 0xd0, 0x70, 0x10, 0]);
     expect(fadeLevel(0x90, 1)).toBe(0);
+  });
+});
+
+describe('한 색으로 물들이기 `0x432c5a`', () => {
+  const pal: RGB[] = Array.from({ length: 256 }, (_, i) => [(i * 7) & 255, (i * 29) & 255, (i * 53) & 255] as unknown as RGB);
+  const { p4: t4, cube: c4 } = screenColors(pal);
+  /** 4비트 (B, R, G) 에 가장 가까운 팔레트 색. */
+  const near = (b: number, r: number, g: number): number[] => [...(pal[c4[(b << 8) | (r << 4) | g]!] as unknown as number[]), 255];
+  it('성분 = 점의 4비트 합 × 색 ÷ (기준 색의 4비트 합 × 16), 15 에서 멈추고 투명한 점은 비운다', () => {
+    const base = Array.from({ length: 256 }, (_, i) => i).find((i) => t4[i * 3]! + t4[i * 3 + 1]! + t4[i * 3 + 2]! === 20)!;
+    const px = (v: number, a = 255): number[] => [v, v, v, a];
+    // 합 30·12·45·24, 기준 합 20, 색 (R 0, G 0x70, B 0xF0) → B = 합×240/320, G = 합×112/320 반올림.
+    const out = dyeRgba(Uint8Array.from([...px(0xa0), ...px(0x40), ...px(0xf0), ...px(0x80, 0)]), 0, 0x70, 0xf0, base, pal);
+    expect([...out]).toEqual([...near(15, 0, 11), ...near(9, 0, 4), ...near(15, 0, 15), 0, 0, 0, 0]);
   });
 });

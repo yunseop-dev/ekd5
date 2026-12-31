@@ -37,6 +37,7 @@ describe('startBannerPlan — 0x5a 「작전개시」(D10)', () => {
     expect(p[0]).toEqual({ kind: 'tint', color: 0x1f, sweep: 'edges' });
     expect(texts(p)).toEqual(['작전개시']);
     expect(p).toContainEqual({ kind: 'wait', ms: 1000 });
+    expect(p.at(-1)).toEqual({ kind: 'restore', sweep: 'ttb' }); // `0x44db19`: 위→아래로 걷기
   });
 });
 
@@ -47,6 +48,11 @@ describe('conditionsPlan — 승리 조건(`0x44dd7e`, D28)', () => {
     const tops = p.flatMap((s) => (s.kind === 'text' ? [s.item.top] : []));
     expect(tops).toEqual([72, 72 + 32 + 16, 72 + 32 + 16 + 32 + 64]);
     expect(p.every((s) => s.kind !== 'text' || s.item.align === 'left')).toBe(true);
+  });
+  it('덮기·걷기 모두 위→아래, 마지막 줄 뒤 1초 + 최대 2초', () => {
+    const p = conditionsPlan('x', 20, 640);
+    expect([p[0], p.at(-1)]).toEqual([{ kind: 'tint', color: 0x1f, sweep: 'ttb' }, { kind: 'restore', sweep: 'ttb' }]);
+    expect(p.slice(-3, -1)).toEqual([{ kind: 'wait', ms: 1000 }, { kind: 'waitClick', ms: 2000 }]);
   });
   it('본문은 30바이트(CP949)까지만', () => {
     expect(limitBytes('  가나다라마바사아자차카타파하거너더러', 30)).toBe('  가나다라마바사아자차카타파하');
@@ -61,6 +67,13 @@ describe('victoryPlan — 결과 화면(`0x44d5ff`, D15)', () => {
     const gold = p.find((s) => s.kind === 'text' && s.item.text.startsWith('보상금'));
     expect(gold?.kind === 'text' && gold.item.colors).toEqual([0xad, 0x25, 0x43]);
   });
+  it('맵을 덮은 직후 BGM 7(내부 9번, `0x44d711`), 보상금·전리품 뒤 최대 3초, 아래→위로 걷기(`0x44dac2`)', () => {
+    for (const p of [victoryPlan(1000, ['콩'], false, 640), victoryPlan(0, [], true, 640)]) {
+      expect(p.slice(0, 2)).toEqual([{ kind: 'tint', color: 0x1f, sweep: 'edges' }, { kind: 'bgm', track: 7 }]);
+      expect(p.at(-1)).toEqual({ kind: 'restore', sweep: 'btt' });
+      expect(p.flatMap((s) => (s.kind === 'waitClick' ? [s.ms] : [])).every((ms) => ms === 3000)).toBe(true);
+    }
+  });
   it('마지막 전투(tag38)는 「전작전 종료」 + Congratulations!', () => {
     expect(texts(victoryPlan(0, [], true, 640))).toEqual(['전작전 종료', 'Congratulations!']);
     expect(isFinalReward(0xffff)).toBe(false);
@@ -74,7 +87,7 @@ describe('장 화면 — `0x40bd20`(D39)', () => {
     const p = chapterScreenPlan(1, '패왕 탄생');
     expect(p.map((s) => (s.text.kind === 'text' ? s.text.item.text : ''))).toEqual(['제1장', '패왕 탄생']);
     expect(p.map((s) => (s.text.kind === 'text' ? s.text.item.size : 0))).toEqual([64, 64]);
-    expect(p.map((s) => s.clickMs)).toEqual([1000, 2000]);
+    expect(p.map((s) => s.clickMs)).toEqual([2000, 4000]); // `0x42ec06(0x14)`·`(0x28)`, 못 넘기는 시간은 없다
   });
   it('장 이름 표: 서장/제1장/제2장/제3장/종장', () => {
     expect([0, 1, 2, 3, 4].map(chapterLabel)).toEqual(['서장', '제1장', '제2장', '제3장', '종장']);

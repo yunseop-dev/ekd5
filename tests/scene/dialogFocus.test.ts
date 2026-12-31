@@ -81,7 +81,7 @@ describe('창', () => {
   });
 
   it('수치 입력: 편집칸이 처음 초점, 숫자는 편집칸에서만 듣고 Enter 는 기본 단추', async () => {
-    const open = (): Promise<number | null> => merchantQuantityBox(new Container(), 0, 0, '구입수', 1, 9, '구입', () => undefined);
+    const open = (): Promise<number | null> => merchantQuantityBox(new Container(), '구입수', 1, 9, '구입', () => undefined);
     const a = open();
     keys('ArrowUp', 'ArrowUp', 'Enter');
     expect(await a).toBe(3);

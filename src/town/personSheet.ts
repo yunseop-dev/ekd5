@@ -6,6 +6,7 @@ import type { EquipState } from '../battle/types.js';
 import type { PersonEquip } from '../vm/state.js';
 import type { GameState } from '../vm/state.js';
 import { effectiveEquip, personClassId } from './inventory.js';
+import { type EquipSlotKind, canPersonClassEquip, equipSlotOf } from './items.js';
 
 /** 병과 이름 53개(EXE 문자열 표 0x496200 → 0x4968f0~) [확인]. */
 export const CLASS_NAMES = [
@@ -65,16 +66,13 @@ export function toEquipState(e: PersonEquip): EquipState {
   };
 }
 
-/**
- * 장수 정보 값. equipOverride 를 주면 그 장비로 바꿨다고 치고 계산한다(구입·장비 화면의 「+999」 미리보기 —
- * 원작 대화상자 327/328 의 1016~1019 칸) [추정: 미리보기 계산 함수 자체는 끝까지 따라가지 않았다].
- */
-export function personSheet(state: GameState, personId: number, equipOverride?: PersonEquip): PersonSheet {
+/** 장수 정보 값(지금 장비 기준). */
+export function personSheet(state: GameState, personId: number): PersonSheet {
   const person = state.persons[personId];
   const classId = personClassId(state, personId);
   const level = state.personLevel(personId);
   const exp = state.personProgress.get(personId)?.exp ?? person?.exp ?? 0;
-  const eq = equipOverride ?? state.currentEquip(personId);
+  const eq = state.currentEquip(personId);
   const equipment = buildEquipment(toEquipState(eq), state.items);
   const a = person?.aptitudes ?? [0, 0, 0, 0, 0];
   // 능력치 = 자질 + 동료 누적 성장(합류 L × g + 이후 레벨업, PersonProgress.growth) — 전투 출진 유닛과 같은 값
@@ -109,6 +107,41 @@ export function personSheet(state: GameState, personId: number, equipOverride?: 
     armor: slot(eq.armorId, eq.armorLevel, eq.armorExp),
     aux: slot(eq.accessoryId, 1, 0),
   };
+}
+
+const bonusOf = (state: GameState, k: number, slot: EquipSlotKind, worn: { itemId: number; level: number } | null): number => {
+  const item = worn ? state.items[worn.itemId] : undefined;
+  if (!worn || !item) return 0;
+  return equipBonus(k, { weapon: null, armor: null, accessory: null, ...(slot === 'aux' ? { accessory: item } : { [slot]: { item, level: worn.level } }) });
+};
+
+/**
+ * 장비 미리보기 값: 화면 값에 그 칸 장비의 보정 차이만 더한다(`0x46aeab`, 보정 = `0x463dfb`). next 가 null 이면 그 칸을 비웠을 때다.
+ * 능력치를 다시 계산하지 않으므로 상한(400 등)도 다시 적용하지 않는다. 장비 창·구입 창이 함께 쓴다(`0x46a3bb`).
+ */
+export function previewSheet(state: GameState, sheet: PersonSheet, slot: EquipSlotKind, next: { itemId: number; level: number } | null): PersonSheet {
+  const moved = (key: 'maxHp' | 'maxMp' | 'atk' | 'def' | 'spi' | 'agi' | 'mor' | 'move', k: number): number =>
+    sheet[key] + bonusOf(state, k, slot, next) - bonusOf(state, k, slot, sheet[slot]);
+  return {
+    ...sheet,
+    atk: moved('atk', 0),
+    def: moved('def', 1),
+    spi: moved('spi', 2),
+    agi: moved('agi', 3),
+    mor: moved('mor', 4),
+    maxHp: moved('maxHp', 5),
+    maxMp: moved('maxMp', 6),
+    move: moved('move', 7),
+  };
+}
+
+/** 목록 줄의 아이템을 끼웠을 때의 값. 끼울 수 없으면 null — 원작은 차이를 0 으로 둔다(`0x46af7c`). */
+export function previewItem(state: GameState, sheet: PersonSheet, itemId: number, level: number): PersonSheet | null {
+  const item = state.items[itemId];
+  const slot = item ? equipSlotOf(item) : null;
+  if (!item || !slot) return null;
+  if (state.classes.length > 0 && !canPersonClassEquip(state.classes, sheet.classId, item)) return null;
+  return previewSheet(state, sheet, slot, { itemId, level });
 }
 
 /** 장비 패널·미리보기에 쓰는 「능력치 8종」 순서(대화상자 327/328 의 HP·MP·공격력·정신력·방어력·순발력·사기·이동력). */
@@ -147,4 +180,14 @@ export function heldItemIds(state: GameState): Set<number> {
  */
 export function recordHeldTreasures(state: GameState): void {
   state.record.addTreasures(heldItemIds(state), state.items);
+}
+
+/** 마을 창의 장수 콤보·일람 차례: 장수 번호 순. */
+export function rosterByNumber(state: GameState): number[] {
+  return rosterIds(state).sort((a, b) => a - b);
+}
+
+/** 인수로 클래스 업할 수 있는가(`0x46ac6a`). 콤보와 장수 일람이 병과 글자를 짙은 빨강으로 쓴다. */
+export function classUpReady(classId: number, level: number): boolean {
+  return classId <= 0x26 && classId % 3 < 2 && level >= ((classId % 3) + 1) * 15;
 }

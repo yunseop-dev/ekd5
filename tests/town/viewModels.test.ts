@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseMaster } from '../../src/data/master.js';
 import { grantItem } from '../../src/town/inventory.js';
-import { personSheet } from '../../src/town/personSheet.js';
+import { personSheet, previewItem, previewSheet } from '../../src/town/personSheet.js';
 import { COLUMNS, LIST_COLUMNS, buyRows, equipBagRows, equippedCount, sellRows } from '../../src/town/shopModel.js';
-import { buildSortieRoster, initialSortieSelection, sortieCellPos, sortieCountText, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
+import { SORTIE_CELL_HIT, SORTIE_SLOT_HIT, buildSortieRoster, initialSortieSelection, sortieCellAt, sortieCellPos, sortieCountText, sortieSlotAt, sortieSlotPos, toggleSortie } from '../../src/town/sortieModel.js';
 import { GameState } from '../../src/vm/state.js';
 import { DATA_DIR, hasDataDir, skipReason } from '../helpers.js';
 
@@ -89,6 +89,27 @@ describe('출진 후보·선택 규칙(0x41aac4)', () => {
     expect(sortieCellPos(8)).toEqual({ x: 64, y: 80 });
     expect(sortieSlotPos(9)).toEqual({ x: 51, y: 65 });
   });
+
+  it('출진 창 판정 칸은 틈도 겹침도 없다: 격자 (8,8)~(400,296), 아래 패널 (0,0)~(400,128)', () => {
+    const cover = (n: number, pos: (i: number) => { x: number; y: number }, r: { x: number; y: number; w: number; h: number }, w: number, h: number): Int16Array => {
+      const at = new Int16Array(w * h).fill(-1);
+      for (let i = 0; i < n; i++) {
+        const p = pos(i);
+        for (let y = p.y + r.y; y < p.y + r.y + r.h; y++)
+          for (let x = p.x + r.x; x < p.x + r.x + r.w; x++) {
+            expect(x >= 0 && x < w && y >= 0 && y < h && at[y * w + x] === -1).toBe(true);
+            at[y * w + x] = i;
+          }
+      }
+      return at;
+    };
+    const grid = cover(28, sortieCellPos, SORTIE_CELL_HIT, 400, 296);
+    grid.forEach((i, k) => i === sortieCellAt(k % 400, Math.floor(k / 400)) || expect.fail(`격자 ${k % 400},${Math.floor(k / 400)}`));
+    expect([sortieCellAt(7, 8), sortieCellAt(8, 7), sortieCellAt(8, 8), sortieCellAt(63, 79), sortieCellAt(64, 80), sortieCellAt(399, 295), sortieCellAt(400, 295), sortieCellAt(399, 296)]).toEqual([-1, -1, 0, 0, 8, 27, -1, -1]);
+    expect([sortieSlotAt(49, 63), sortieSlotAt(50, 0), sortieSlotAt(0, 64), sortieSlotAt(399, 127), sortieSlotAt(400, 0), sortieSlotAt(0, 128), sortieSlotAt(-1, 0)]).toEqual([0, 1, 8, 15, -1, -1, -1]);
+    const lower = cover(16, sortieSlotPos, SORTIE_SLOT_HIT, 400, 128);
+    lower.forEach((i, k) => i === Math.floor(k / 400 / 64) * 8 + Math.floor((k % 400) / 50) || expect.fail(`아래 ${k}`));
+  });
 });
 
 describe.skipIf(!hasDataDir)('구입/매각/장비 목록 줄·장수 정보(실제 DATA.E5, R_01)', () => {
@@ -154,7 +175,11 @@ describe.skipIf(!hasDataDir)('구입/매각/장비 목록 줄·장수 정보(실
     expect(sheet.might).toBe(s.persons[0]!.aptitudes[0] * 2); // 화면은 저장값 × 2(0x40743a 둘째 인자 1)
     expect(sheet.weapon?.itemId).toBe(0); // 단검
     expect(sheet.maxHp).toBeGreaterThan(0);
-    const withSword = personSheet(s, 0, { ...s.currentEquip(0), weaponId: 1, weaponLevel: 1 });
+    const withSword = previewItem(s, sheet, 1, 1)!;
     expect(withSword.atk - sheet.atk).toBe(s.items[1]!.power - s.items[0]!.power);
+    // 능력치를 다시 계산하지 않고 보정 차이만 더한다: 상한(400)에 걸려 있어도 그대로 오르내린다(`0x46aeab`).
+    expect(previewItem(s, { ...sheet, atk: 400 }, 1, 1)!.atk).toBe(400 + withSword.atk - sheet.atk);
+    expect(previewSheet(s, { ...sheet, atk: 400 }, 'weapon', null).atk).toBe(400 - s.items[0]!.power);
+    expect(previewItem(s, sheet, s.items.findIndex((it) => it?.name === '반궁'), 1)).toBeNull(); // 군웅은 못 낀다
   });
 });

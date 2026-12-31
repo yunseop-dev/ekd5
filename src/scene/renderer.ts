@@ -149,7 +149,7 @@ export interface SceneRenderer {
   placeCaption(text: string): Promise<void>;
   /** 장 제목(0x18, CHAPTER_TITLE) — 장면별 소제목("조조 거병" 등). */
   chapterTitle(text: string): Promise<void>;
-  /** 장 전환 화면(0x67, CHAPTER_SCREEN) — "제N장" + 부제. chapterTitle과는 별개 연출. 클릭 또는 약 3초 뒤 닫힌다. */
+  /** 장 전환 화면(0x67, CHAPTER_SCREEN) — "제N장" + 부제. chapterTitle과는 별개 연출. 끝나면 화면이 검은 채다. */
   chapterScreen(chapter: number, subtitle: string): Promise<void>;
   /** 시간 경과 자막(0x69). */
   timeCaption(text: string): Promise<void>;
@@ -158,8 +158,7 @@ export interface SceneRenderer {
    * 그 경로만 전장 지도를 잠깐 연다. 튜토리얼 선택지(`0x4354f9` → `0x43037f` 직접)는 false.
    */
   showChoice(lines: string[], speakerId: number, viaScript?: boolean): Promise<number>;
-  /** 간단한 안내 메시지(참가/아이템 획득/레벨업). */
-  /** strip = 원작 `0x431c4c` 모드 2 의 화면 위 양피지 띠(아이템 획득·레벨업). 없으면 일반 안내 자막. */
+  /** 화면 위 양피지 띠 자막(원작 `0x431c4c` 모드 2: 아이템 획득·레벨업·퇴각 알림 등). strip 은 원작에도 있는 띠라는 표시다. */
   showMessage(text: string, opts?: { strip?: boolean }): Promise<void>;
   /**
    * BATTLE_CONDITIONS(0x19, `0x415fd0`): 승리·패배 조건 글을 보관만 한다(스크립트 상태 +0x3d10, 화면에는 아무것도 뜨지 않는다).
@@ -269,9 +268,11 @@ export interface SceneRenderer {
   battleStartBanner?(text?: string): Promise<void>;
   /**
    * 전투 진입 타이틀(`0x44f481`): 돌 문양(LOGO.E5[4]) 위 「OO 전투」(IMSG 250+k). 戦前処理의 SCENE_SETUP 모드 3(beginBattle)
-   * 직전에 불린다(영상 160~161.5 s). 선택 구현.
+   * 직전과 전투 저장을 불러올 때(resumed, `0x44f0e9`) 불린다(영상 160~161.5 s). 끝나면 화면이 검은 채다. 선택 구현.
    */
-  battleTitleCard?(title: string): Promise<void>;
+  battleTitleCard?(title: string, resumed?: boolean): Promise<void>;
+  /** 불러온 전투의 맵이 밝아졌다 — 준비 화면부터 되풀이하던 SE04 를 멈춘다(`0x44f3fe`). 선택 구현. */
+  battleResumed?(): void;
   /**
    * 턴 배너(`0x44cc86`): 'player' = 「아군 차례 / 제 N턴」(마지막 턴 「마지막 차례」), 'enemy' = 「적군 차례」. 우군 페이즈는
    * 부르지 않는다. executor.runBattleSection 이 그 페이즈의 트리거 검사 **전에** 부른다(영상 339 s → 341 s). turn 은 0부터.
@@ -304,9 +305,9 @@ export interface SceneRenderer {
    * 돌려주는 값 = 새 장비를 팔았는가. 선택 구현(없으면 한도를 넘겨 넣는다).
    */
   sellForFullStorage?(copy: { itemId: number; level: number; exp: number }): Promise<boolean>;
-  /** 전투 중 저장을 불러왔을 때 화면 쪽 상태(스크롤·띠·BGM 등)를 되돌린다(beginBattle·sceneSetup(3) 뒤). 선택 구현. */
+  /** 전투 중 저장을 불러왔을 때 화면 쪽 상태(스크롤·띠 등)를 되돌린다(beginBattle·sceneSetup(3) 뒤, 아직 검은 화면). BGM 은 resumeBattle 이 건다. 선택 구현. */
   restoreBattleView?(view: BattleViewState): void;
-  /** 마을 저장을 불러왔을 때 배경·인물·라벨·BGM 을 되돌린다. 선택 구현. */
+  /** 마을 저장을 불러왔을 때 배경·인물·라벨·BGM 을 되돌리고 화면을 밝힌 뒤 장소 자막을 띄운다. 선택 구현. */
   restoreTownView?(view: TownViewState): Promise<void>;
   /**
    * 일기토 화면 명령(src/vm/duelOps.ts, battle/duel.ts DuelCommand 주석). 원작 시간(1틱 = 50 ms)대로 연출이 끝나면 resolve.
@@ -320,6 +321,8 @@ export interface SceneRenderer {
    * 진행 번호를 0 으로 되돌리는 것은 gameLoop 이 한다.
    */
   showGameOver(): Promise<boolean>;
+  /** 게임을 끝낼 때의 끝맺음 그림(`0x42ddbc`). 엔딩은 제 안에서 보이므로 부르지 않는다. 선택 구현. */
+  showClosing?(): Promise<void>;
   /**
    * 타이틀 그림(`0x42e352`) + 시작 메뉴(`0x41e503`, 대화상자 193). 불러오기는 「데이터 불러오기」 창에서 슬롯을 고를 때까지,
    * 환경 설정은 창을 닫을 때까지 메뉴 안에서 처리하고, 새 게임·불러오기·게임 종료 중 하나를 돌려준다.

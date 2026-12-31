@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { RANGE_COLOR, checkerRgba, rangeColorIndex } from '../../src/scene/battleUi/rangeTint.js';
 import { TERRAIN_POPUP_H, TERRAIN_POPUP_W, terrainPopupContent, terrainPopupPosition } from '../../src/scene/battleUi/terrainPopup.js';
-import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, rejectStripAnchor, unitRefuseMessage } from '../../src/scene/battleUi/moveClick.js';
+import { MSG_OCCUPIED, MSG_OUT_OF_RANGE, moveClickOutcome, reachedCells, unitRefuseMessage } from '../../src/scene/battleUi/moveClick.js';
 import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from '../../src/scene/battleUi/itemList.js';
 import { popupCell } from '../../src/scene/battleUi/unitPopup.js';
 import type { Item } from '../../src/data/master.js';
@@ -108,12 +108,11 @@ describe('moveClick (0x43f886)', () => {
     const r2 = { dist: Uint16Array.from([0, 1]), canStop: () => true };
     expect(moveClickOutcome(r2, 2, { x: 0, y: 0 }, { x: 1, y: 0 }, false)).toEqual({ kind: 'move' });
   });
-  it('칠할 칸 = 도달한 칸 전부, 띠 자리 = 칸 가운데·칸 위 + 40', () => {
+  it('칠할 칸 = 도달한 칸 전부', () => {
     expect(reachedCells(range, 3)).toEqual([
       { x: 0, y: 0 },
       { x: 1, y: 0 },
     ]);
-    expect(rejectStripAnchor({ x: 192, y: 104 })).toEqual({ x: 216, y: 144 });
   });
 });
 

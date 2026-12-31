@@ -3,7 +3,7 @@ import { Container, type FederatedPointerEvent } from 'pixi.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 import { messageBox, openSaveDialog } from '../../src/scene/saveDialog.js';
 import { merchantConfirmBox } from '../../src/scene/town/shopWidgets.js';
-import { DOUBLE_CLICK_MS, alertBox, button, confirmBox, openGuard, setDialogSound } from '../../src/scene/town/winKit.js';
+import { DOUBLE_CLICK_MS, button, openGuard, setDialogSound } from '../../src/scene/town/winKit.js';
 
 let now = 1000;
 beforeEach(() => {
@@ -112,25 +112,29 @@ describe('단추 누름 소리(`0x473a93` → `0x473da7` SE00)', () => {
     expect(spin.se).toEqual([]);
   });
 
-  it('마을 단추(297)는 누를 수 있을 때만 낸다(`0x41c5b6`)', () => {
-    const press = (change: object): string[] => {
+  it('마을 단추(297)는 누를 때 소리, 같은 단추 위에서 뗄 때 실행이고 누를 수 있을 때만 낸다(`0x41c5b6`·`0x473a93`)', async () => {
+    const press = async (change: object, end = 'pointerup'): Promise<string[]> => {
       const order: string[] = [];
-      const r = { talkBusy: false, modalDepth: 0, playSe: (id: number, mode: number) => order.push(`${id}:${mode}`), openBuyDialog: () => order.push('buy'), ...change };
-      (PixiRenderer.prototype as unknown as { onTownButtonClick(key: string): void }).onTownButtonClick.call(r, 'buy');
+      const r = Object.assign(Object.create(PixiRenderer.prototype), { talkBusy: false, modalDepth: 0, townButtonPress: null, getButtonTexture: async () => null, playSe: (id: number, mode: number) => order.push(`${id}:${mode}`), openBuyDialog: () => order.push('buy'), ...change });
+      const b = (await r.buildTownButton({ key: 'buy', x: 540, resId: 343, label: '구입' })) as Container;
+      b.emit('pointerdown', { button: 0, stopPropagation: () => undefined } as never);
+      if (end === 'pointerup') expect(order).not.toContain('buy');
+      else r.townButtonPress = null; // 단추 밖에서 뗐다(handlePointerUp)
+      b.emit('pointerup', { button: 0 } as never);
       return order;
     };
-    expect(press({})).toEqual(['0:idle', 'buy']);
-    expect(press({ talkBusy: true })).toEqual([]);
-    expect(press({ modalDepth: 1 })).toEqual([]);
+    expect(await press({})).toEqual(['0:idle', 'buy']);
+    expect(await press({}, 'outside')).toEqual(['0:idle']);
+    expect(await press({ talkBusy: true })).toEqual([]);
+    expect(await press({ modalDepth: 1 })).toEqual([]);
   });
 });
 
 describe('확인·알림 상자', () => {
   const boxes: [string, (stage: Container) => Promise<unknown>][] = [
-    ['confirmBox', (s) => confirmBox(s, '매각', '매각해도 좋습니까?')],
-    ['alertBox', (s) => alertBox(s, '구입', '금이 부족합니다.')],
-    ['merchantConfirmBox', (s) => merchantConfirmBox(s, 0, 0, '구입')],
-    ['messageBox', (s) => messageBox(s, { title: '저장', text: '덮어쓸까요?', buttons: ['예', '아니오'], icon: null }).answer],
+    ['merchantConfirmBox', (s) => merchantConfirmBox(s, '구입')],
+    ['messageBox(예/아니오)', (s) => messageBox(s, { title: '저장', text: '덮어쓸까요?', buttons: ['예', '아니오'], icon: null }).answer],
+    ['messageBox(OK)', (s) => messageBox(s, { title: '확인', text: '저장했습니다.', buttons: ['OK'], icon: null }).answer],
   ];
 
   it.each(boxes)('%s: 연 직후의 클릭은 무시하고, 간격이 지난 클릭은 받는다', async (_name, open) => {
