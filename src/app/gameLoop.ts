@@ -111,6 +111,7 @@ function applySlot(state: GameState, hooks: GameLoopHooks, index: number): boole
 async function loadInGame(renderer: SceneRenderer, state: GameState, hooks: GameLoopHooks, index: number): Promise<boolean> {
   if (applySlot(state, hooks, index)) return true;
   if (await startMenuFlow(renderer, state, hooks)) return true;
+  await renderer.showClosing?.();
   hooks.onHalt?.('게임 종료(시작 메뉴)');
   hooks.onQuit?.();
   return false;
@@ -130,6 +131,7 @@ async function gameOver(renderer: SceneRenderer, state: GameState, hooks: GameLo
   if (await renderer.showGameOver()) {
     if (await startMenuFlow(renderer, state, hooks)) return true;
   }
+  await renderer.showClosing?.();
   hooks.onHalt?.(`게임 종료(게임 오버 — ${fileName})`);
   hooks.onQuit?.();
   return false;

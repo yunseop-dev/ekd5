@@ -35,6 +35,8 @@ export class SeChannel {
   private current: SeAudio | null = null;
   /** 파일을 읽는 중인 소리가 있는가. 원작은 부르는 즉시 울리므로 울리는 중으로 친다. */
   private loading = false;
+  /** 창이 숨어 있다(suspend). 되풀이하는 소리는 돌아올 때까지 울리지 않는다. */
+  private suspended = false;
   /** 가장 최근 재생·정지. 파일을 늦게 읽은 낡은 요청을 버린다. */
   private request = 0;
 
@@ -71,6 +73,20 @@ export class SeChannel {
     this.looping = false;
   }
 
+  /** 창 최소화(`0x476944`): 되풀이하는 소리만 끊는다. 되풀이 중이라는 표시는 남아 새 소리는 계속 무시된다. */
+  suspend(): void {
+    this.suspended = true;
+    if (this.looping) this.current?.pause();
+  }
+
+  /** 되돌리기(`0x476962`): 되풀이하던 소리를 처음부터 다시 건다. */
+  resume(): void {
+    this.suspended = false;
+    if (!this.looping || !this.current) return; // 아직 읽는 중이면 start 가 울린다
+    this.current.currentTime = 0;
+    void this.current.play().catch(() => undefined);
+  }
+
   private async start(file: string, loop: boolean, request: number): Promise<void> {
     this.loading = true;
     const audio = await this.load(file);
@@ -81,6 +97,7 @@ export class SeChannel {
       this.current = audio;
       audio.loop = loop;
       audio.currentTime = 0;
+      if (loop && this.suspended) return;
       await audio.play();
     } catch {
       if (request === this.request) this.looping = false; // 울리지 못했으면 반복 중이 아니다(`0x476909`)

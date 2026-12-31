@@ -1,6 +1,6 @@
 // 전투 결과 화면(BATTLE_REWARD 0x59 → `0x418f1d` → `0x44d5ff`)과 저장 묻기(`0x450da1`)의 순수 계획.
 // 원작(영상 1051 s O14): 맵을 검정 체크로 어둡게 한 뒤 큰 흰 글자 「작전 종료」(회색 그림자) → 20틱 → 그 아래(사각형 위쪽 + 4h)
-// 금색 「보상금 %5u」(그림자 0xad/0x25, 본 글자 0x43) → 20틱 → 30틱 또는 클릭 → 전리품 화면(`0x44d09c`, lootPlan) → 체크 걷기.
+// 금색 「보상금 %5u」(그림자 0xad/0x25, 본 글자 0x43) → 20틱 → 최대 3초(`0x42ec06(0x1e)`, 누르면 끝) → 전리품 화면(`0x44d09c`, lootPlan) → 체크를 아래→위로 걷기(`0x44dac2`).
 // 상자는 없다. 마지막 표시 플래그(tag38)가 켜진 전투는 「전작전 종료」 + 「Congratulations!」(`0x44d76a` 분기).
 // 그 뒤 戦後処理가 끝나고 전투 끝 처리(`0x450c43` → `0x450da1`)가 「여기서 저장하겠습니까?」(`0x431c4c(1, …)`, 문자열
 // `0x498a54`)를 묻고 예면 세이브 슬롯 창(`0x41c9e6`, 영상 1055 s 「데이터 보존」)을 연다.
@@ -10,6 +10,8 @@ import { bannerFontSize, type OverlayStep } from './turnBanner.js';
 
 export const VICTORY_TITLE = '작전 종료';
 export const FINAL_VICTORY_TITLE = '전작전 종료';
+/** 맵을 덮은 직후 거는 BGM(`0x44d711` `0x476824(9)`, 내부 번호 = 대본 번호 + 2). */
+export const VICTORY_BGM = 7;
 export const SAVE_PROMPT_TEXT = '여기서 저장하겠습니까?';
 
 /** 「보상금 %5u」(`0x4989f8`). */
@@ -36,7 +38,7 @@ export function lootStripPos(index: number, count: number, clientW: number, clie
 
 /**
  * 전리품 화면(`0x44d09c`, BATTLE_REWARD 결과 화면 끝): 색조는 남긴 채 글자를 걷고 큰 「전리품」(그림자 0x3a/0x37, 본 글자 0x12,
- * 「작전 종료」보다 사각형 위쪽 4h 위) → 띠마다 20틱 뒤 양피지 띠(아이템 그림 32×32 + 이름) → 20틱 → 30틱 또는 클릭.
+ * 「작전 종료」보다 사각형 위쪽 4h 위) → 띠마다 20틱 뒤 양피지 띠(아이템 그림 32×32 + 이름) → 20틱 → 최대 3초(누르면 끝).
  * [확인: 영상 2786~2789 s 「작전 종료 / 보상금 1100」 → 「전리품」 → 가죽투구 띠]
  */
 export function lootPlan(loot: readonly string[], viewW: number, clientH: number): OverlayStep[] {
@@ -50,7 +52,7 @@ export function lootPlan(loot: readonly string[], viewW: number, clientH: number
     steps.push({ kind: 'lootStrip', name, ...lootStripPos(i, items.length, viewW, clientH) });
   });
   steps.push({ kind: 'wait', ms: 20 * TICK_MS });
-  steps.push({ kind: 'waitClick', ms: 30 * TICK_MS });
+  steps.push({ kind: 'waitClick', ms: 3000 });
   return steps;
 }
 
@@ -62,22 +64,22 @@ export function victoryPlan(gold: number, loot: readonly string[], final: boolea
   const h = bannerFontSize(viewW);
   const grey: [number, number, number] = [0x18, 0x15, 0x12];
   const gold3: [number, number, number] = [0xad, 0x25, 0x43];
-  const steps: OverlayStep[] = [{ kind: 'tint', color: 0x1f, sweep: 'edges' }];
+  const steps: OverlayStep[] = [{ kind: 'tint', color: 0x1f, sweep: 'edges' }, { kind: 'bgm', track: VICTORY_BGM }];
   if (final) {
     steps.push({ kind: 'text', item: { text: FINAL_VICTORY_TITLE, size: h, align: 'center', top: 0, colors: grey } });
     steps.push({ kind: 'wait', ms: 10 * TICK_MS });
     steps.push({ kind: 'text', item: { text: 'Congratulations!', size: h, align: 'center', top: 4 * h, colors: gold3 } });
     steps.push({ kind: 'wait', ms: 20 * TICK_MS });
-    steps.push({ kind: 'waitClick', ms: 30 * TICK_MS });
+    steps.push({ kind: 'waitClick', ms: 3000 });
   } else {
     steps.push({ kind: 'text', item: { text: VICTORY_TITLE, size: h, align: 'center', top: 0, colors: grey } });
     steps.push({ kind: 'wait', ms: 20 * TICK_MS });
     steps.push({ kind: 'text', item: { text: rewardText(gold), size: h, align: 'center', top: 4 * h, colors: gold3 } });
     steps.push({ kind: 'wait', ms: 20 * TICK_MS });
-    steps.push({ kind: 'waitClick', ms: 30 * TICK_MS });
+    steps.push({ kind: 'waitClick', ms: 3000 });
     steps.push(...lootPlan(loot, viewW, clientH));
   }
-  steps.push({ kind: 'restore', sweep: 'edges' });
+  steps.push({ kind: 'restore', sweep: 'btt' });
   return steps;
 }
 

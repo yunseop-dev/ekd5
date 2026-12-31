@@ -141,6 +141,7 @@ describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
     await runGameLoop(new StopAt('R_02.EEX'), renderer, state, tracker.hooks);
     const slot = loadSlot(1, storage)!;
 
+    const order: string[] = [];
     const restored = async (conditions: string | undefined): Promise<string | undefined> => {
       const loaded = new GameState();
       deserializeGameState(slot.gameState, loaded);
@@ -150,12 +151,18 @@ describe.skipIf(!hasDataDir)('전투 중 저장 → 불러오기', () => {
       r.restoreBattleView = (v: BattleViewState) => {
         got = v.conditions;
       };
+      r.battleTitleCard = async (title, resumed) => void order.push(`title:${title}:${resumed}`);
+      const fake = r as FakeRenderer;
       await runGameLoop(new StopAt('R_02.EEX'), r, loaded, {});
+      order.push(...fake.calls.slice(0, 5).map((c) => `${c.method}(${c.method === 'beginBattle' ? '' : c.args.join(',')})`));
       return got;
     };
     // 정보 > 승리 조건은 0x19 가 보관한 글을 보인다(`0x44be6c`). 예전 웹은 0x1a 의 짧은 글을 담았다.
     const full = await restored(undefined);
     expect(full).toMatch(/^승리조건\n[\s\S]*패배조건\n/);
+    // 불러올 때도 전투 준비 화면이 먼저 나오고(`0x44f0e9`), 맵이 그려진 뒤 밝아지며 저장된 BGM 이 걸린다.
+    expect(order[0]).toMatch(/^title:.*전투:true$/);
+    expect(order.slice(1)).toEqual(['beginBattle()', 'sceneSetup(3,0,0,0,0)', 'fadeIn()', `playBgm(${slot.battle!.view!.bgm})`, 'wait(250)']);
     expect(await restored('승리조건\n   1. 저장된 글.')).toBe('승리조건\n   1. 저장된 글.');
     expect(await restored('적을 전멸시켜라!')).toBe(full);
   }, 60_000);

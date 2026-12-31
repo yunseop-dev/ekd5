@@ -108,6 +108,7 @@ async function main(): Promise<void> {
     if (titleFirst) {
       titleFirst = false;
       if (!(await startMenuFlow(renderer, state, hooks))) {
+        await renderer.showClosing();
         hooks.onHalt?.('게임 종료(시작 메뉴)');
         hooks.onQuit?.();
         running = false;
