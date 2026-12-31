@@ -166,6 +166,18 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     }
     const rb = tacticResultByte(kind, t);
     const v = tacticValue(t);
+    if (id === 66 || id === 67) {
+      // 현무·백호는 공통 적용 `0x424b40` 을 거치지 않아 대상별 MEFF 가 없다. 현무만 효과가 있는 대상마다 SE124 → 화면 맞춤 → 다시 그리기를
+      // 2틱 간격으로 하고(`0x4273a6`~`0x42749b`), 백호는 조용히 적용만 한다(`0x426ddf`~`0x426e91`).
+      u.hp += t.heal - t.hpDamage;
+      u.mp += t.mpHeal - t.mpDamage;
+      if (id === 66 && rb !== 0) {
+        r.playSe(124, 1);
+        await r.battleScrollTo(u.x, u.y);
+        await r.wait(2 * TICK);
+      }
+      continue;
+    }
     await step({ kind: 'reveal', x: u.x, y: u.y });
     if (rb === 0 && v === 0) {
       await r.battleEffect(MISS_MEFF, u.x, u.y);
@@ -184,7 +196,6 @@ export async function presentTactic(session: BattleSession, result: TacticCastRe
     const dMp = t.mpHeal - t.mpDamage;
     u.hp += dHp;
     u.mp += dMp;
-    if (id === 66 || id === 67) continue;
     // 마지막 인자 = 효과 범위가 1칸(번호 0)인 책략이면 1(끝에 8틱 둔다), 범위 책략이면 0.
     const hold = (session.getTactics()[id]?.areaPattern ?? 0) === 0;
     await r.battleResultPopup?.(u.slot, dHp, dMp, { exp: 0, weaponExp: 0, armorExp: t.armorExp ?? 0 }, hold, result.casterSlot);
