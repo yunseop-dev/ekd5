@@ -498,8 +498,8 @@ export function balloonPages(text: string): string[][] {
   return pages;
 }
 
-/** 자동 넘김 대기(메시지 속도 0/1/2 → 5/12/20틱, `0x445662`). 자동이 아니면 기다리지 않는다(속도 3). */
+/** 자동 넘김 대기(메시지 대기 짧다 0/보통 1/길다 2 → 0.5/1.2/2초, `0x445662` 의 `0x42ec06(5/12/20)`). 자동이 아니면 기다리지 않는다(값 3). */
 export function balloonPageWaitMs(auto: boolean, speed = 1): number {
   if (!auto) return 0;
-  return ([5, 12, 20][speed] ?? 12) * DUEL_TICK;
+  return ([5, 12, 20][speed] ?? 12) * 100;
 }

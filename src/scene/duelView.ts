@@ -308,8 +308,8 @@ export class DuelView {
   }
 
   private async end(): Promise<void> {
-    // `0x44ba60`: 30틱(클릭으로 넘김) → 맵 다시 그림 → BGM 복귀.
-    await this.waitSkippable(30 * DUEL_TICK);
+    // `0x44ba60`~`0x44ba96`: 최대 3초(`0x42ec06(0x1e)`, 누르면 끝) → 맵 다시 그림 → BGM 복귀.
+    await this.waitSkippable(3000);
     this.clear();
     this.layer.visible = false;
     this.hooks.playBgm(this.savedBgm >= 0 ? this.savedBgm : 255);
