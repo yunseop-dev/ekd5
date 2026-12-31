@@ -1,7 +1,8 @@
 // 장수 정보 창(166)의 책략 목록 정렬(`0x466df3`·`0x46737d`, 채울 때 `0x4679c3`).
 import { Container, Text, type FederatedPointerEvent } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type GeneralInfoData, openGeneralInfo } from '../../src/scene/battleUi/generalInfo.js';
+import { type GeneralInfoData, GeneralInfoWindow } from '../../src/scene/battleUi/generalInfo.js';
+import { rememberGeneralInfoTab } from '../../src/scene/battleUi/generalInfoModel.js';
 import { setDialogSound } from '../../src/scene/town/winKit.js';
 
 let now = 1000;
@@ -25,7 +26,7 @@ const press = (c: Container, b = 0): void => {
 };
 const byText = (root: Container, text: string): Container =>
   all(root)
-    .filter((c) => (c.listenerCount('pointertap') || c.listenerCount('pointerup')) && c.children.some((t) => t instanceof Text && t.text === text))
+    .filter((c) => (c.listenerCount('pointertap') || c.listenerCount('pointerup') || c.listenerCount('pointerdown')) && c.children.some((t) => t instanceof Text && t.text === text))
     .at(-1)!;
 /** 목록 머리 칸: 제목 글자 바로 앞에 놓인 판. */
 const head = (root: Container, title: string): Container => {
@@ -43,14 +44,15 @@ describe('장수 정보의 책략 목록', () => {
   ];
   const data = (slot: number): GeneralInfoData =>
     ({
-      slot, personId: slot, name: `장수${slot}`, belong: '', gold: null, className: '', level: 1, exp: 0, hp: 1, maxHp: 1, mp: 1, maxMp: 1, status: '정상',
-      stats: { atk: 1, spi: 1, def: 1, agi: 1, mor: 1, move: 1 }, equip: [], tactics: TACTICS, biography: null, battleRecord: '', aptitudes: [0, 0, 0, 0, 0],
+      slot, personId: slot, name: `장수${slot}`, belong: '', gold: null, className: '', level: 1, exp: 0, hp: 1, maxHp: 1, mp: 1, maxMp: 1, status: '정상', ailments: 0, buffs: [3, 3, 3, 3, 3, 3],
+      base: { atk: 1, spi: 1, def: 1, agi: 1, mor: 1, move: 1 }, stats: { atk: 1, spi: 1, def: 1, agi: 1, mor: 1, move: 1 }, equip: [], tactics: TACTICS, biography: null, battleRecord: '', aptitudes: [0, 0, 0, 0, 0],
       attackPattern: 0, weaponAttr: '', armorAttr: '', grades: [], classDescription: null,
     }) as GeneralInfoData;
   const open = () => {
     const stage = new Container();
     const tacticInfo = vi.fn(async () => undefined);
-    void openGeneralInfo({ stage, faceTexture: () => undefined, unitTexture: () => null, itemIcon: async () => null, tacticInfo }, data, [1, 2], 1, 4);
+    rememberGeneralInfoTab(4);
+    new GeneralInfoWindow().show({ host: { stage, faceTexture: () => undefined, unitTexture: () => null, itemIcon: async () => null, tacticInfo }, dataOf: data, order: [1, 2] }, 1);
     /** 화면의 줄 순서(책략 이름). */
     const names = (): string => all(stage).flatMap((c) => (c instanceof Text && TACTICS.some((t) => t.name === c.text) ? [{ n: c.text, y: c.getGlobalPosition().y }] : [])).sort((a, b) => a.y - b.y).map((t) => t.n).join('');
     return { stage, names, tacticInfo };

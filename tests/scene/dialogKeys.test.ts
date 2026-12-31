@@ -3,7 +3,8 @@ import { Container, EventBoundary, FederatedPointerEvent, Text, updateRenderGrou
 import 'pixi.js/events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoveRow, Tactic } from '../../src/data/master.js';
-import { openGeneralInfo } from '../../src/scene/battleUi/generalInfo.js';
+import { type GeneralInfoData, GeneralInfoWindow } from '../../src/scene/battleUi/generalInfo.js';
+import { rememberGeneralInfoTab } from '../../src/scene/battleUi/generalInfoModel.js';
 import { type MenuChild, battleMenuPosition, buildTableWindow, tableWindowRows } from '../../src/scene/battleUi/menus.js';
 import { openItemInfo } from '../../src/scene/itemInfo.js';
 import { messageBox } from '../../src/scene/saveDialog.js';
@@ -54,16 +55,16 @@ describe('대화상자 키보드', () => {
 
   it('장수 정보(모달리스 166)는 Esc·Enter 로 닫히지 않고, 양 끝에서 앞/다음 장수로 돌지 않는다', async () => {
     const stage = new Container();
-    const shown: number[] = [];
     const tacticInfo = vi.fn(async () => undefined);
     const data = (slot: number) => {
-      shown.push(slot);
-      return { personId: slot, name: `p${slot}`, belong: '', gold: null, className: '', level: 1, exp: 0, hp: 1, maxHp: 1, mp: 1, maxMp: 1, status: '정상', tactics: [{ id: 33, name: '책략', effect: '', mp: 4 }], stats: [], equips: [], grades: [], aptitudes: [] } as never;
+      return { personId: slot, name: `p${slot}`, belong: '', gold: null, className: '', level: 1, exp: 0, hp: 1, maxHp: 1, mp: 1, maxMp: 1, status: '정상', tactics: [{ id: 33, name: '책략', effect: '', mp: 4 }], ailments: 0, grades: [], aptitudes: [] } as unknown as GeneralInfoData;
     };
-    const p = openGeneralInfo({ stage, faceTexture: () => undefined, unitTexture: () => null, itemIcon: async () => null, tacticInfo }, data, [3, 4], 4, 4);
+    rememberGeneralInfoTab(4);
+    const win = new GeneralInfoWindow();
+    win.show({ host: { stage, faceTexture: () => undefined, unitTexture: () => null, itemIcon: async () => null, tacticInfo }, dataOf: data, order: [3, 4] }, 4);
     expect(dispatchDialogKey('Escape')).toBe(false);
     expect(dispatchDialogKey('Enter')).toBe(false);
-    expect(await settled(p)).toBe(false);
+    expect(win.visible).toBe(true);
     const buttons: Container[] = [];
     let body: Container | null = null;
     const walk = (c: Container): void => {
@@ -78,7 +79,7 @@ describe('대화상자 키보드', () => {
     vi.spyOn(body!, 'toLocal').mockReturnValue({ x: 5, y: 5 } as never);
     body!.emit('pointertap' as 'pointerdown', { button: 0, global: { x: 0, y: 0 }, stopPropagation: () => undefined } as unknown as FederatedPointerEvent);
     expect(tacticInfo).toHaveBeenCalledWith(33);
-    expect(shown).toEqual([4]);
+    expect(win.current).toBe(4);
   });
 });
 

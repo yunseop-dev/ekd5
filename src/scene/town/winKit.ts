@@ -133,11 +133,26 @@ interface OpenDialog {
   keys: DialogKeyHandlers;
   focus: DialogFocus | null;
 }
+/**
+ * 모달이 아닌 창(「장수 정보」 하나뿐, battleUi/generalInfo.ts). 원작 모달 창은 본 창만 막으므로, 그 창이 덮개 밑에 보이는 자리의 누름은 그 창으로
+ * 지나간다. 그 창이 활성이면 다른 창은 키를 받지 않고, 새 창이 열리면 활성을 내준다.
+ */
+export interface ModelessWindow {
+  contains(x: number, y: number): boolean;
+  active(): boolean;
+  release(): void;
+}
+let modeless: ModelessWindow | null = null;
+export function setModelessWindow(w: ModelessWindow | null): void {
+  modeless = w;
+}
+
 const dialogStack: OpenDialog[] = [];
 let dialogListening = false;
 
 /** 키 하나를 맨 위 대화상자에 준다. 처리했으면 true. 누르고 있어 되풀이되는 키는 다음 창까지 누르지 않게 버린다. */
 export function dispatchDialogKey(key: string, repeat = false, shift = false): boolean {
+  if (modeless?.active()) return false;
   while (dialogStack.length && dialogStack[dialogStack.length - 1]!.root.destroyed) dialogStack.pop();
   const top = dialogStack[dialogStack.length - 1];
   if (top?.focus && (key === 'Escape' ? top.focus.current()?.key?.(key) : top.focus.key(key, shift, repeat))) return true;
@@ -294,13 +309,20 @@ export function clampDraggedFrame(p: { x: number; y: number }, frameW: number, s
 }
 
 /** handle 을 왼쪽 단추로 끌면 frame 이 따라온다. 목록·콤보·단추는 틀의 자식이라 함께 움직이고 판정도 따라간다. */
-function dragFrame(handle: Container, frame: Container, clamp: (p: { x: number; y: number }) => { x: number; y: number }, moveCursor: boolean): void {
+let dragging: Container | null = null;
+/** 제목 없는 정보 창(167·285)을 끄는 중인가 — 렌더러가 네 방향 화살표 커서를 건다. */
+export const isDraggingInfoWindow = (): boolean => dragging !== null && !dragging.destroyed;
+
+export function dragFrame(handle: Container, frame: Container, clamp: (p: { x: number; y: number }) => { x: number; y: number }, moveCursor: boolean): void {
   let grab: { x: number; y: number } | null = null;
   handle.on('pointerdown', (e: FederatedPointerEvent) => {
     if (e.button !== 0) return;
     const p = frame.parent!.toLocal(e.global);
     grab = { x: p.x - frame.x, y: p.y - frame.y };
-    if (moveCursor) handle.cursor = 'move';
+    if (moveCursor) {
+      handle.cursor = 'move';
+      dragging = handle;
+    }
   });
   handle.on('globalpointermove', (e: FederatedPointerEvent) => {
     if (!grab) return;
@@ -309,11 +331,37 @@ function dragFrame(handle: Container, frame: Container, clamp: (p: { x: number; 
     frame.position.set(at.x, at.y);
   });
   const drop = (): void => {
-    if (grab && moveCursor) handle.cursor = 'default';
+    if (grab && moveCursor) {
+      handle.cursor = 'default';
+      dragging = null;
+    }
     grab = null;
   };
   handle.on('pointerup', drop);
   handle.on('pointerupoutside', drop);
+}
+
+/** 제목 막대 오른쪽의 닫기(×) 단추. frameW = 창 틀 폭. */
+export function closeBox(frameW: number, onClose?: () => void, disabled = false): Container {
+  const cb = new Container();
+  cb.label = 'close-box';
+  const cg = raised(new Graphics(), 0, 0, 16, 14);
+  const cross = (o: number, color: number): void => {
+    cg.moveTo(4 + o, 3 + o).lineTo(11 + o, 10 + o).stroke({ color, width: 1.5 });
+    cg.moveTo(11 + o, 3 + o).lineTo(4 + o, 10 + o).stroke({ color, width: 1.5 });
+  };
+  if (disabled) cross(1, C.light);
+  cross(0, disabled ? C.shadow : C.dark);
+  cb.addChild(cg);
+  cb.position.set(frameW - 3 - 18, 5);
+  cb.eventMode = 'static';
+  cb.cursor = disabled ? 'default' : 'pointer';
+  cb.hitArea = new Rectangle(0, 0, 16, 14);
+  cb.on('pointertap', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 2 && !disabled) onClose?.();
+  });
+  return cb;
 }
 
 export interface Win {
@@ -411,6 +459,10 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
   const fy = opts.y ?? Math.max(0, Math.round(windowCenter.y - frameH / 2));
   const frame = new Container();
   frame.position.set(fx, fy);
+  if (!opts.noTitle) {
+    veil.hitArea = { contains: (x, y) => !modeless?.contains(x, y) || (x >= frame.x && x < frame.x + frameW && y >= frame.y && y < frame.y + frameH) };
+  }
+  modeless?.release();
   const g = raised(new Graphics(), 0, 0, frameW, frameH);
   if (!opts.noTitle) titleBar(g, 3, 3, frameW - 6, TITLE_H - 1);
   frame.addChild(g);
@@ -424,28 +476,7 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
     dragFrame(grip, frame, (p) => clampDraggedFrame(p, frameW, screenW, screenH), false);
     frame.addChild(grip);
   }
-  if (opts.onClose || opts.closeDisabled) {
-    const onClose = opts.onClose;
-    const cb = new Container();
-    cb.label = 'close-box';
-    const cg = raised(new Graphics(), 0, 0, 16, 14);
-    const cross = (o: number, color: number): void => {
-      cg.moveTo(4 + o, 3 + o).lineTo(11 + o, 10 + o).stroke({ color, width: 1.5 });
-      cg.moveTo(11 + o, 3 + o).lineTo(4 + o, 10 + o).stroke({ color, width: 1.5 });
-    };
-    if (opts.closeDisabled) cross(1, C.light);
-    cross(0, opts.closeDisabled ? C.shadow : C.dark);
-    cb.addChild(cg);
-    cb.position.set(frameW - 3 - 18, 5);
-    cb.eventMode = 'static';
-    cb.cursor = opts.closeDisabled ? 'default' : 'pointer';
-    cb.hitArea = new Rectangle(0, 0, 16, 14);
-    cb.on('pointertap', (e: FederatedPointerEvent) => {
-      e.stopPropagation();
-      if (e.button !== 2 && !opts.closeDisabled) onClose?.();
-    });
-    frame.addChild(cb);
-  }
+  if (opts.onClose || opts.closeDisabled) frame.addChild(closeBox(frameW, opts.onClose, opts.closeDisabled));
   const body = new Container();
   body.position.set(3, 3 + titleH);
   frame.addChild(body);
@@ -453,7 +484,10 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
   stage.addChild(root);
   const dialog = pushDialog(root, { enter: opts.enter, escape: opts.escape });
   // 단추 등이 누름을 stopPropagation 으로 막으므로 잡기 단계에서 듣는다.
-  root.on('pointerdowncapture', (e: FederatedPointerEvent) => dialog.focus?.focusAt(e.target as Container));
+  root.on('pointerdowncapture', (e: FederatedPointerEvent) => {
+    if (modeless?.active() && root.parent) root.parent.setChildIndex(root, root.parent.children.length - 1); // 누른 창이 맨 앞으로 온다
+    dialog.focus?.focusAt(e.target as Container);
+  });
   return {
     root,
     body,
@@ -547,7 +581,7 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
 }
 
 /**
- * 막대 그리기 `0x46342f` 의 양식. 채운 부분 = MARK.E5 8×8 무늬(바이트 오프셋), 빈 부분 = 무늬가 있으면 그것, 없으면 단추 면 색(C0C0C0).
+ * 막대 그리기 `0x46342f` 의 양식. 채운 부분 = MARK.E5 8×8 무늬(바이트 오프셋), 둘째 값(second)까지의 부분 = rest 무늬, 나머지 = 단추 면 색(C0C0C0).
  * 글자색은 채운 부분 위와 빈 부분 위가 다르다. 2·4 = 독·금책일 때의 HP·MP.
  */
 export const GAUGE_STYLES = {
@@ -584,6 +618,8 @@ export interface GaugeOptions {
   style: GaugeStyle;
   value: number;
   max: number;
+  /** 뒤에 까는 둘째 값(능력의 기본값 등, 양식 7·8). 둘째 폭 = 안쪽 폭 × second ÷ max, 첫째 폭 = 둘째 폭 × value ÷ second (`0x463742`~`0x4637ff`). */
+  second?: number;
   /** 막대 안에 오른쪽 맞춤으로 쓰는 글자(끝의 공백까지). */
   text?: string;
 }
@@ -602,7 +638,8 @@ export function bar(parent: Container, x: number, y: number, w: number, h: numbe
   parent.addChild(g);
   const st: { fill: number; on: number; off: number; rest?: number } = GAUGE_STYLES[gauge.style];
   const inner = w - 2;
-  const fw = gaugeWidth(inner, gauge.value, gauge.max);
+  const fw2 = gauge.second ? gaugeWidth(inner, gauge.second, gauge.max) : 0;
+  const fw = gauge.second ? Math.min(fw2, Math.floor((fw2 * gauge.value) / gauge.second)) : gaugeWidth(inner, gauge.value, gauge.max);
   const paint = (x0: number, pw: number, off: number | undefined, fallback: number | null): void => {
     if (pw <= 0) return;
     const tex = off === undefined ? null : gaugeTile(off);
@@ -614,7 +651,7 @@ export function bar(parent: Container, x: number, y: number, w: number, h: numbe
     } else if (fallback !== null) g.rect(x0, y + 1, pw, h - 2).fill(fallback);
   };
   paint(x + 1, fw, st.fill, color);
-  paint(x + 1 + fw, inner - fw, st.rest, null);
+  paint(x + 1 + fw, fw2 - fw, st.rest, 0xc03020);
   if (gauge.text) {
     const text = gauge.text.trimEnd();
     const right = inner - (gauge.text.length - text.length) * 6;
@@ -626,7 +663,9 @@ export function bar(parent: Container, x: number, y: number, w: number, h: numbe
       parent.addChild(t, m);
     };
     half(x + 1, fw, st.on);
-    half(x + 1 + fw, inner - fw, st.off);
+    half(x + 1 + fw, fw2 - fw, st.off);
+    const end = Math.max(fw, fw2);
+    half(x + 1 + end, inner - end, fw2 ? 0x000000 : st.off);
   }
   return g;
 }

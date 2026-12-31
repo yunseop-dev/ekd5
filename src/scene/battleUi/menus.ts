@@ -19,7 +19,7 @@ export function tacticEffectName(effectType: number): string {
   return TACTIC_EFFECT_NAMES[effectType] ?? '';
 }
 
-export type MenuChild = Container & { onClick?: () => void; onHover?: (on: boolean) => void; onInfo?: () => void; /** 왼쪽 누름(컨테이너 안 y). 끌기가 이어지면 그 함수를 돌려준다(스크롤 막대). */ onPress?: (y: number) => ((y: number) => void) | null; menuW?: number; menuH?: number; labelText?: string };
+export type MenuChild = Container & { onClick?: () => void; /** 단추의 눌린 그림(`0x473a93`). */ onPressed?: (down: boolean) => void; onHover?: (on: boolean) => void; onInfo?: () => void; /** 왼쪽 누름(컨테이너 안 y). 끌기가 이어지면 그 함수를 돌려준다(스크롤 막대). */ onPress?: (y: number) => ((y: number) => void) | null; menuW?: number; menuH?: number; labelText?: string };
 
 /** 행동 메뉴 단추 줄(px, 대화상자 279 좌표 × 1.5). */
 export const ACTION_MENU_ROWS: readonly { key: 'attack' | 'tactic' | 'item' | 'wait' | 'cancel'; label: string; y: number; icon: number | null }[] = [
@@ -41,22 +41,42 @@ export interface MenuArt {
   barTile?(kind: 'spent' | 'left'): Texture | null;
 }
 
-function stoneBase(stone: Texture | null, w: number, h: number): Container {
-  const base = new Container();
-  patternFill(base, 0, 0, w, h, stone);
-  const g = new Graphics();
+function bevel(g: Graphics, w: number, h: number, down: boolean): void {
+  g.clear();
+  if (down) {
+    g.moveTo(0, h - 1).lineTo(0, 0).lineTo(w - 1, 0).stroke({ color: C.dark, width: 1, alignment: 0 });
+    g.moveTo(1, h - 2).lineTo(1, 1).lineTo(w - 2, 1).stroke({ color: C.shadow, width: 1, alignment: 0 });
+    g.moveTo(w - 1, 0).lineTo(w - 1, h - 1).lineTo(0, h - 1).stroke({ color: C.light, width: 1, alignment: 0 });
+    return;
+  }
   g.moveTo(0, h - 1).lineTo(0, 0).lineTo(w - 1, 0).stroke({ color: C.light, width: 1, alignment: 0 });
   g.moveTo(w - 1, 0).lineTo(w - 1, h - 1).lineTo(0, h - 1).stroke({ color: C.dark, width: 1, alignment: 0 });
   g.moveTo(w - 2, 1).lineTo(w - 2, h - 2).lineTo(1, h - 2).stroke({ color: C.shadow, width: 1, alignment: 0 });
-  base.addChild(g);
-  return base;
+}
+
+/** 누름 단추로 만든다: 누르면 테두리가 움푹해지고 내용이 (1, 1) 옮겨 간다. content 는 단추 안 그림·글자. */
+function pressable(c: MenuChild, frame: Graphics, w: number, h: number, content: readonly Container[]): void {
+  bevel(frame, w, h, false);
+  let shift = 0;
+  c.onPressed = (down) => {
+    const to = down ? 1 : 0;
+    if (to === shift) return;
+    for (const k of content) k.position.set(k.x + to - shift, k.y + to - shift);
+    shift = to;
+    bevel(frame, w, h, down);
+  };
 }
 
 function stoneButton(art: MenuArt, w: number, h: number, text: string, enabled: boolean, icon: number | null): MenuChild {
   const c: MenuChild = new Container();
-  c.addChild(stoneBase(art.stone, w, h));
+  const base = new Container();
+  patternFill(base, 0, 0, w, h, art.stone);
+  const frame = new Graphics();
+  base.addChild(frame);
+  c.addChild(base);
   // label 은 늘 children[1] (debugBattleMenuButtons 가 읽는다).
-  c.addChild(label(text, 0, Math.round((h - 13) / 2), { align: 'center', w, color: enabled ? C.text : 0x9a9a9a }));
+  const content: Container[] = [label(text, 0, Math.round((h - 13) / 2), { align: 'center', w, color: enabled ? C.text : 0x9a9a9a })];
+  c.addChild(content[0]!);
   if (icon !== null) {
     const tex = art.cmdIcon(icon, !enabled);
     if (tex) {
@@ -65,8 +85,10 @@ function stoneButton(art: MenuArt, w: number, h: number, text: string, enabled: 
       const r = new Sprite(tex);
       r.position.set(w - 20, Math.round((h - 16) / 2));
       c.addChild(l, r);
+      content.push(l, r);
     }
   }
+  pressable(c, frame, w, h, content);
   c.menuW = w;
   c.menuH = h;
   c.labelText = text;
@@ -139,6 +161,8 @@ export interface TableWindow {
   rowCount: number;
   /** 목록 줄들(정렬된 차례)과 「취소」 — 키보드 초점용. */
   rows: MenuChild[];
+  /** 목록 자리(창 안 좌표). 이 안의 빈 자리를 눌러도 창은 끌리지 않는다. */
+  list: { x: number; y: number; w: number; h: number };
   cancel: MenuChild;
   /** 화살표로 「취소」와 목록을 오가는가: 도구 창(242)은 한 묶음, 책략 창(282)은 사이의 글자 칸(WS_GROUP)이 나눈다. */
   oneGroup: boolean;
@@ -295,13 +319,15 @@ export function buildTableWindow(
   place();
   // 취소는 Win32 누름 단추 모양.
   const cancel: MenuChild = new Container();
-  cancel.addChild(raised(new Graphics(), 0, 0, 75, 21));
-  cancel.addChild(label('취소', 0, 4, { align: 'center', w: 75 }));
+  const cancelFrame = new Graphics();
+  const cancelText = label('취소', 0, 4, { align: 'center', w: 75 });
+  cancel.addChild(new Graphics().rect(0, 0, 75, 21).fill(C.face), cancelFrame, cancelText);
+  pressable(cancel, cancelFrame, 75, 21, [cancelText]);
   cancel.menuW = 75;
   cancel.menuH = 21;
   cancel.labelText = '취소';
   cancel.position.set(w - 75 - 4, h - 21 - 4);
   cancel.onClick = onCancel;
   out.push(cancel);
-  return { children: out, w, h, setTop, top: () => first, visibleRows: visible, rowCount: rows.length, rows: rowViews, cancel, oneGroup: header === null };
+  return { children: out, w, h, setTop, top: () => first, visibleRows: visible, rowCount: rows.length, rows: rowViews, list: { x: lx, y: top, w: lw, h: listH }, cancel, oneGroup: header === null };
 }

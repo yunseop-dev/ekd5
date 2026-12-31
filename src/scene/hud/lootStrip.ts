@@ -4,8 +4,10 @@
 //  - 테두리: 위·왼쪽 바깥 1줄, 색 0x80 [확인: `0x44d428`~`0x44d49e`].
 //  - 아이템 그림 32×32 를 (16, 8)에(원작은 ITEM.E5 — 여기서는 같은 그림의 ItemIcon.dll 큰 그림), 이름은 색 0xac 로
 //    (x/8 + 10 칸 = +80 px, +16) [확인: `0x44d508`~`0x44d5a1`]. 색은 전투 팔레트.
-import { Container, Graphics, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import type { RGB } from '../../data/gfx.js';
+import { popupText } from '../battleUi/popupText.js';
+import type { FontData } from '../bitmapFont.js';
 import { LOOT_STRIP_H, LOOT_STRIP_W } from '../victoryScreen.js';
 import { indexedRgba, rgbaTexture } from './assets.js';
 
@@ -23,7 +25,7 @@ export function lootTileTexture(mark: Uint8Array, pal: readonly RGB[]): Texture 
 }
 
 /** 띠 하나(왼쪽 위 = (0,0), 바깥 그림자·테두리 포함). tile 이 없으면 양피지 색 단색. */
-export function buildLootStrip(name: string, tile: Texture | null, icon: Texture | null, pal: readonly RGB[]): Container {
+export function buildLootStrip(name: string, tile: Texture | null, icon: Texture | null, pal: readonly RGB[], fonts: FontData | null = null): Container {
   const c = new Container();
   const W = LOOT_STRIP_W;
   const H = LOOT_STRIP_H;
@@ -43,8 +45,7 @@ export function buildLootStrip(name: string, tile: Texture | null, icon: Texture
   g.rect(-1, -1, 1, H + 1).fill(edge);
   c.addChild(g);
   if (icon) c.addChild(Object.assign(new Sprite(icon), { x: 16, y: 8, width: 32, height: 32 }));
-  const t = new Text({ text: name, style: new TextStyle({ fill: hex(pal[0xac], 0x101060), fontFamily: ['GulimChe', '굴림체', 'Gulim', 'Malgun Gothic', 'sans-serif'], fontSize: 13 }) });
-  t.resolution = 2;
+  const t = popupText(fonts, pal, name, 0xac); // 게임 글꼴
   t.position.set(80, 16);
   c.addChild(t);
   return c;

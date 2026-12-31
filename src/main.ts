@@ -142,7 +142,7 @@ async function main(): Promise<void> {
       state,
       jump: (n: number) => jumpTo(n),
       /** 클릭 1회(타자 효과 즉시 완료 또는 다음 대사로 넘김)와 같은 효과. */
-      advance: () => (pixiApp.canvas as HTMLCanvasElement).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+      advance: () => ['pointerdown', 'pointerup'].forEach((t) => (pixiApp.canvas as HTMLCanvasElement).dispatchEvent(new PointerEvent(t, { bubbles: true }))),
       dialogText: () => renderer.debugDialogText(),
       /** 이름 말풍선(NameTip)이 지금 보이는지(Track A 1번). */
       hoverTipVisible: () => renderer.debugHoverTipVisible(),
