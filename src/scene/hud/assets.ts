@@ -12,6 +12,8 @@ import type { RGB } from '../../data/gfx.js';
 import { load } from '../../data/ls12.js';
 import { extractBitmapResource, imageListMaskedRgba, type DecodedBitmap } from '../../data/peResources.js';
 import { readExeOnce } from '../../data/exeFile.js';
+import { dyeRgba } from '../../data/fxBlend.js';
+import { SORTIE_SORT_BAND, SORTIE_SORT_RECTS } from '../../town/sortieModel.js';
 
 export function rgbaTexture(rgba: Uint8ClampedArray | Uint8Array, w: number, h: number): Texture {
   const buf = rgba instanceof Uint8Array ? rgba : new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
@@ -83,6 +85,21 @@ export function toolbarIconRgba(bmp: DecodedBitmap, image: number, disabled: boo
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) put(x + 1, y + 1, 255);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) put(x, y, 128);
   return { rgba: out, w, h };
+}
+
+/**
+ * 출진 창 정렬 단추의 띠: 창을 열 때 격자 바탕에서 띠 자리(단추 +2,+4)를 `0x432c5a(빨강 0, 초록 0x70, 파랑 0xF0, 기준 0x3D)` 로 다시 칠한다
+ * (`0x45fbaa`~`0x45fc62`). 그래서 테두리 없이 바탕 무늬가 비치는 밝은 청록 띠가 된다.
+ */
+export function dyeSortBands(rgba: Uint8Array, w: number, pal: readonly RGB[]): void {
+  const { dx, dy, w: bw, h: bh } = SORTIE_SORT_BAND;
+  for (const r of SORTIE_SORT_RECTS) {
+    const row = (y: number): number => ((r.y + dy + y) * w + r.x + dx) * 4;
+    const cut = new Uint8Array(bw * bh * 4);
+    for (let y = 0; y < bh; y++) cut.set(rgba.subarray(row(y), row(y) + bw * 4), y * bw * 4);
+    const dyed = dyeRgba(cut, 0, 0x70, 0xf0, 0x3d, pal);
+    for (let y = 0; y < bh; y++) rgba.set(dyed.subarray(y * bw * 4, (y + 1) * bw * 4), row(y));
+  }
 }
 
 /** MARK.E5 안 그림 위치(바이트 오프셋, 크기). */
@@ -236,7 +253,18 @@ export class HudAssets {
       const e = this.sortie?.[index];
       if (!e || !this.pal.length) return null;
       const [w, h] = index === 3 ? [400, 296] : index === 4 ? [400, 128] : [50, 50];
-      return rgbaTexture(indexedRgba(e, w, h, this.pal, index < 3 ? 0 : undefined), w, h);
+      const rgba = indexedRgba(e, w, h, this.pal, index < 3 ? 0 : undefined);
+      if (index === 3) dyeSortBands(rgba, w, this.pal);
+      return rgbaTexture(rgba, w, h);
+    });
+  }
+
+  /** 창 안 막대의 8×8 무늬(MARK.E5 바이트 오프셋, winKit GAUGE_STYLES). */
+  gaugeTile(off: number): Texture | null {
+    return this.memo(`gauge:${off}`, () => {
+      const m = this.mark;
+      if (!m || !this.pal.length || m.length < off + 64) return null;
+      return rgbaTexture(indexedRgba(m.subarray(off, off + 64), 8, 8, this.pal), 8, 8);
     });
   }
 

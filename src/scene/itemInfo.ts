@@ -6,7 +6,7 @@ import type { Class, Item } from '../data/master.js';
 import { canPersonClassEquip, itemKind } from '../town/items.js';
 import { itemAttrName } from '../town/shop.js';
 import { equipEffectLines } from './town/personPanel.js';
-import { C, bar, button, dx, dy, groupBox, label, makeInfoWindow, sunken, wrapByWidth } from './town/winKit.js';
+import { C, bar, button, dx, dy, expGauge, groupBox, label, makeInfoWindow, staticLine, sunken, wrapByWidth } from './town/winKit.js';
 
 /** 「장비 가능 부대」 13칸(1472~1484). 칸 번호 = 병과 계열(`0x406ca6`). */
 export const CLASS_FAMILY_LABELS = ['군주계', '보병계', '궁병계', '기병계', '궁기병계', '포차계', '무도가계', '적병계', '책사계', '풍수사계', '도사계', '기마책사계', '무희계'] as const;
@@ -72,14 +72,14 @@ export function openItemInfo(host: ItemInfoHost, d: ItemInfoData | null): Promis
     b.addChild(label(d.name, dx(40), dy(5)));
     if (d.level !== null && d.exp !== null) {
       b.addChild(label('Lv', dx(46), dy(17)), label(String(d.level), dx(57), dy(17)), label('Exp', dx(73), dy(17)));
-      bar(b, dx(86), dy(16), dx(40), dy(9), d.exp >= 0xff ? 1 : d.exp / 100, 0xf070d0);
-      b.addChild(label(d.exp >= 0xff ? 'MAX' : `${d.exp}/100`, dx(86), dy(16) + 1, { align: 'right', w: dx(40) - 3, size: 11 }));
+      const e = expGauge(d.exp);
+      bar(b, dx(86), dy(16), dx(40), dy(9), e.value / e.max, 0xf070d0, e);
     }
     const box = new Graphics();
     sunken(box, dx(4), dy(32), dx(50), dy(31));
     b.addChild(box, label('속성:', dx(7), dy(38)), label(d.attr, dx(27), dy(38)), label('가격:', dx(7), dy(50)), label(d.price, dx(27), dy(50), { align: 'right', w: dx(23) }));
     groupBox(b, dx(57), dy(28), dx(78), dy(35), '효과');
-    d.effects.slice(0, 2).forEach((t, i) => b.addChild(label(t, dx(61), dy(38 + 12 * i))));
+    d.effects.slice(0, 2).forEach((t, i) => b.addChild(label(staticLine(t, dx(72)), dx(61), dy(38 + 12 * i))));
     const desc = new Graphics();
     sunken(desc, dx(4), dy(68), dx(131), dy(56));
     b.addChild(desc);

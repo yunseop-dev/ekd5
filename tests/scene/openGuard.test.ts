@@ -3,7 +3,7 @@ import { Container, type FederatedPointerEvent } from 'pixi.js';
 import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 import { messageBox, openSaveDialog } from '../../src/scene/saveDialog.js';
 import { merchantConfirmBox } from '../../src/scene/town/shopWidgets.js';
-import { DOUBLE_CLICK_MS, alertBox, button, confirmBox, openGuard, setDialogSound } from '../../src/scene/town/winKit.js';
+import { DOUBLE_CLICK_MS, button, openGuard, setDialogSound } from '../../src/scene/town/winKit.js';
 
 let now = 1000;
 beforeEach(() => {
@@ -127,10 +127,9 @@ describe('단추 누름 소리(`0x473a93` → `0x473da7` SE00)', () => {
 
 describe('확인·알림 상자', () => {
   const boxes: [string, (stage: Container) => Promise<unknown>][] = [
-    ['confirmBox', (s) => confirmBox(s, '매각', '매각해도 좋습니까?')],
-    ['alertBox', (s) => alertBox(s, '구입', '금이 부족합니다.')],
-    ['merchantConfirmBox', (s) => merchantConfirmBox(s, 0, 0, '구입')],
-    ['messageBox', (s) => messageBox(s, { title: '저장', text: '덮어쓸까요?', buttons: ['예', '아니오'], icon: null }).answer],
+    ['merchantConfirmBox', (s) => merchantConfirmBox(s, '구입')],
+    ['messageBox(예/아니오)', (s) => messageBox(s, { title: '저장', text: '덮어쓸까요?', buttons: ['예', '아니오'], icon: null }).answer],
+    ['messageBox(OK)', (s) => messageBox(s, { title: '확인', text: '저장했습니다.', buttons: ['OK'], icon: null }).answer],
   ];
 
   it.each(boxes)('%s: 연 직후의 클릭은 무시하고, 간격이 지난 클릭은 받는다', async (_name, open) => {

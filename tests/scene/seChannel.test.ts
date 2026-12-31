@@ -151,7 +151,7 @@ describe('창을 닫는 단추: 2틱 뒤에 앞 소리를 끊고 울린다', () 
     const { got, go } = run();
     const stage = new Container();
     const done = vi.fn();
-    void merchantConfirmBox(stage, 0, 0, '구입', 9).then(done);
+    void merchantConfirmBox(stage, '구입', 9).then(done);
     dispatchDialogKey('Enter');
     dispatchDialogKey('Enter');
     dispatchDialogKey('Escape');
@@ -168,7 +168,7 @@ describe('창을 닫는 단추: 2틱 뒤에 앞 소리를 끊고 울린다', () 
       const { got, go } = run();
       const stage = new Container();
       const done = vi.fn();
-      void merchantQuantityBox(stage, 0, 0, '', 1, 5, '', () => undefined, closing).then(done);
+      void merchantQuantityBox(stage, '', 1, 5, '', () => undefined, closing).then(done);
       dispatchDialogKey(key);
       await flush();
       expect(got).toEqual(want);

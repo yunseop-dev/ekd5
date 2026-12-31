@@ -3,7 +3,7 @@
 import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, type Texture } from 'pixi.js';
 import { EMPTY_SLOT_TEXT, SAVED_TEXT, loadConfirmText, saveConfirmText, slotLevelText, slotNumberText } from '../app/saveTitle.js';
 import type { FocusControl } from './town/dialogFocus.js';
-import { C, DLU_X, DLU_Y, ROW_HOVER, button, dx, dy, getRowPattern, label, listKeyTarget, makeWindow, openGuard, patternFill, sunken, textWidth } from './town/winKit.js';
+import { C, DLU_X, DLU_Y, ROW_HOVER, button, dx, dy, getRowPattern, label, listKeyTarget, makeWindow, openGuard, patternFill, playDialogSound, sunken, textWidth } from './town/winKit.js';
 
 export interface SaveRow {
   level: number | null;
@@ -38,32 +38,53 @@ export interface MessageBox {
   answer: Promise<number>;
 }
 
+/** 메시지 상자 글의 줄 높이(굴림체 9pt). */
+const MESSAGE_LINE_H = 12;
+
 /**
- * 아이콘 + 글 + 단추. 첫 단추가 기본 단추(검은 테두리). answer = 누른 단추 번호. 글이 글 칸보다 높으면 그만큼 창이 길어지고 단추도
- * 내려간다(`0x4714xx`~`0x4717c6`).
+ * 339·340 의 배치(`0x471437`): 글 칸은 (32,7) DLU 이고 템플릿 크기(340 = 82×21, 339 = 24×21)보다 글이 크면 창이 그만큼 커진다. 글이 낮으면
+ * 세로 가운데로 내린다. 단추는 y 36 DLU 에서 커진 높이만큼 내려가고, 남는 폭을 단추 수 + 1 로 고르게 나눈 자리에 놓인다.
  */
+export function messageBoxLayout(text: string, buttons: number): { w: number; h: number; textX: number; textY: number; textW: number; buttonXs: number[]; buttonY: number } {
+  const lines = text.split('\n');
+  const cellW = dx(buttons > 1 ? 82 : 24);
+  const cellH = dy(21);
+  const textW = Math.max(cellW, ...lines.map(textWidth));
+  const textH = lines.length * MESSAGE_LINE_H;
+  const extraH = Math.max(0, textH - cellH);
+  const w = dx(buttons > 1 ? 121 : 63) + textW - cellW;
+  const spare = w - buttons * BUTTON_W;
+  return {
+    w,
+    h: dy(57) + extraH,
+    textX: dx(32),
+    textY: dy(7) + Math.max(0, Math.trunc((cellH - textH) / 2)),
+    textW,
+    buttonXs: Array.from({ length: buttons }, (_, i) => i * BUTTON_W + Math.trunc((spare * (i + 1)) / (buttons + 1))),
+    buttonY: dy(36) + extraH,
+  };
+}
+
+/** 아이콘 + 글 + 단추. 첫 단추가 기본 단추(검은 테두리). answer = 누른 단추 번호. */
 export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
-  const lines = o.text.split('\n');
-  const textW = Math.max(...lines.map(textWidth));
-  const extraH = Math.max(0, 12 + lines.length * 15 + 5 - dy(36));
-  const buttonY = dy(36) + extraH;
-  const w = Math.max(o.buttons.length > 1 ? dx(121) : dx(63), 48 + textW + 18);
-  const win = makeWindow(stage, o.title, w / DLU_X, 57 + extraH / DLU_Y, 640, 480, {
-    veilAlpha: 0,
+  const at = messageBoxLayout(o.text, o.buttons.length);
+  const win = makeWindow(stage, o.title, at.w / DLU_X, at.h / DLU_Y, 640, 480, {
     // Enter = 첫 단추(기본 단추), Esc = 마지막 단추(IDCANCEL → 「예」 6 이 아닌 결과, 단추 하나면 그 단추).
     enter: () => choose(0),
-    escape: () => choose(o.buttons.length - 1),
+    // 339·340 에는 IDCANCEL(2) 단추가 없어 Esc 가 손잡이 없는 명령으로 오고, 그때만 SE01 이 난다(`0x46f3a6`~`0x46f3d0`).
+    escape: () => {
+      playDialogSound(1);
+      choose(o.buttons.length - 1);
+    },
   });
   if (o.icon) {
     const icon = new Sprite(o.icon);
     icon.position.set(dx(7), dy(7));
     win.body.addChild(icon);
   }
-  lines.forEach((l, i) => win.body.addChild(label(l, 48, 12 + i * 15, o.align === 'left' ? {} : { align: 'center', w: win.w - 48 - 12 })));
+  o.text.split('\n').forEach((l, i) => win.body.addChild(label(l, at.textX, at.textY + i * MESSAGE_LINE_H, o.align === 'left' ? {} : { align: 'center', w: at.textW })));
   let resolve!: (i: number) => void;
   const answer = new Promise<number>((r) => (resolve = r));
-  const gap = 20;
-  const total = o.buttons.length * BUTTON_W + (o.buttons.length - 1) * gap;
   const choose = (i: number): void => {
     if (win.root.destroyed) return;
     win.destroy();
@@ -71,9 +92,9 @@ export function messageBox(stage: Container, o: MessageBoxOptions): MessageBox {
   };
   const accepts = openGuard();
   const buttons = o.buttons.map((text, i) => {
-    const x = Math.round((win.w - total) / 2) + i * (BUTTON_W + gap);
-    const b = button(win.body, x, buttonY, BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
-    if (i === 0) win.body.addChild(new Graphics().rect(x - 1, buttonY - 1, BUTTON_W + 2, BUTTON_H + 2).stroke({ color: C.dark, width: 1, alignment: 0 }));
+    const x = at.buttonXs[i]!;
+    const b = button(win.body, x, at.buttonY, BUTTON_W, BUTTON_H, text, () => choose(i), accepts);
+    if (i === 0) win.body.addChild(new Graphics().rect(x - 1, at.buttonY - 1, BUTTON_W + 2, BUTTON_H + 2).stroke({ color: C.dark, width: 1, alignment: 0 }));
     return b;
   });
   win.setFocus(() => buttons.map((b, i) => b.focus(String(i), 1)));
@@ -99,7 +120,7 @@ function slotListWindow<T>(
   const cancel = (): void => {
     if (!busy) close(o.cancelValue);
   };
-  const win = makeWindow(stage, o.title, 257, 139, 640, 480, { veilAlpha: 0, onClose: () => close(o.cancelValue), enter: () => cancel(), escape: () => cancel() });
+  const win = makeWindow(stage, o.title, 257, 139, 640, 480, { onClose: () => close(o.cancelValue), enter: () => cancel(), escape: () => cancel() });
   win.body.addChild(label(o.prompt, dx(4), dy(4)));
 
   const list = new Container();
@@ -149,7 +170,9 @@ function slotListWindow<T>(
     rc.on('pointertap', (e: FederatedPointerEvent) => {
       e.stopPropagation();
       if (e.button === 2) return; // 줄 위 오른쪽 단추는 빈 함수(`0x46728d` 0x205 → vtable `0x48f6c0` +0x38 `0x4750b0`)
-      if (!off) void pick(i);
+      if (off || busy) return;
+      playDialogSound(0); // 고를 수 있는 줄만(`0x41d206` → `0x467374`). 빈 줄은 조용하다.
+      void pick(i);
     });
     rowsLayer.addChild(rc);
   });

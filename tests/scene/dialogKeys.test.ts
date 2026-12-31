@@ -9,7 +9,7 @@ import { openItemInfo } from '../../src/scene/itemInfo.js';
 import { messageBox } from '../../src/scene/saveDialog.js';
 import { openTacticInfo, tacticInfoData } from '../../src/scene/tacticInfo.js';
 import { compareTerrains, openTerrainListWindow, terrainEffectCell, terrainListIcons, terrainMoveCell } from '../../src/scene/terrainList.js';
-import { cancelTopInfoWindow, confirmBox, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogPointer, setDialogSound } from '../../src/scene/town/winKit.js';
+import { cancelTopInfoWindow, dispatchDialogKey, infoWindowPosition, scrollThumb, scrollTopAt, setDialogPointer, setDialogSound } from '../../src/scene/town/winKit.js';
 
 // 글자 폭 재기는 캔버스가 필요하다.
 beforeEach(() => void vi.spyOn(Text.prototype, 'width', 'get').mockReturnValue(40));
@@ -29,15 +29,13 @@ const itemHost = (stage: Container) => ({ stage, itemIcon: async () => null });
 
 describe('대화상자 키보드', () => {
   it('Esc = 취소, Enter = 처음 초점 단추', async () => {
-    const yes = confirmBox(new Container(), '확인', '?');
+    const ask = () => messageBox(new Container(), { title: '저장', text: '?', buttons: ['예', '아니오'], icon: null }).answer;
+    const yes = ask();
     expect(dispatchDialogKey('Enter')).toBe(true);
-    expect(await yes).toBe(true);
-    const no = confirmBox(new Container(), '확인', '?');
+    expect(await yes).toBe(0);
+    const no = ask();
     dispatchDialogKey('Escape');
-    expect(await no).toBe(false);
-    const msg = messageBox(new Container(), { title: '저장', text: '?', buttons: ['예', '아니오'], icon: null });
-    dispatchDialogKey('Escape');
-    expect(await msg.answer).toBe(1);
+    expect(await no).toBe(1);
   });
 
   it('맨 위 창만 받고, 누르고 있어 되풀이되는 키는 창을 닫지 않는다', async () => {
