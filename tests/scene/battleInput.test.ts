@@ -368,8 +368,8 @@ describe('왼쪽 단추 소리(SE00)', () => {
     await Promise.resolve();
     setWindowClientWidth(640);
     const frame = r.battleConfirmBox.root.children[1] as Container;
-    const { width, height } = frame.children[0]!.getLocalBounds();
-    expect([Math.abs(frame.x + width / 2 - 312) <= 2, Math.abs(frame.y + height / 2 - 201) <= 2]).toEqual([true, true]);
+    const { x, y, width, height } = frame.children[0]!.getLocalBounds();
+    expect([Math.abs(frame.x + x + width / 2 - 312) <= 1, Math.abs(frame.y + y + height / 2 - 201) <= 1]).toEqual([true, true]);
     r.battleConfirmBox.choose(0);
     await Promise.resolve();
     expect(onBattleConfirm).toHaveBeenCalledWith(true);
