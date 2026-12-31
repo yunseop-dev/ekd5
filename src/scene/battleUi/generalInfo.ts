@@ -353,6 +353,13 @@ export class GeneralInfoWindow {
     this.isActive = false; // 감추면 Windows 가 본 창을 활성으로 돌린다
   }
 
+  /** 이 창에서 연 아이템·책략 정보(167·285)의 주인은 이 창이라(`0x4797a5` GetParent, `0x46786d`), 닫히면 이 창이 다시 활성이 된다. */
+  private async reactivateAfter(opened: Promise<void> | undefined): Promise<void> {
+    if (!opened) return;
+    await opened;
+    if (this.visible) this.setActive(true);
+  }
+
   /** 창 바탕 무늬나 글자 그림자를 바꾼 뒤(환경 설정) 다시 만든다. 자리·탭·정렬·앞뒤 차례와 활성은 그대로다. */
   repaint(): void {
     if (!this.visible) return;
@@ -455,7 +462,7 @@ export class GeneralInfoWindow {
     const page = new Container();
     page.position.set(dx(84), dy(28));
     b.addChild(page);
-    drawPage(host, page, d, this.tab, this.tacticSort, (s) => (this.tacticSort = s));
+    const pageHost = { ...host, itemInfo: (id: number, lv: number, exp: number) => this.reactivateAfter(host.itemInfo?.(id, lv, exp)), tacticInfo: (id: number) => this.reactivateAfter(host.tacticInfo?.(id)) }; drawPage(pageHost, page, d, this.tab, this.tacticSort, (s) => (this.tacticSort = s));
     const nav = (step: number): void => {
       if (this.idx + step < 0 || this.idx + step >= order.length) return;
       this.idx += step;

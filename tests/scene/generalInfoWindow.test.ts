@@ -21,7 +21,7 @@ const event = (x = 0, y = 0, button = 0) => ({ button, global: { x, y }, stopPro
 const SIX = { atk: 100, spi: 100, def: 100, agi: 100, mor: 100, move: 5 };
 const setup = (hp: Record<number, number> = { 1: 50, 2: 60, 3: 70 }) => {
   const stage = new Container();
-  const itemInfo = vi.fn(async () => undefined);
+  const itemInfo = vi.fn(async (): Promise<void> => undefined);
   const equip = (['무기', '방어구', '보조'] as const).map((title, k) => ({ title, itemId: k ? null : 7, name: k ? '없음' : '검', level: 1, exp: 255, effects: k ? [] : ['공격력 +5'] }));
   const dataOf = (id: number): GeneralInfoData =>
     ({
@@ -96,6 +96,20 @@ describe('장수 정보 창', () => {
     zone.emit('pointertap', event(0, 0, 2));
     expect(itemInfo.mock.calls).toEqual([[7, 1, 255], [7, 1, 255]]);
     expect(texts(stage)).toContain('MAX');
+  });
+
+  it('여기서 연 아이템 정보를 닫으면 이 창이 다시 활성이 된다(주인 창, `0x4797a5`)', async () => {
+    rememberGeneralInfoTab(3);
+    const { stage, src, itemInfo } = setup();
+    let close!: () => void;
+    itemInfo.mockReturnValue(new Promise<void>((r) => (close = r)));
+    const w = new GeneralInfoWindow();
+    w.show(src([1]), 1);
+    all(stage).find((c): c is Text => c instanceof Text && c.text === '무기: 검')!.parent!.emit('pointertap', event());
+    expect(w.active).toBe(false);
+    close();
+    await new Promise((r) => setTimeout(r));
+    expect(w.active).toBe(true);
   });
 
   it('모달 창이 떠 있어도 덮개 밑에 보이는 정보 창은 눌리고, 정보 창이 활성이면 키가 모달로 가지 않는다', async () => {
