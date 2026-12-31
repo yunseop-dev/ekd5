@@ -7,13 +7,13 @@ import { Container, Graphics, Rectangle, Sprite, type FederatedPointerEvent, typ
 import type { Item } from '../../data/master.js';
 import { INITIAL_SORT, type SortedColumn, stretchColumns } from '../../town/listSort.js';
 import { COLUMNS, type ItemRow, LIST_COLUMNS, itemRowCompare, ownedEquipRows, ownedToolRows } from '../../town/shopModel.js';
-import { itemEfficacyName } from '../../town/shop.js';
+import { itemEfficacyLine } from '../../town/shop.js';
 import type { BattleSession } from '../../battle/session.js';
 import { GENERAL_COLUMNS, type GeneralRow, battleGeneralRows, compareGenerals, generalCells, generalColors, partyGeneralRows, sortGenerals } from '../../town/generalList.js';
 import type { GameState } from '../../vm/state.js';
 import { treasureIds } from '../../vm/systemRecord.js';
 import type { FocusControl } from '../town/dialogFocus.js';
-import { C, button, combo, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, playDialogSound, sunken, tabs, type ListView } from '../town/winKit.js';
+import { C, DLU_X, DLU_Y, SCROLL_BAR_W, button, combo, drawScrollBar, dx, dy, groupBox, label, listClientWidth, listView, makeWindow, patternFill, playDialogSound, pressScrollBar, raised, staticLine, sunken, tabs, type ListView } from '../town/winKit.js';
 import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import { DEFAULT_SETTINGS, type GameSettings, getSettings, saveSettings } from './gameSettings.js';
 
@@ -23,6 +23,8 @@ export interface WindowHost {
   itemIcon(itemId: number, size: 16 | 32): Promise<Texture | null>;
   /** 전투 중이면 그 전투(장수 일람이 싸움터의 부대를 보인다). */
   battle?: BattleSession | null;
+  /** 금색 새 아이콘(EKD5.EXE 그룹 아이콘 137) — 버전 정보 창. */
+  messageIcon?(): Promise<Texture | null>;
   /** 장수 일람의 줄을 누르면 여는 「장수 정보」 창. */
   generalInfo?(row: GeneralRow): Promise<void>;
 }
@@ -54,7 +56,7 @@ function checkBox(parent: Container, x: number, y: number, text: string, value: 
   };
   c.on('pointertap', (e: FederatedPointerEvent) => {
     e.stopPropagation();
-    toggle();
+    if (e.button !== 2) toggle(); // 표준 체크 상자는 왼쪽 단추만 받는다
   });
   parent.addChild(c);
   return (id, group) => ({ id, view: c, w: 18 + text.length * 12, h: 16, group, toggle });
@@ -109,7 +111,7 @@ export const SETTINGS_WINDOW_POS = { x: 286, y: 67 } as const;
 export function openSettingsWindow(host: WindowHost): Promise<GameSettings | null> {
   return new Promise((resolve) => {
     const s: GameSettings = { ...DEFAULT_SETTINGS, ...getSettings() };
-    const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, veilAlpha: 0, enter: () => done(true), escape: () => done(false) });
+    const win = makeWindow(host.stage, '환경설정', 189, 219, 640, 480, { ...SETTINGS_WINDOW_POS, onClose: () => done(false), enter: () => done(true), escape: () => done(false) });
     const b = win.body;
     b.addChild(label('항목을 누르고 설정해 주십시오.', dx(9), dy(3)));
     b.addChild(label('설정을 종료한 후「OK」를 선택해 주십시오.', dx(9), dy(16)));
@@ -144,7 +146,7 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
       win.destroy();
       resolve();
     };
-    const win = makeWindow(host.stage, '소유 아이템 일람', 288, 209, 640, 480, { enter: close, escape: close });
+    const win = makeWindow(host.stage, '소유 아이템 일람', 288, 209, 640, 480, { onClose: close, enter: close, escape: close });
     const b = win.body;
     const page = new Container();
     const tabBar = tabs(b, dx(1), dy(1), dx(286), dy(190), ['무기 일람', '도구 일람'], (i) => draw(i));
@@ -177,82 +179,111 @@ export function openItemListWindow(host: WindowHost): Promise<void> {
 export function treasureCellText(no: number, item: Item | undefined, found: boolean): { title: string; sub: string } {
   const n = no < 10 ? ` ${no}` : String(no);
   if (!found || !item) return { title: `No.${n}: 미발견`, sub: '' };
-  return { title: `No.${n}: ${item.name}`, sub: itemEfficacyName(item) };
+  return { title: `No.${n}: ${item.name}`, sub: itemEfficacyLine(item) };
 }
 
+/** 도감 칸 하나(334 = 109×40 DLU + 대화상자 테두리 3px 씩)와 보이는 줄·열 수(`0x47280c`). */
+export const TREASURE_CELL = { w: 170, h: 66 } as const;
+const TREASURE_COLS = 3;
+const TREASURE_ROWS = 6;
+/** 못 찾은 보물의 그림 번호(`0x4726b3`). */
+const UNFOUND_ICON = 104;
+
+/**
+ * 보물도감(333): 안쪽 창 347 이 칸을 3열 × 6줄로 놓고(`0x47280c`) 바깥 창이 거기에 맞춰 커진다(`0x472f72`) → 클라이언트 528×431.
+ * 오른쪽은 표준 세로 스크롤 막대(한 줄·한 쪽·손잡이).
+ */
 export function openTreasureWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
     const ids = treasureIds(host.state.items);
     const found = new Set(ids.filter((id) => host.state.record.hasTreasure(id))); // 지금 없어도 한 번 얻었으면 남는다(`0x472743`)
-    const CW = dx(109) + 4;
-    const CH = dy(40) + 4;
-    const VIS = 6;
+    const { w: CW, h: CH } = TREASURE_CELL;
+    const gridW = CW * TREASURE_COLS;
+    const gridH = CH * TREASURE_ROWS;
     const close = (): void => {
       win.destroy();
       resolve();
     };
-    const win = makeWindow(host.stage, '보물도감', (CW * 3 + 22) / 1.5, (CH * VIS + 34) / 1.5, 640, 480, { enter: close, escape: close });
+    const win = makeWindow(host.stage, '보물도감', (gridW + SCROLL_BAR_W + 2) / DLU_X, (gridH + 35) / DLU_Y, 640, 480, { onClose: close, enter: close, escape: close });
     const b = win.body;
+    b.addChild(sunken(new Graphics(), 0, 0, gridW + SCROLL_BAR_W + 2, gridH + 2));
     const grid = new Container();
-    grid.position.set(2, 2);
-    const mask = new Graphics().rect(2, 2, CW * 3, CH * VIS).fill(0xffffff);
-    grid.mask = mask;
-    b.addChild(grid, mask);
+    grid.position.set(1, 1);
+    b.addChild(grid);
+    const bar = new Graphics();
+    bar.label = 'treasure-scroll';
+    bar.position.set(1 + gridW, 1);
+    bar.hitArea = new Rectangle(0, 0, SCROLL_BAR_W, gridH);
+    b.addChild(bar);
     let top = 0;
-    const rows = Math.ceil(ids.length / 3);
+    const rows = Math.ceil(ids.length / TREASURE_COLS);
+    const cellAt = (i: number): Container => {
+      const id = ids[i]!;
+      const cell = new Container();
+      cell.label = `treasure-${i}`;
+      cell.addChild(raised(new Graphics(), 0, 0, CW, CH));
+      patternFill(cell, 3, 3, CW - 6, CH - 6);
+      const inner = new Container();
+      inner.position.set(3, 3);
+      cell.addChild(inner);
+      inner.addChild(sunken(new Graphics(), dx(7), dy(8), 34, 34));
+      const isFound = found.has(id);
+      const t = treasureCellText(i + 1, host.state.items[id], isFound);
+      // 못 찾은 칸은 창이 꺼져 있어(EnableWindow 0) 글과 그림이 흐리다.
+      inner.addChild(label(t.title, dx(32), dy(7), { color: isFound ? C.text : C.disabled }));
+      if (t.sub) inner.addChild(label(staticLine(t.sub, dx(72)), dx(32), dy(25)));
+      const sp = new Sprite();
+      sp.position.set(dx(7) + 1, dy(8) + 1);
+      if (!isFound) sp.alpha = 0.4;
+      inner.addChild(sp);
+      void host.itemIcon(isFound ? id : UNFOUND_ICON, 32).then((tex) => {
+        if (tex && !sp.destroyed) sp.texture = tex;
+      });
+      if (isFound) {
+        // 찾은 보물의 칸을 왼쪽 단추로 누르면 아이템 정보(레벨 1·경험치 0, `0x472442`~`0x472460`).
+        cell.eventMode = 'static';
+        cell.cursor = 'pointer';
+        cell.hitArea = new Rectangle(0, 0, CW, CH);
+        cell.on('pointertap', (e: FederatedPointerEvent) => {
+          e.stopPropagation();
+          if (e.button !== 2) void openItemInfo(host, itemInfoData(host.state.items, host.state.classes, host.state.imsg, id, 1, 0));
+        });
+      }
+      return cell;
+    };
     const draw = (): void => {
       for (const c of grid.removeChildren()) c.destroy({ children: true });
-      for (let r = top; r < Math.min(rows, top + VIS); r++)
-        for (let k = 0; k < 3; k++) {
-          const i = r * 3 + k;
-          const id = ids[i];
-          if (id === undefined) continue;
-          const cell = new Container();
-          cell.position.set(k * CW, (r - top) * CH);
-          const g = new Graphics();
-          g.rect(0, 0, CW - 2, CH - 2).stroke({ color: C.shadow, width: 1, alignment: 0 });
-          g.rect(1, 1, CW - 2, CH - 2).stroke({ color: C.light, width: 1, alignment: 0 });
-          sunken(g, dx(7), dy(8), 32, 32);
-          cell.addChild(g);
-          const isFound = found.has(id);
-          const t = treasureCellText(i + 1, host.state.items[id], isFound);
-          cell.addChild(label(t.title, dx(32), dy(7), { color: isFound ? C.text : 0x9a9a9a }));
-          if (t.sub) cell.addChild(label(t.sub, dx(32), dy(25)));
-          if (isFound) {
-            const sp = new Sprite();
-            sp.position.set(dx(7), dy(8));
-            cell.addChild(sp);
-            void host.itemIcon(id, 32).then((tex) => {
-              if (tex && !sp.destroyed) sp.texture = tex;
-            });
-            // 찾은 보물의 칸을 누르면 아이템 정보(레벨 1·경험치 0, `0x472442`~`0x472460`).
-            cell.eventMode = 'static';
-            cell.cursor = 'pointer';
-            cell.hitArea = new Rectangle(0, 0, CW, CH);
-            cell.on('pointertap', (e: FederatedPointerEvent) => {
-              e.stopPropagation();
-              void openItemInfo(host, itemInfoData(host.state.items, host.state.classes, host.state.imsg, id, 1, 0));
-            });
-          }
-          grid.addChild(cell);
-        }
+      for (let i = top * TREASURE_COLS; i < Math.min(ids.length, (top + TREASURE_ROWS) * TREASURE_COLS); i++) {
+        const cell = cellAt(i);
+        cell.position.set((i % TREASURE_COLS) * CW, (Math.floor(i / TREASURE_COLS) - top) * CH);
+        grid.addChild(cell);
+      }
+      bar.clear();
+      drawScrollBar(bar, 0, 0, gridH, rows, TREASURE_ROWS, top);
     };
-    draw();
-    // 세로 스크롤(▲·▼·바퀴).
-    const sx = CW * 3 + 4;
-    const sg = new Graphics();
-    sg.rect(sx, 2, 16, CH * VIS).fill(0xe0e0e0);
-    b.addChild(sg);
-    const scroll = (d: number): void => {
-      top = Math.max(0, Math.min(rows - VIS, top + d));
+    const setTop = (t: number): void => {
+      const next = Math.max(0, Math.min(rows - TREASURE_ROWS, t));
+      if (next === top) return;
+      top = next;
       draw();
     };
-    button(b, sx, 2, 16, 16, '▲', () => scroll(-1), undefined, true);
-    button(b, sx, 2 + CH * VIS - 16, 16, 16, '▼', () => scroll(1), undefined, true);
+    draw();
+    let drag: ((y: number) => void) | null = null;
+    bar.eventMode = 'static';
+    bar.on('pointerdown', (e: FederatedPointerEvent) => {
+      if (e.button !== 2) drag = pressScrollBar(bar.toLocal(e.global).y, gridH, rows, TREASURE_ROWS, top, setTop);
+    });
+    bar.on('globalpointermove', (e: FederatedPointerEvent) => drag?.(bar.toLocal(e.global).y));
+    const drop = (): void => {
+      drag = null;
+    };
+    bar.on('pointerup', drop);
+    bar.on('pointerupoutside', drop);
     b.eventMode = 'static';
-    b.on('wheel', (e: FederatedWheelEvent) => scroll(e.deltaY > 0 ? 1 : -1));
-    b.addChild(label(`지금까지 발견한 보물: ${ids.filter((id) => found.has(id)).length} / ${ids.length}`, 8, CH * VIS + 12));
-    button(b, win.w - dx(50) - 8, CH * VIS + 8, dx(50), dy(14), '닫음', close);
+    b.on('wheel', (e: FederatedWheelEvent) => setTop(top + (e.deltaY > 0 ? 1 : -1)));
+    b.addChild(label(`지금까지 발견한 보물: ${found.size} / ${ids.length}`, 6, gridH + 13));
+    const closeBtn = button(b, 447, gridH + 8, dx(50), dy(14), '닫음', close);
+    win.setFocus(() => [closeBtn.focus('close')]);
   });
 }
 
@@ -265,7 +296,7 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
       win.destroy();
       resolve();
     };
-    const win = makeWindow(host.stage, '장수 일람', 397, 177, 640, 480, { enter: close, escape: close });
+    const win = makeWindow(host.stage, '장수 일람', 397, 177, 640, 480, { onClose: close, enter: close, escape: close });
     const layer = new Container();
     win.body.addChild(layer);
     const w = dx(389);
@@ -298,15 +329,29 @@ export function openGeneralListWindow(host: WindowHost): Promise<void> {
 
 // ---- 버전 정보 ----
 
+/**
+ * 버전 정보(348, 134×70 DLU). 환경설정처럼 DS_CENTER 이고 자리를 옮기는 코드가 없어(`0x477024`) 모니터 작업 영역 가운데에 뜬다 —
+ * 환경설정 창(SETTINGS_WINDOW_POS)과 가운데가 같은 자리로 놓는다 [근사: 영상의 게임 창 위치 기준].
+ */
+export const VERSION_WINDOW_POS = { x: 328, y: 180 } as const;
+
 export function openVersionWindow(host: WindowHost): Promise<void> {
   return new Promise((resolve) => {
     const close = (): void => {
       win.destroy();
       resolve();
     };
-    const win = makeWindow(host.stage, '버전 정보', 134, 70, 640, 480, { enter: close, escape: close });
-    win.body.addChild(label('三國志曹操傳 (웹 재구현)', dx(8), dy(10)));
-    win.body.addChild(label('ekd5-web', dx(8), dy(26)));
-    button(win.body, dx(42), dy(48), dx(50), dy(14), 'OK', close);
+    const win = makeWindow(host.stage, '버전 정보', 134, 70, 640, 480, { ...VERSION_WINDOW_POS, onClose: close, enter: close, escape: close });
+    const b = win.body;
+    void host.messageIcon?.().then((tex) => {
+      if (!tex || win.root.destroyed) return;
+      const icon = new Sprite(tex);
+      icon.position.set(dx(7), dy(7));
+      b.addChild(icon);
+    });
+    b.addChild(label('三國志曹操傳  Ver. 1.0', dx(32), dy(12), { align: 'center', w: dx(94) }));
+    b.addChild(label('Copyright (C)  주식회사 Koei  1998', dx(7), dy(34), { align: 'center', w: dx(119) }));
+    const ok = button(b, dx(45), dy(49), dx(44), dy(14), '닫음', close);
+    win.setFocus(() => [ok.focus('close')]);
   });
 }

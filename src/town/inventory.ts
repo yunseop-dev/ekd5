@@ -167,6 +167,35 @@ export function buyItem(state: GameState, itemId: number, qty = 1): ShopResult {
   return ok;
 }
 
+/** 이 장비를 끼우면 빼낸 장비가 들어갈 창고 칸이 없는가(`0x46a4ef`~`0x46a55e`: 그 칸에 낀 것이 있고 창고 200칸이 찼을 때). */
+export function swapStorageFull(state: GameState, personId: number, itemId: number): boolean {
+  const item = state.items[itemId];
+  const slot = item ? equipSlotOf(item) : null;
+  return !!slot && equippedIn(state, personId, slot) !== NONE && equipSlotsUsed(state) >= MAX_EQUIP_SLOTS;
+}
+
+/**
+ * 구입 창의 무기·방어구·보조구 구입(`0x46a821`): 값을 치르고(`0x46a498`) 고른 장수에게 바로 끼운다(`0x46ad6b`) — 새 물건은 레벨 1·경험치 0 이고
+ * 창고를 거치지 않는다. 끼고 있던 것은 그 레벨·경험치 그대로 창고로 간다(`0x40dc0a`). 구입은 보물 기록을 남기지 않는다(기록하는 곳은
+ * `0x416ac8`·`0x41906f`·`0x408399` 뿐이고 고유 장비는 비매품이다).
+ */
+export function buyAndEquip(state: GameState, personId: number, itemId: number): ShopResult {
+  const item = state.items[itemId];
+  if (!item) return fail('없는 아이템');
+  const slot = equipSlotOf(item);
+  if (!slot) return fail('장비할 수 없는 아이템(소모품)');
+  if (!state.persons[personId]) return fail('없는 장수');
+  const price = buyPrice(item);
+  if (price === null) return fail('비매품');
+  if (state.shops.length > 0 && !inStock(state.shops, state.scenarioN, itemId)) return fail('이 상점에 없는 물건');
+  if (state.gold < price) return fail('금이 부족합니다');
+  if (state.classes.length > 0 && !canPersonClassEquip(state.classes, personClassId(state, personId), item)) return fail('이 병과는 장비할 수 없습니다');
+  if (swapStorageFull(state, personId, itemId)) return fail('창고가 꽉 차 있습니다.');
+  state.gold = Math.max(0, state.gold - price);
+  wear(state, personId, slot, itemId, 1, 0);
+  return ok;
+}
+
 /** 매각(대화상자 329, `0x463cf8` mode 1): 보유해야 하고 비매품은 불가. 무기·방어구는 그 사본의 레벨로 값을 매긴다. */
 export function sellItem(state: GameState, itemId: number, qty = 1, level = 1, exp?: number): ShopResult {
   const item = state.items[itemId];
@@ -179,14 +208,14 @@ export function sellItem(state: GameState, itemId: number, qty = 1, level = 1, e
   return payForSale(state, itemId, price * qty, lv);
 }
 
-/** 아직 창고에 넣지 않은 장비(창고가 가득 찼을 때 새로 얻은 것, 창 329 의 칸 번호 200)를 바로 판다. 값·덤은 창고 매각과 같다. */
+/** 아직 창고에 넣지 않은 장비(창고가 가득 찼을 때 새로 얻은 것, 창 329 의 칸 번호 200)를 바로 판다. 값은 창고 매각과 같고 덤은 없다(`0x46d1f3`: 칸 번호 ≥ 200 이면 건너뜀). */
 export function sellUnstored(state: GameState, itemId: number, level: number): ShopResult {
   const item = state.items[itemId];
   if (!item) return fail('없는 아이템');
   const kind = itemKind(item);
   const lv = kind === 'weapon' || kind === 'armor' ? level : 0;
   const price = sellPrice(item, lv);
-  return price === null ? fail('비매품') : payForSale(state, itemId, price, lv);
+  return price === null ? fail('비매품') : payForSale(state, itemId, price, 0);
 }
 
 function payForSale(state: GameState, itemId: number, gold: number, lv: number): ShopResult {
@@ -222,18 +251,28 @@ export function equipItem(state: GameState, personId: number, itemId: number, le
   const wantExp = slot === 'aux' ? undefined : level === undefined ? best?.exp : exp;
   const taken = takeItem(state, itemId, 1, lv, wantExp);
   if (!taken) return fail('보유하지 않은 아이템');
+  wear(state, personId, slot, itemId, lv, taken.exp);
+  return ok;
+}
+
+function equippedIn(state: GameState, personId: number, slot: EquipSlotKind): number {
+  const cur = effectiveEquip(state, personId);
+  return slot === 'weapon' ? cur.weaponId : slot === 'armor' ? cur.armorId : cur.accessoryId;
+}
+
+/** 칸에 끼우고 있던 것은 창고로 보낸다(`0x46ad6b`). */
+function wear(state: GameState, personId: number, slot: EquipSlotKind, itemId: number, level: number, exp: number): void {
   const cur = effectiveEquip(state, personId);
   if (slot === 'weapon') {
     if (cur.weaponId !== NONE) grantItem(state, cur.weaponId, 1, cur.weaponLevel, cur.weaponExp ?? 0);
-    setEquip(state, personId, { weaponId: itemId, weaponLevel: lv, weaponExp: taken.exp });
+    setEquip(state, personId, { weaponId: itemId, weaponLevel: level, weaponExp: exp });
   } else if (slot === 'armor') {
     if (cur.armorId !== NONE) grantItem(state, cur.armorId, 1, cur.armorLevel, cur.armorExp ?? 0);
-    setEquip(state, personId, { armorId: itemId, armorLevel: lv, armorExp: taken.exp });
+    setEquip(state, personId, { armorId: itemId, armorLevel: level, armorExp: exp });
   } else {
     if (cur.accessoryId !== NONE) grantItem(state, cur.accessoryId, 1);
     setEquip(state, personId, { accessoryId: itemId });
   }
-  return ok;
 }
 
 /** 해제: 슬롯을 비우고 아이템을 그 레벨·경험치 그대로 창고로 되돌린다(`0x46a414` → Storage_Add `0x40dc0a`(아이템, 레벨, 경험치)). */

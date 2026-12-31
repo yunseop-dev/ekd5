@@ -24,6 +24,8 @@ export interface TownScreenHost {
   commandIcon?(index: number): Texture | null;
   /** 장수 정보 창(166)을 연다(출진 창의 오른쪽 단추). order = 앞/다음 장수 차례. */
   personInfo?(personId: number, order: number[]): Promise<void>;
+  /** 메시지 상자의 금색 새(EKD5.EXE 그룹 아이콘 137). */
+  messageIcon?(): Promise<Texture | null>;
   /** 대사창 그림(MARK.E5 조각)과 지금 팔레트 — 상인 말풍선(448×96 대사창)을 같은 그림으로 그릴 때. 없으면 단색으로. */
   dialogArt?(): { skin: DialogSkin; pal: RGB[] } | null;
 }

@@ -179,6 +179,17 @@ export function tintRgba(rgba: Uint8Array, r: number, g: number, b: number, pal:
   return mapColors(rgba, pal, (c, _, k) => Math.max(0, Math.min(15, c + add[k]!)));
 }
 
+/**
+ * 한 색으로 물들이기 `0x432c5a(빨강, 초록, 파랑, 기준 번호)`: 점마다 성분 = 점의 4비트 합 × 색(8비트) ÷ (기준 색의 4비트 합 × 16) 을 반올림
+ * (MulDiv)하고 15 에서 멈춘다. 기준 색보다 밝은 점일수록 더 밝아진다.
+ */
+export function dyeRgba(rgba: Uint8Array, r: number, g: number, b: number, base: number, pal: readonly RGB[]): Uint8Array {
+  const { p4 } = screenColors(pal);
+  const color = [b, r, g];
+  const div = (p4[base * 3]! + p4[base * 3 + 1]! + p4[base * 3 + 2]!) << 4 || 1;
+  return mapColors(rgba, pal, (_, sum, k) => Math.min(15, Math.floor((sum * color[k]!) / div + 0.5)));
+}
+
 /** 회색 `0x432e2a`: 세 성분을 모두 합 / 3(버림)으로. */
 export const greyRgba = (rgba: Uint8Array, pal: readonly RGB[]): Uint8Array => mapColors(rgba, pal, (_, sum) => Math.trunc(sum / 3));
 

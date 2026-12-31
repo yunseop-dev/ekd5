@@ -7,7 +7,6 @@ import { DialogFocus, type FocusControl } from './dialogFocus.js';
 import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, TilingSprite, type FederatedPointerEvent, type FederatedWheelEvent, type Texture } from 'pixi.js';
 import { SCREEN_WHITE } from '../../data/gfx.js';
 import { INITIAL_SORT, type SortedColumn, sortByColumn } from '../../town/listSort.js';
-import { quantityEditValue } from '../../town/shop.js';
 import type { SeMode } from '../seChannel.js';
 
 export const DLU_X = 1.5;
@@ -146,6 +145,11 @@ function pushDialog(root: Container, keys: DialogKeyHandlers): OpenDialog {
   return dialog;
 }
 
+/** 키를 듣지 않는 것(말풍선)이 떠 있는 동안 밑의 창도 키를 받지 않게 한다. */
+export function blockDialogKeys(root: Container): void {
+  pushDialog(root, {});
+}
+
 /** 창이 내는 소리(SE 번호)와 마지막 커서 자리(화면 640×480). 렌더러가 넣는다. */
 let dialogSound: (se: number, mode: SeMode) => void = () => undefined;
 export function setDialogSound(fn: (se: number, mode: SeMode) => void): void {
@@ -207,22 +211,8 @@ export function makeInfoWindow(stage: Container, wDlu: number, hDlu: number, clo
   playDialogSound(0);
   const frame = win.body.parent!;
   frame.eventMode = 'static';
-  let grab: { x: number; y: number } | null = null;
-  frame.on('pointerdown', (e: FederatedPointerEvent) => {
-    if (e.button !== 0) return;
-    const p = win.root.toLocal(e.global);
-    grab = { x: p.x - frame.x, y: p.y - frame.y };
-  });
-  frame.on('globalpointermove', (e: FederatedPointerEvent) => {
-    if (!grab) return;
-    const p = win.root.toLocal(e.global);
-    frame.position.set(Math.round(p.x - grab.x), Math.round(p.y - grab.y));
-  });
-  const drop = (): void => {
-    grab = null;
-  };
-  frame.on('pointerup', drop);
-  frame.on('pointerupoutside', drop);
+  // 끄는 동안 커서는 네 방향 화살표(IDC_SIZEALL 0x7F86, `0x4709b8`)이고 떼면 되돌아온다.
+  dragFrame(frame, frame, (p) => p, true);
   // rightclick 은 누름과 뗌이 모두 이 창 안일 때만 온다 — 누르는 순간 창을 여는 전투 목록의 그 뗌에는 닫히지 않는다.
   win.root.eventMode = 'static';
   const cancel = (): void => {
@@ -281,6 +271,35 @@ export function pressScrollBar(y: number, h: number, total: number, visible: num
   return null;
 }
 
+/** 끌기로 옮긴 창 틀 자리: 제목 막대가 화면 밖으로 다 나가 다시 잡을 수 없게 되지 않도록 묶는다. */
+export function clampDraggedFrame(p: { x: number; y: number }, frameW: number, screenW = 640, screenH = 480): { x: number; y: number } {
+  const keep = 40;
+  return { x: Math.max(keep - frameW, Math.min(screenW - keep, p.x)), y: Math.max(0, Math.min(screenH - TITLE_H - 3, p.y)) };
+}
+
+/** handle 을 왼쪽 단추로 끌면 frame 이 따라온다. 목록·콤보·단추는 틀의 자식이라 함께 움직이고 판정도 따라간다. */
+function dragFrame(handle: Container, frame: Container, clamp: (p: { x: number; y: number }) => { x: number; y: number }, moveCursor: boolean): void {
+  let grab: { x: number; y: number } | null = null;
+  handle.on('pointerdown', (e: FederatedPointerEvent) => {
+    if (e.button !== 0) return;
+    const p = frame.parent!.toLocal(e.global);
+    grab = { x: p.x - frame.x, y: p.y - frame.y };
+    if (moveCursor) handle.cursor = 'move';
+  });
+  handle.on('globalpointermove', (e: FederatedPointerEvent) => {
+    if (!grab) return;
+    const p = frame.parent!.toLocal(e.global);
+    const at = clamp({ x: Math.round(p.x - grab.x), y: Math.round(p.y - grab.y) });
+    frame.position.set(at.x, at.y);
+  });
+  const drop = (): void => {
+    if (grab && moveCursor) handle.cursor = 'default';
+    grab = null;
+  };
+  handle.on('pointerup', drop);
+  handle.on('pointerupoutside', drop);
+}
+
 export interface Win {
   root: Container;
   body: Container;
@@ -329,16 +348,30 @@ export function titleBar(g: Graphics, x: number, y: number, w: number, h: number
   }
 }
 
+/**
+ * 창 가운데 자리(클라이언트 px). `0x464386` 이 창을 게임 창(제목·메뉴 막대 포함) 가운데에 놓아, 메뉴 아래를 원점으로 하면 가로는 클라이언트의 반,
+ * 세로는 201 이다 [확인: 코드 계산값과 영상의 출진·구입·장비 창 자리가 같다]. 전투는 클라이언트 폭이 624 라 312.
+ */
+let windowCenter = { x: 320, y: 201 };
+export function setWindowClientWidth(clientW: number): void {
+  if (windowCenter.x !== clientW / 2) windowCenter = { x: clientW / 2, y: 201 };
+}
+
+/** 높이 hDlu 인 창을 게임 창 가운데에 놓았을 때의 위 끝. */
+export const centeredTop = (hDlu: number): number => Math.max(0, Math.round(windowCenter.y - (dy(hDlu) + TITLE_H + 6) / 2));
+
 export interface WindowOptions {
-  /** 바깥 덮개(뒤 클릭 막기)의 어둡기. 기본 0.25. */
+  /** 바깥 덮개(뒤 클릭 막기)의 어둡기. 원작 모달 창은 뒤를 어둡게 하지 않는다. 기본 0. */
   veilAlpha?: number;
   /** 창 왼쪽 위(px). 없으면 가운데. */
   x?: number;
   y?: number;
   /** 바탕 무늬를 쓸지(기본 true). */
   pattern?: boolean;
-  /** 제목 막대 오른쪽 닫기(×) 단추. */
+  /** 제목 막대 오른쪽 닫기(×) 단추. 템플릿에 WS_SYSMENU 가 있는 창만 준다. */
   onClose?: () => void;
+  /** 닫기 단추를 회색으로 끈다. */
+  closeDisabled?: boolean;
   /** 제목 막대 없는 창(167·285). */
   noTitle?: boolean;
   /** Enter·Space 로 눌리는 단추(대화상자의 첫 탭 정지 단추). */
@@ -347,19 +380,19 @@ export interface WindowOptions {
   escape?: () => void;
 }
 
-/** 모달 창: 화면을 살짝 어둡게 덮고 가운데에 제목 막대 + 무늬 본문(DLU 크기)을 그린다. */
+/** 모달 창: 뒤의 누름을 막고 가운데(windowCenter)에 제목 막대 + 무늬 본문(DLU 크기)을 그린다. 제목 막대를 끌면 움직인다(WS_CAPTION 기본 동작). */
 export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: number, screenW = 640, screenH = 480, opts: WindowOptions = {}): Win {
   const w = dx(wDlu);
   const h = dy(hDlu);
   const root = new Container();
-  const veil = new Graphics().rect(0, 0, screenW, screenH).fill({ color: 0x000000, alpha: opts.veilAlpha ?? 0.25 });
+  const veil = new Graphics().rect(0, 0, screenW, screenH).fill({ color: 0x000000, alpha: opts.veilAlpha ?? 0 });
   veil.eventMode = 'static'; // 뒤(마을 화면) 클릭을 막는다
   root.addChild(veil);
   const frameW = w + 6;
   const titleH = opts.noTitle ? 0 : TITLE_H;
   const frameH = h + titleH + 6;
-  const fx = opts.x ?? Math.max(0, Math.round((screenW - frameW) / 2));
-  const fy = opts.y ?? Math.max(0, Math.round((screenH - frameH) / 2));
+  const fx = opts.x ?? Math.max(0, Math.round(windowCenter.x - frameW / 2));
+  const fy = opts.y ?? Math.max(0, Math.round(windowCenter.y - frameH / 2));
   const frame = new Container();
   frame.position.set(fx, fy);
   const g = raised(new Graphics(), 0, 0, frameW, frameH);
@@ -367,20 +400,33 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
   frame.addChild(g);
   if (opts.pattern !== false) patternFill(frame, 3, 3 + titleH, w, h);
   if (title) frame.addChild(label(title, 6, 4, { color: C.titleText, bold: true }));
-  if (opts.onClose) {
+  if (!opts.noTitle) {
+    const grip = new Container();
+    grip.label = 'title-bar';
+    grip.eventMode = 'static';
+    grip.hitArea = new Rectangle(3, 3, frameW - 6, TITLE_H - 1);
+    dragFrame(grip, frame, (p) => clampDraggedFrame(p, frameW, screenW, screenH), false);
+    frame.addChild(grip);
+  }
+  if (opts.onClose || opts.closeDisabled) {
     const onClose = opts.onClose;
     const cb = new Container();
+    cb.label = 'close-box';
     const cg = raised(new Graphics(), 0, 0, 16, 14);
-    cg.moveTo(4, 3).lineTo(11, 10).stroke({ color: C.dark, width: 1.5 });
-    cg.moveTo(11, 3).lineTo(4, 10).stroke({ color: C.dark, width: 1.5 });
+    const cross = (o: number, color: number): void => {
+      cg.moveTo(4 + o, 3 + o).lineTo(11 + o, 10 + o).stroke({ color, width: 1.5 });
+      cg.moveTo(11 + o, 3 + o).lineTo(4 + o, 10 + o).stroke({ color, width: 1.5 });
+    };
+    if (opts.closeDisabled) cross(1, C.light);
+    cross(0, opts.closeDisabled ? C.shadow : C.dark);
     cb.addChild(cg);
     cb.position.set(frameW - 3 - 18, 5);
     cb.eventMode = 'static';
-    cb.cursor = 'pointer';
+    cb.cursor = opts.closeDisabled ? 'default' : 'pointer';
     cb.hitArea = new Rectangle(0, 0, 16, 14);
     cb.on('pointertap', (e: FederatedPointerEvent) => {
       e.stopPropagation();
-      onClose();
+      if (e.button !== 2 && !opts.closeDisabled) onClose?.();
     });
     frame.addChild(cb);
   }
@@ -484,13 +530,88 @@ export function button(parent: Container, x: number, y: number, w: number, h: nu
   };
 }
 
-/** 진행 막대(원작 장수 정보의 SS_SUNKEN 막대 1376~1386). ratio 0~1. */
-export function bar(parent: Container, x: number, y: number, w: number, h: number, ratio: number, color: number): Graphics {
+/**
+ * 막대 그리기 `0x46342f` 의 양식. 채운 부분 = MARK.E5 8×8 무늬(바이트 오프셋), 빈 부분 = 무늬가 있으면 그것, 없으면 단추 면 색(C0C0C0).
+ * 글자색은 채운 부분 위와 빈 부분 위가 다르다. 2·4 = 독·금책일 때의 HP·MP.
+ */
+export const GAUGE_STYLES = {
+  1: { fill: 0x80, on: 0x0000ff, off: 0x000000 },
+  2: { fill: 0x140, on: 0x0000ff, off: 0x000000 },
+  3: { fill: 0x40, on: 0x0000ff, off: 0x000000 },
+  4: { fill: 0x140, on: 0x0000ff, off: 0x000000 },
+  5: { fill: 0x140, on: 0x0000ff, off: 0x000000 },
+  6: { fill: 0xc0, on: 0xffff00, off: 0x000000 },
+  7: { fill: 0xc0, on: 0xffff00, off: 0xffff00, rest: 0x00 },
+  8: { fill: 0xc0, on: 0xffff00, off: 0x800000, rest: 0x100 },
+  9: { fill: 0x40, on: 0x0000ff, off: 0xffff00, rest: 0x00 },
+} as const satisfies Record<number, { fill: number; on: number; off: number; rest?: number }>;
+export type GaugeStyle = keyof typeof GAUGE_STYLES;
+
+let gaugeTile: (off: number) => Texture | null = () => null;
+/** 막대 무늬(MARK.E5 8×8 타일). 렌더러가 원본 파일을 읽은 뒤 넣는다. */
+export function setGaugeTile(f: (off: number) => Texture | null): void {
+  gaugeTile = f;
+}
+
+/** 막대를 채울 폭: 안쪽 폭 × 값 ÷ 최대, 버림(`0x46342f`). */
+export function gaugeWidth(inner: number, value: number, max: number): number {
+  return max <= 0 ? 0 : Math.max(0, Math.min(inner, Math.floor((inner * value) / max)));
+}
+/** 막대 안 글자(`%3d/%3d ` · 최대가 없으면 `%3d `). Exp 가 다 찼으면(값 0xFF) 「MAX 」. */
+export function gaugeText(value: number, max?: number): string {
+  const p = (n: number): string => String(n).padStart(3, ' ');
+  return max === undefined ? `${p(value)} ` : `${p(value)}/${p(max)} `;
+}
+export const expGauge = (exp: number): GaugeOptions => (exp >= 0xff ? { style: 5, value: 1, max: 1, text: 'MAX ' } : { style: 5, value: exp, max: 100, text: gaugeText(exp, 100) });
+
+export interface GaugeOptions {
+  style: GaugeStyle;
+  value: number;
+  max: number;
+  /** 막대 안에 오른쪽 맞춤으로 쓰는 글자(끝의 공백까지). */
+  text?: string;
+}
+
+/** 진행 막대(원작 장수 정보의 SS_SUNKEN 막대 1376~1386). ratio 0~1. gauge 를 주면 원작 무늬와 글자색으로 그린다(ratio·color 는 무늬가 없을 때의 대용). */
+export function bar(parent: Container, x: number, y: number, w: number, h: number, ratio: number, color: number, gauge?: GaugeOptions): Graphics {
   const g = new Graphics();
-  sunken(g, x, y, w, h, C.window);
-  const fill = Math.max(0, Math.min(1, ratio));
-  if (fill > 0) g.rect(x + 1, y + 1, Math.max(1, Math.round((w - 2) * fill)), h - 2).fill(color);
+  if (!gauge) {
+    sunken(g, x, y, w, h, C.window);
+    const fill = Math.max(0, Math.min(1, ratio));
+    if (fill > 0) g.rect(x + 1, y + 1, Math.max(1, Math.round((w - 2) * fill)), h - 2).fill(color);
+    parent.addChild(g);
+    return g;
+  }
+  sunken(g, x, y, w, h, C.face);
   parent.addChild(g);
+  const st: { fill: number; on: number; off: number; rest?: number } = GAUGE_STYLES[gauge.style];
+  const inner = w - 2;
+  const fw = gaugeWidth(inner, gauge.value, gauge.max);
+  const paint = (x0: number, pw: number, off: number | undefined, fallback: number | null): void => {
+    if (pw <= 0) return;
+    const tex = off === undefined ? null : gaugeTile(off);
+    if (tex) {
+      const t = new TilingSprite({ texture: tex, width: pw, height: h - 2 });
+      t.position.set(x0, y + 1);
+      t.tilePosition.set(x + 1 - x0, 0);
+      parent.addChild(t);
+    } else if (fallback !== null) g.rect(x0, y + 1, pw, h - 2).fill(fallback);
+  };
+  paint(x + 1, fw, st.fill, color);
+  paint(x + 1 + fw, inner - fw, st.rest, null);
+  if (gauge.text) {
+    const text = gauge.text.trimEnd();
+    const right = inner - (gauge.text.length - text.length) * 6;
+    const half = (x0: number, pw: number, c: number): void => {
+      if (pw <= 0) return;
+      const t = label(text, x + 1, y + Math.round((h - 13) / 2), { align: 'right', w: right, color: c });
+      const m = new Graphics().rect(x0, y + 1, pw, h - 2).fill(0xffffff);
+      t.mask = m;
+      parent.addChild(t, m);
+    };
+    half(x + 1, fw, st.on);
+    half(x + 1 + fw, inner - fw, st.off);
+  }
   return g;
 }
 
@@ -541,7 +662,10 @@ export interface ListView<T> {
   view: Container;
   /** 키보드 초점 컨트롤: 위·아래·PageUp·PageDown·Home·End 로 고른 줄을 옮긴다(리스트 뷰 기본 동작, 미리보기는 `0x466cb2` 가 따라온다). */
   focus(id: string, group?: number): FocusControl;
-  setRows(rows: ListRow<T>[]): void;
+  /** keepOrder = 넘긴 차례 그대로 둔다(기본은 머리로 정렬한 차례로 다시 놓는다). */
+  setRows(rows: ListRow<T>[], keepOrder?: boolean): void;
+  /** 지금 보이는 차례의 줄들. */
+  rows(): T[];
   selected(): T | null;
   selectedIndex(): number;
   select(index: number): void;
@@ -856,9 +980,10 @@ export function listView<T>(
   return {
     view,
     focus: (id, group) => ({ id, view, w, h, group, key: listKey, mark: () => null, blur: () => cursorY === null && setSel(-1) }),
-    setRows(next: ListRow<T>[]) {
+    rows: () => rows.map((r) => r.data),
+    setRows(next: ListRow<T>[], keepOrder = false) {
       const had = sel >= 0;
-      rows = inOrder(next);
+      rows = keepOrder ? next : inOrder(next);
       top = Math.max(0, Math.min(top, rows.length - visible));
       sel = cursorY !== null ? rowUnder() : Math.min(sel, rows.length - 1);
       render();
@@ -902,6 +1027,16 @@ export function textWidth(s: string): number {
   let w = 0;
   for (const ch of s) w += ch.charCodeAt(0) > 0x7f ? 12 : 6;
   return w;
+}
+
+/**
+ * 한 줄 높이의 정적 칸(SS_LEFT)에 보이는 글: 칸보다 길면 넘치는 낱말이 다음 줄로 밀려 보이지 않는다. 의천검의 「공격 방어 보조 +15%」(114px)가
+ * 108px 칸에서 「공격 방어 보조」로 보이는 까닭이다(영상 725s·2409s).
+ */
+export function staticLine(text: string, widthPx: number): string {
+  let s = text;
+  while (textWidth(s) > widthPx && s.includes(' ')) s = s.slice(0, s.lastIndexOf(' '));
+  return s;
 }
 
 /** 글자 폭(굴림체 근사)으로 줄바꿈 — 원작 정적 칸(SS_LEFT)처럼 단어 중간에서도 끊는다. */
@@ -991,10 +1126,9 @@ export function tabs(parent: Container, x: number, y: number, w: number, h: numb
       hc.eventMode = 'static';
       hc.cursor = 'pointer';
       hc.hitArea = new Rectangle(0, 0, ww, hh);
-      hc.on('pointertap', (e: FederatedPointerEvent) => {
-        e.stopPropagation();
-        if (e.button === 2) return;
-        go(i);
+      // 탭은 누르는 순간 바뀐다(표준 SysTabControl32).
+      hc.on('pointerdown', (e: FederatedPointerEvent) => {
+        if (e.button !== 2) go(i);
       });
       heads.addChild(hc);
       tx += tw;
@@ -1038,7 +1172,12 @@ export function comboFocus(
     h: o.h,
     group,
     enabled: o.enabled,
-    blur: o.close,
+    // 초점을 잃으면(바깥을 누르거나 Tab) 고르지 않고 접힌다(CBN_SELENDCANCEL).
+    blur: () => {
+      if (!o.isOpen()) return;
+      o.close();
+      o.cancelled?.();
+    },
     key: (key) => {
       if (o.isOpen() && (key === 'Enter' || key === 'Escape')) {
         o.close();
@@ -1062,6 +1201,87 @@ export function comboFocus(
  */
 export const PERSON_COMBO_SE = { open: 0, choose: 0, cancel: 1 } as const;
 
+export const DROP_ROW_H = 16;
+/**
+ * 콤보의 펼친 목록. 커서가 올라간 줄이 강조되고, 줄 위에서 떼면 고른다(콤보를 누른 채 끌어다 놓아도 된다). 펼친 동안 마우스는 목록이 잡고 있어
+ * 다른 컨트롤은 올림도 누름도 받지 않고, 목록 밖을 누르면 접히기만 한다.
+ * drawRow(줄 그릴 곳, 번호, 강조). 돌려주는 값 = 접기.
+ */
+export function openDropList(o: {
+  overlayHost: Container;
+  anchor: Container;
+  anchorH: number;
+  w: number;
+  count: number;
+  current: number;
+  drawRow(rc: Container, i: number, on: boolean): void;
+  pick(i: number): void;
+  /** 목록 밖을 눌렀다. onAnchor = 콤보 자신을 다시 눌렀다. */
+  outside(onAnchor: boolean): void;
+}): () => void {
+  const capture = new Container();
+  capture.label = 'drop-capture';
+  capture.eventMode = 'static';
+  capture.hitArea = new Rectangle(-2000, -2000, 5000, 5000);
+  capture.on('pointerdown', (e: FederatedPointerEvent) => {
+    e.stopPropagation();
+    const at = o.anchor.toLocal(e.global);
+    o.outside(at.x >= 0 && at.y >= 0 && at.x < o.w && at.y < o.anchorH);
+  });
+  const p = new Container();
+  p.label = 'drop-list';
+  const pos = o.overlayHost.toLocal(o.anchor.toGlobal({ x: 0, y: o.anchorH }));
+  p.position.set(pos.x, pos.y);
+  const n = Math.min(o.count, 14);
+  p.addChild(new Graphics().rect(0, 0, o.w, n * DROP_ROW_H + 2).fill(C.window).stroke({ color: C.dark, width: 1, alignment: 0 }));
+  let start = Math.max(0, Math.min(o.current - Math.floor(n / 2), o.count - n));
+  let hot = o.current;
+  let painted: (() => void)[] = [];
+  const drawRows = (): void => {
+    for (const c of p.children.slice(1)) c.destroy({ children: true });
+    painted = [];
+    for (let i = start; i < start + n; i++) {
+      const rc = new Container();
+      rc.label = `drop-row-${i}`;
+      rc.position.set(1, 1 + (i - start) * DROP_ROW_H);
+      const paint = (): void => {
+        for (const c of rc.removeChildren()) c.destroy({ children: true });
+        o.drawRow(rc, i, i === hot);
+      };
+      paint();
+      painted.push(paint);
+      rc.eventMode = 'static';
+      rc.cursor = 'pointer';
+      rc.hitArea = new Rectangle(0, 0, o.w - 2, DROP_ROW_H);
+      const track = (): void => {
+        if (hot === i) return;
+        const old = hot;
+        hot = i;
+        painted[old - start]?.();
+        paint();
+      };
+      rc.on('pointerover', track);
+      rc.on('pointermove', track);
+      rc.on('pointerup', (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        if (e.button !== 2) o.pick(i);
+      });
+      p.addChild(rc);
+    }
+  };
+  drawRows();
+  p.eventMode = 'static';
+  p.on('wheel', (e: FederatedWheelEvent) => {
+    e.stopPropagation();
+    start = Math.max(0, Math.min(o.count - n, start + (e.deltaY > 0 ? 2 : -2)));
+    drawRows();
+  });
+  o.overlayHost.addChild(capture, p);
+  return () => {
+    for (const c of [capture, p]) if (!c.destroyed) c.destroy({ children: true });
+  };
+}
+
 /** sound = 구입·장비 창의 장수 콤보처럼 소리를 내는 콤보(환경설정의 콤보는 소리가 없다). */
 export function combo(parent: Container, overlayHost: Container, x: number, y: number, w: number, items: string[], index: number, onChange: (i: number) => void, sound = false): Combo {
   const view = new Container();
@@ -1077,10 +1297,13 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
   view.cursor = 'pointer';
   view.hitArea = new Rectangle(0, 0, w, H);
   let cur = index;
-  let popup: Container | null = null;
+  let popup: (() => void) | null = null;
   const close = (): void => {
-    popup?.destroy({ children: true });
+    popup?.();
     popup = null;
+  };
+  const cancelled = (): void => {
+    if (sound) playDialogSound(PERSON_COMBO_SE.cancel);
   };
   const choose = (i: number): void => {
     if (sound) playDialogSound(PERSON_COMBO_SE.choose);
@@ -1088,151 +1311,42 @@ export function combo(parent: Container, overlayHost: Container, x: number, y: n
     t.text = items[cur] ?? '';
     onChange(cur);
   };
-  view.on('pointertap', (e: FederatedPointerEvent) => {
-    e.stopPropagation();
+  // 콤보는 누르는 순간 펼쳐진다(표준 COMBOBOX).
+  view.on('pointerdown', (e: FederatedPointerEvent) => {
     if (e.button === 2) return;
     if (popup) {
       close();
       return;
     }
     if (sound) playDialogSound(PERSON_COMBO_SE.open);
-    const p = new Container();
-    const pos = overlayHost.toLocal(view.toGlobal({ x: 0, y: H }));
-    p.position.set(pos.x, pos.y);
-    const rowH = 16;
-    const n = Math.min(items.length, 14);
-    const pg = new Graphics().rect(0, 0, w, n * rowH + 2).fill(C.window).stroke({ color: C.dark, width: 1, alignment: 0 });
-    p.addChild(pg);
-    let start = Math.max(0, Math.min(cur - Math.floor(n / 2), items.length - n));
-    const drawRows = (): void => {
-      for (const c of p.children.slice(1)) c.destroy({ children: true });
-      for (let i = start; i < start + n; i++) {
-        const rc = new Container();
-        rc.position.set(1, 1 + (i - start) * rowH);
-        if (i === cur) rc.addChild(new Graphics().rect(0, 0, w - 2, rowH).fill(C.select));
-        rc.addChild(label(items[i] ?? '', 3, 1, { color: i === cur ? C.selectText : C.text }));
-        rc.eventMode = 'static';
-        rc.cursor = 'pointer';
-        rc.hitArea = new Rectangle(0, 0, w - 2, rowH);
-        const idx = i;
-        rc.on('pointertap', (ev: FederatedPointerEvent) => {
-          ev.stopPropagation();
-          if (ev.button === 2) return;
-          close();
-          if (idx !== cur) choose(idx);
-        });
-        p.addChild(rc);
-      }
-    };
-    drawRows();
-    p.eventMode = 'static';
-    p.on('wheel', (ev: FederatedWheelEvent) => {
-      ev.stopPropagation();
-      start = Math.max(0, Math.min(items.length - n, start + (ev.deltaY > 0 ? 2 : -2)));
-      drawRows();
+    popup = openDropList({
+      overlayHost,
+      anchor: view,
+      anchorH: H,
+      w,
+      count: items.length,
+      current: cur,
+      drawRow: (rc, i, on) => {
+        if (on) rc.addChild(new Graphics().rect(0, 0, w - 2, DROP_ROW_H).fill(C.select));
+        rc.addChild(label(items[i] ?? '', 3, 1, { color: on ? C.selectText : C.text }));
+      },
+      pick: (i) => {
+        close();
+        if (i !== cur) choose(i);
+      },
+      outside: (onAnchor) => {
+        close();
+        if (!onAnchor) cancelled();
+      },
     });
-    overlayHost.addChild(p);
-    popup = p;
   });
   parent.addChild(view);
   return {
     view,
-    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, cancelled: () => sound && playDialogSound(PERSON_COMBO_SE.cancel) }),
+    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, cancelled }),
     setIndex(i: number) {
       cur = i;
       t.text = items[cur] ?? '';
     },
   };
-}
-
-// ---- 확인·수량 입력 상자 ----
-
-/** "구입해도 좋습니까?" 같은 예/아니오 상자(원작 MessageBox). true = 예. */
-export function confirmBox(stage: Container, title: string, message: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const lines = message.split('\n');
-    const wPx = Math.max(200, ...lines.map((l) => textWidth(l) + 70));
-    // Enter = 「예」, Esc = 「아니오」(대화상자 340: 첫 탭 정지·기본 단추 6, IDCANCEL → 결과 2 ≠ 6).
-    const win = makeWindow(stage, title, wPx / DLU_X, (lines.length * 16 + 56) / DLU_Y, 640, 480, { enter: () => done(true), escape: () => done(false) });
-    win.root.children[0]!.alpha = 0; // 바깥 덮개는 투명(이미 한 겹 덮여 있다)
-    const icon = new Graphics().circle(22, 20, 12).fill(0x0000ff);
-    win.body.addChild(icon, label('?', 22, 12, { color: 0xffffff, bold: true, align: 'center', w: 0, size: 14 }));
-    lines.forEach((l, i) => win.body.addChild(label(l, 46, 12 + i * 16)));
-    const by = win.h - 30;
-    const done = (v: boolean): void => {
-      win.destroy();
-      resolve(v);
-    };
-    const accepts = openGuard();
-    const yes = button(win.body, Math.round(win.w / 2) - 80, by, 72, 22, '예', () => done(true), accepts);
-    const no = button(win.body, Math.round(win.w / 2) + 8, by, 72, 22, '아니오', () => done(false), accepts);
-    win.setFocus(() => [yes.focus('yes', 1), no.focus('no', 1)]);
-  });
-}
-
-/** 알림(확인 단추 하나). */
-export function alertBox(stage: Container, title: string, message: string): Promise<void> {
-  return new Promise((resolve) => {
-    const wPx = Math.max(180, textWidth(message) + 60);
-    const done = (): void => {
-      win.destroy();
-      resolve();
-    };
-    const win = makeWindow(stage, title, wPx / DLU_X, 70 / DLU_Y, 640, 480, { enter: done, escape: done });
-    win.root.children[0]!.alpha = 0;
-    win.body.addChild(label(message, 20, 12));
-    button(win.body, Math.round(win.w / 2) - 36, win.h - 30, 72, 22, '확인', done, openGuard());
-  });
-}
-
-/**
- * 수치 입력(대화상자 320 「수치 입력」: "구입수 ( %d - %d ):" + 편집칸(ES_NUMBER — 숫자 키·Backspace) + 위아래 단추 + OK/취소) [확인: 리소스].
- * 취소면 null.
- */
-export function quantityBox(stage: Container, prompt: string, min: number, max: number): Promise<number | null> {
-  return new Promise((resolve) => {
-    const win = makeWindow(stage, '수치 입력', 131, 53);
-    win.root.children[0]!.alpha = 0;
-    let v = min;
-    let text = String(min);
-    win.body.addChild(label(prompt, dx(7), dy(11)));
-    const box = new Graphics();
-    sunken(box, dx(81), dy(7), dx(29), dy(16), C.window);
-    const vt = label(text, dx(81) + 4, dy(7) + 5, { align: 'right', w: dx(29) - 8 });
-    win.body.addChild(box, vt);
-    let okBtn: Button | null = null;
-    const show = (n: number): void => {
-      v = n;
-      text = n > 0 ? String(n) : '';
-      vt.text = text;
-      okBtn?.setEnabled(n > 0);
-    };
-    const set = (n: number): void => show(Math.max(min, Math.min(max, n)));
-    // 숫자 입력(편집칸 1437 = ES_NUMBER): 원작 EN_CHANGE 처리(`0x47027e`)와 같이 고친다 — 0·빈 칸이면 확인 단추를 끈다.
-    const typeText = (next: string): void => show(quantityEditValue(next === '' ? 0 : Number(next), max));
-    button(win.body, dx(111), dy(7), dx(12), dy(8), '▲', () => set(v + 1), undefined, true);
-    button(win.body, dx(111), dy(15), dx(12), dy(8), '▼', () => set(v - 1), undefined, true);
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'ArrowUp') set(v + 1);
-      else if (e.key === 'ArrowDown') set(v - 1);
-      else if (/^[0-9]$/.test(e.key)) {
-        if (text.length < 9) typeText(text + e.key);
-      } else if (e.key === 'Backspace') typeText(text.slice(0, -1));
-      else if (e.key === 'Enter') {
-        if (v > 0) done(v);
-      } else if (e.key === 'Escape') done(null);
-      else return;
-      e.preventDefault();
-    };
-    const hasWindow = typeof window !== 'undefined';
-    if (hasWindow) window.addEventListener('keydown', onKey);
-    const done = (r: number | null): void => {
-      if (hasWindow) window.removeEventListener('keydown', onKey);
-      win.destroy();
-      resolve(r);
-    };
-    const accepts = openGuard();
-    okBtn = button(win.body, dx(12), dy(31), dx(50), dy(14), 'OK', () => done(v), accepts);
-    button(win.body, dx(71), dy(31), dx(50), dy(14), '취소', () => done(null), accepts);
-  });
 }

@@ -8,7 +8,7 @@ import { itemInfoData, openItemInfo } from '../itemInfo.js';
 import type { TownScreenHost } from './host.js';
 import { diffText, equipEffectLines } from './personPanel.js';
 import { type NameClassItem, nameClassCombo } from './shopWidgets.js';
-import { type Button, type Combo, C, button, dx, dy, label, sunken } from './winKit.js';
+import { type Button, type Combo, C, bar, button, dx, dy, expGauge, label, staticLine, sunken } from './winKit.js';
 
 /** 능력치 줄(라벨 1459~1466 y, 값 칸 1173…/차이 칸 1016… y). 라벨은 칸보다 2 DLU 아래(공격력부터) [확인: 327]. */
 const STAT_ROWS: { labelY: number; boxY: number }[] = [
@@ -21,9 +21,6 @@ const STAT_ROWS: { labelY: number; boxY: number }[] = [
   { labelY: 176, boxY: 174 },
   { labelY: 190, boxY: 188 },
 ];
-
-/** Exp 막대 색: 보라(영상 12s·1630s 「10/100」「24/100」 막대 칠) [추정: 압축 영상 색 표본 C892D2~D9C0FF 중 진한 쪽]. */
-export const SHOP_EXP_BAR = 0xc070f0;
 
 export interface ShopPersonPanelOpts {
   roster: NameClassItem[];
@@ -114,23 +111,15 @@ export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay
     if (kind === 'weapon' || kind === 'armor') {
       c.addChild(label('Lv', dx(341), dy(gy + 18), { color: fg }), label(String(slot.level), dx(355), dy(gy + 18), { align: 'right', w: dx(8), color: fg }));
       c.addChild(label('Exp', dx(341), dy(gy + 28), { color: fg }));
-      // Exp 막대(1422/1423 SS_SUNKEN 31×9): 바탕은 창 무늬 그대로, 연보라 칠 + 가운데 「n/100」. 꺼지면 빈 칸 [확인: 영상 12s·20s·1630s].
-      const bx = dx(355);
-      const by = dy(gy + 27);
-      const bw = dx(31);
-      const bh = dy(9);
-      const bg = new Graphics();
-      sunken(bg, bx, by, bw, bh);
-      c.addChild(bg);
+      // Exp 막대(1422/1423 SS_SUNKEN 31×9): 장비 창과 같은 양식 5(`0x46b417`). 꺼지면 빈 칸 [확인: 영상 20s].
+      const [bx, by, bw, bh] = [dx(355), dy(gy + 27), dx(31), dy(9)];
       if (on) {
-        const full = slot.exp >= 0xff;
-        const ratio = full ? 1 : Math.max(0, Math.min(1, slot.exp / 100));
-        if (ratio > 0) bg.rect(bx + 1, by + 1, Math.max(1, Math.round((bw - 2) * ratio)), bh - 2).fill(SHOP_EXP_BAR);
-        c.addChild(label(full ? 'MAX' : `${slot.exp}/100`, bx, by + 1, { align: 'center', w: bw, size: 11 }));
-      }
+        const e = expGauge(slot.exp);
+        bar(c, bx, by, bw, bh, e.value / e.max, 0xf070d0, e);
+      } else c.addChild(sunken(new Graphics(), bx, by, bw, bh));
     }
     const lines = equipEffectLines(item, slot.level);
-    lines.forEach((t, k) => c.addChild(label(t, dx(317), dy(gy + (i < 2 ? 42 : 40) + k * 10), { color: fg })));
+    lines.forEach((t, k) => c.addChild(label(staticLine(t, dx(72)), dx(317), dy(gy + (i < 2 ? 42 : 40) + k * 10), { color: fg })));
     if (!on) return;
     // 오른쪽 단추 = 낀 아이템의 정보(장비 창과 같은 `0x46c88b`). 왼쪽 단추는 아무 일도 없고, 도구상 탭에서는 칸이 꺼져 받지 않는다(`0x46bb6b`).
     const hit = new Container();
@@ -145,7 +134,7 @@ export function shopPersonPanel(host: TownScreenHost, parent: Container, overlay
     c.addChild(hit);
   });
 
-  // 뒤로/다음(1027/1028): 첫 장수면 뒤로, 마지막 장수면 다음이 꺼진다 [확인: 영상 12s 조조일 때 뒤로 회색; 마지막 쪽은 미확인].
+  // 뒤로/다음(1027/1028): 첫 장수면 뒤로, 마지막 장수면 다음이 꺼진다 [확인: 영상 12s 조조일 때 뒤로 회색, `0x46bb60`].
   const n = o.roster.length;
   const back = button(c, dx(250), dy(209), dx(40), dy(14), '뒤로', () => o.onPerson(o.index - 1));
   const next = button(c, dx(290), dy(209), dx(40), dy(14), '다음', () => o.onPerson(o.index + 1));

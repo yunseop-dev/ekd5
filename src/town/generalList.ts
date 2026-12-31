@@ -5,7 +5,7 @@ import type { BattleSession } from '../battle/session.js';
 import { Ailment, UnitStatus, isAllySide } from '../battle/types.js';
 import type { GameState } from '../vm/state.js';
 import { type SortedColumn, sortByColumn } from './listSort.js';
-import { CLASS_NAMES, personSheet, rosterIds } from './personSheet.js';
+import { CLASS_NAMES, classUpReady, personSheet, rosterIds } from './personSheet.js';
 import { sortieClassKey } from './sortieModel.js';
 
 /** 열 11개. 너비 = 표본 글자 폭 + 여백(`0x47bfa7`: 「최대장수명」+12, 「부대속성」+12, 「Lv」+12, 「MAX」+10, 「999/999」+10, 두 글자 제목+12). */
@@ -98,7 +98,7 @@ export function generalCells(r: GeneralRow): string[] {
 /** 칸 글자색(`0x47c9c7`~`0x47ce60`): 인수를 쓸 수 있는 병과·독 걸린 HP·금책 MP·내려간 능력 = 짙은 빨강, 올라간 능력 = 파랑. */
 export function generalColors(r: GeneralRow): (number | undefined)[] {
   const red = 0x800000;
-  const canUp = r.id < 0xae && r.classId <= 0x26 && r.classId % 3 < 2 && r.level >= ((r.classId % 3) + 1) * 15;
+  const canUp = r.id < 0xae && classUpReady(r.classId, r.level);
   const stat = (r.buffs ?? [3, 3, 3, 3, 3]).map((b) => (b <= 2 ? red : b >= 4 ? 0x0000ff : undefined));
   return [undefined, canUp ? red : undefined, undefined, undefined, r.poisoned ? red : undefined, r.sealed ? red : undefined, ...stat];
 }

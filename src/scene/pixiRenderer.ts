@@ -144,7 +144,7 @@ import { BATTLE_ITEM_COLUMNS, BATTLE_ITEM_WIN_W, battleItemRows } from './battle
 import { loadSmlmap } from '../data/battleMap.js';
 import { LoadGameSignal } from '../vm/loadGame.js';
 import { DialogFocus, type FocusControl } from './town/dialogFocus.js';
-import { cancelTopInfoWindow, confirmBox, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setRowPattern, setWindowPattern } from './town/winKit.js';
+import { cancelTopInfoWindow, listKeyTarget, openGuard, patternFill, setDialogPointer, setDialogSound, setDialogWait, setGaugeTile, setRowPattern, setWindowClientWidth, setWindowPattern } from './town/winKit.js';
 
 /** 마을 프레임 주기(기본값) 50ms. ekd5-scene-notes.md 6절 미해결#2 — 기본값을 상수로 둔다. */
 export const TOWN_FRAME_MS = 50;
@@ -525,6 +525,7 @@ export class PixiRenderer implements SceneRenderer {
     this.hudAssets.setPalette(this.curPalette);
     setWindowPattern(this.hudAssets.pattern(8));
     setRowPattern((color) => this.hudAssets.rowPattern(color));
+    setGaugeTile((off) => this.hudAssets.gaugeTile(off));
     this.frame.attachWeather(this.weatherView.container);
     this.frame.invalidateArt();
     this.weatherView.setChrome(false);
@@ -1598,6 +1599,7 @@ export class PixiRenderer implements SceneRenderer {
     // 행동 메뉴·확인 상자도 원작에서는 최상위 창이라 게임 창 밖으로 넘칠 수 있다.
     for (const c of [this.battleMenu, this.battleConfirm]) if (this.battleViewVisible && c.visible) windows.push({ x: c.x, y: c.y, w: c.width, h: c.height });
     const mode = this.titleCardBox !== null ? 'title' : this.battleViewVisible ? 'battle' : 'town';
+    setWindowClientWidth(CLIENT_SIZE[mode].w);
     const ends = windows.map((r) => ({ right: r.x + r.w, bottom: r.y + r.h }));
     applyCanvasClip(this.app.canvas as HTMLCanvasElement, visibleCanvasSize(mode, ends, CANVAS_W, CANVAS_H), CLIENT_SIZE[mode].w, CANVAS_W, CANVAS_H);
     // 커서 옆 팝업도 전장 지도 위에 뜬다(D-B5). 캔버스를 넓히지는 않는다.
@@ -1606,7 +1608,7 @@ export class PixiRenderer implements SceneRenderer {
   }
 
   private windowHost(): WindowHost {
-    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r) };
+    return { stage: this.app.stage, state: this.state, itemIcon: (id, size) => this.townItemIcon(id, size), messageIcon: () => this.messageIcon(), battle: this.battleSession, generalInfo: (r) => this.openGeneralInfoOf(r) };
   }
 
   /** 메뉴·툴바로 연 창(모달). 닫힐 때까지 다른 명령·맵 입력을 막는다. */
@@ -1637,7 +1639,8 @@ export class PixiRenderer implements SceneRenderer {
         return;
       case Cmd.Quit:
         void this.runHudWindow(async () => {
-          if (await confirmBox(this.app.stage, '三國志曹操傳 종료', '三國志曹操傳을 종료하겠습니까?')) location.reload();
+          const quit = messageBox(this.app.stage, { title: '三國志曹操傳 종료', text: '三國志曹操傳을 종료하겠습니까?', buttons: ['예', '아니오'], icon: await this.messageIcon() });
+          if ((await quit.answer) === 0) location.reload();
         });
         return;
       case Cmd.Settings:
@@ -1968,6 +1971,7 @@ export class PixiRenderer implements SceneRenderer {
       sortieArt: (i) => this.hudAssets.sortieArt(i),
       commandIcon: (i) => this.hudAssets.commandIcon(i),
       personInfo: (id, order) => this.openPartyInfo(id, order),
+      messageIcon: () => this.messageIcon(),
       dialogArt: () => ({ skin: this.dialogSkin, pal: this.windowPalette() }),
     };
   }
@@ -2090,7 +2094,8 @@ export class PixiRenderer implements SceneRenderer {
       this.hoverTipBg.visible = true;
       this.hoverTipText.visible = true;
     } else {
-      canvas.style.cursor = 'default';
+      // 아이템 정보 창을 끄는 동안의 네 방향 화살표(`0x4709b8`)는 지우지 않는다.
+      canvas.style.cursor = this.app.renderer.events.rootBoundary.cursor === 'move' ? 'move' : 'default';
       this.hoverTipBg.visible = false;
       this.hoverTipText.visible = false;
     }
