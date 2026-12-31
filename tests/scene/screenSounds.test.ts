@@ -41,6 +41,8 @@ afterEach(() => {
 const ev = (b = 0): FederatedPointerEvent => ({ button: b, global: { x: 0, y: 0 }, stopPropagation: () => undefined }) as unknown as FederatedPointerEvent;
 const all = (c: Container): Container[] => [c, ...c.children.flatMap((k) => all(k as Container))];
 const fire = (c: Container, type: string, b = 0): void => void c.emit(type as 'pointerdown', ev(b));
+/** 보이는 것만(상점의 두 목록 가운데 숨은 탭은 뺀다). */
+const shown = (c: Container): Container[] => (c.visible ? [c, ...c.children.flatMap((k) => shown(k as Container))] : []);
 /** 한 번 누르기(누름 → 뗌 → 탭). */
 const press = (c: Container, b = 0): void => {
   now += 1000;
@@ -48,13 +50,13 @@ const press = (c: Container, b = 0): void => {
 };
 /** 그 글자가 바로 든 누를 수 있는 것(맨 위). */
 const byText = (root: Container, text: string | RegExp): Container =>
-  all(root)
-    .filter((c) => (c.listenerCount('pointertap') || c.listenerCount('pointerup')) && c.children.some((t) => t instanceof Text && (typeof text === 'string' ? t.text === text : text.test(t.text))))
+  shown(root)
+    .filter((c) => (['pointertap', 'pointerup', 'pointerdown'] as const).some((t) => c.listenerCount(t)) && c.children.some((t) => t instanceof Text && (typeof text === 'string' ? t.text === text : text.test(t.text))))
     .at(-1)!;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const take = (): number[] => se.splice(0);
 const clickRow = (root: Container, row: number): void => {
-  const body = all(root).find((c) => c.label === 'list-body')!;
+  const body = shown(root).find((c) => c.label === 'list-body')!;
   vi.spyOn(body, 'toLocal').mockReturnValue({ x: 5, y: row * 17 + 5 } as never);
   press(body);
 };
@@ -63,7 +65,7 @@ const clickRow = (root: Container, row: number): void => {
 const infoTitle = (stage: Container): string | null => {
   const texts = all(stage).filter((c): c is Text => c instanceof Text).map((t) => t.text);
   const at = texts.indexOf('속성:');
-  return at < 0 ? null : texts.slice(0, at).filter((t) => !['Lv', 'Exp', 'MAX', ''].includes(t) && !/^\d+(\/100)?$/.test(t)).at(-1)!;
+  return at < 0 ? null : texts.slice(0, at).filter((t) => !['Lv', 'Exp', 'MAX', ''].includes(t) && !/^ *\d+(\/100)?$/.test(t)).at(-1)!;
 };
 const closeInfo = (stage: Container): void => {
   press(byText(stage, '확인'));
@@ -92,7 +94,7 @@ describe('공용 위젯 소리', () => {
       const win = makeWindow(new Container(), '', 100, 100);
       const c = combo(win.body, win.body, 0, 0, 50, ['가', '나'], 0, () => undefined, sound);
       win.setFocus(() => [c.focus('c')]);
-      const box = all(win.body).find((k) => k.listenerCount('pointertap'))!;
+      const box = all(win.body).find((k) => k.listenerCount('pointerdown'))!;
       const got: number[][] = [];
       press(box);
       got.push(take());
@@ -115,7 +117,7 @@ describe('공용 위젯 소리', () => {
     const win = makeWindow(new Container(), '', 100, 100);
     const c = nameClassCombo(win.body, win.body, 0, 0, 90, [{ name: '가', cls: 'x' }, { name: '나', cls: 'y' }], 0, () => undefined);
     win.setFocus(() => [c.focus('c')]);
-    const box = all(win.body).find((k) => k.listenerCount('pointertap'))!;
+    const box = all(win.body).find((k) => k.listenerCount('pointerdown'))!;
     press(box);
     dispatchDialogKey('Escape');
     expect(take()).toEqual([0, 1]);
@@ -164,44 +166,68 @@ describe('장수 선택', () => {
     await flush();
     return { stage, result: () => result };
   };
-  /** 누를 수 있는 칸(격자 → 출진장수 차례). 단추는 pointerup 을 듣는다. */
-  const cells = (stage: Container): Container[] => all(stage).filter((c) => c.listenerCount('pointertap') && c.listenerCount('pointerover'));
+  const part = (stage: Container, label: string): Container => all(stage).find((c) => c.label === label)!;
+  /** 판 안 좌표(px)의 마우스 이벤트. */
+  const at = (panel: Container, x: number, y: number, b = 0): FederatedPointerEvent => ({ ...ev(b), buttons: 0, global: panel.toGlobal({ x, y }) }) as unknown as FederatedPointerEvent;
+  const send = (panel: Container, type: string, x: number, y: number, b = 0): void => void panel.emit(type as 'pointerdown', at(panel, x, y, b));
+  const tap = (panel: Container, x: number, y: number, b = 0): void => {
+    now += 1000;
+    send(panel, 'pointerdown', x, y, b);
+    send(panel, 'pointerup', x, y, b);
+  };
+  /** 격자 첫 줄 i 번째 칸 · 출진장수 첫 줄 i 번째 칸 안의 한 점. */
+  const cell = (i: number): [number, number] => [8 + 56 * i + 5, 8 + 5];
+  const slot = (i: number): [number, number] => [50 * i + 10, 20];
+  const nameOf = (stage: Container, id: number): Text => part(stage, `sortie-cell-${id}`).children.findLast((c): c is Text => c instanceof Text && c.y === 48)!;
+  const lit = (stage: Container, ids = [1, 2, 3]): number[] => ids.filter((id) => !!(nameOf(stage, id).style.stroke as { color?: number } | null)?.color);
 
   it('넣기 SE15, 빼기 SE01, 강제·정원 초과·오른쪽 단추는 조용하다. 「결정」은 단추 SE00 뒤 SE05', async () => {
     const { stage, result } = await open();
+    const [grid, lower] = [part(stage, 'sortie-grid'), part(stage, 'sortie-lower')];
     const got: number[][] = [];
-    const hit = (i: number, b = 0): void => {
-      press(cells(stage)[i]!, b);
+    const hit = (panel: Container, p: [number, number], b = 0): void => {
+      tap(panel, ...p, b);
       got.push(take());
     };
-    hit(0); // 강제
-    hit(1, 2); // 오른쪽
-    hit(1); // 넣기
-    hit(2); // 정원 초과
-    hit(1); // 빼기
-    hit(1);
+    hit(grid, cell(0)); // 강제
+    hit(grid, cell(1), 2); // 오른쪽
+    hit(grid, cell(1)); // 넣기
+    hit(grid, cell(2)); // 정원 초과
+    hit(grid, cell(1)); // 빼기
+    hit(grid, cell(1));
     expect(got).toEqual([[], [], [15], [], [1], [15]]);
-    hit(cells(stage).length - 1); // 출진장수 칸
+    hit(lower, slot(1)); // 출진장수 칸
     expect(got.at(-1)).toEqual([1]);
-    hit(1);
+    hit(grid, cell(1));
     press(byText(stage, '결정'));
     await flush();
     expect([take(), result()]).toEqual([[0, 5], [0, 1]]);
   });
 
+  it('칸은 뗄 때 커서 밑의 장수를 고른다. 판 밖에서 시작한 누름은 버린다', async () => {
+    const { stage, result } = await open();
+    const grid = part(stage, 'sortie-grid');
+    send(grid, 'pointerup', ...cell(1));
+    expect(take()).toEqual([]);
+    send(grid, 'pointerdown', ...cell(1));
+    send(grid, 'pointerup', ...cell(2));
+    expect(take()).toEqual([15]);
+    press(byText(stage, '결정'));
+    await flush();
+    expect(result()).toEqual([0, 2]);
+  });
+
   it('오른쪽 단추: 격자·출진장수 칸의 장수 정보를 후보 차례로 열고, 고른 장수는 그대로다. 빈 칸은 조용하다', async () => {
     const personInfo = vi.fn(async () => undefined);
     const { stage, result } = await open({ personInfo });
-    press(cells(stage)[1]!); // 1번을 넣는다
+    const [grid, lower] = [part(stage, 'sortie-grid'), part(stage, 'sortie-lower')];
+    tap(grid, ...cell(1)); // 1번을 넣는다
     take();
-    const grid = cells(stage).length;
-    press(cells(stage)[2]!, 2); // 격자
-    press(cells(stage)[grid - 1]!, 2); // 출진장수 둘째 칸
+    tap(grid, ...cell(2), 2);
+    tap(lower, ...slot(1), 2);
+    tap(lower, ...slot(5), 2); // 빈 칸
     expect(personInfo.mock.calls).toEqual([[2, [0, 1, 2, 3]], [1, [0, 1, 2, 3]]]);
-    expect([take(), cells(stage).length]).toEqual([[], grid]);
-    press(cells(stage)[1]!); // 빼면 출진장수 칸은 하나만 남고, 빈 칸은 듣지 않는다
-    expect(cells(stage).length).toBe(grid - 1);
-    press(cells(stage)[1]!);
+    expect(take()).toEqual([]);
     press(byText(stage, '결정'));
     await flush();
     expect(result()).toEqual([0, 1]);
@@ -209,68 +235,81 @@ describe('장수 선택', () => {
 
   it('정렬 단추 위: 올림과 오른쪽 단추는 밑의 격자 칸이 받고, 왼쪽 단추만 정렬한다', async () => {
     const personInfo = vi.fn(async () => undefined);
-    const { stage } = await open({ personInfo }, { ...roster, candidates: Array.from({ length: 28 }, (_, i) => i) });
-    const sortBtn = (): Container => byText(stage, '부대속성순');
+    const ids = Array.from({ length: 28 }, (_, i) => i);
+    const { stage } = await open({ personInfo }, { ...roster, candidates: ids });
+    const btns = part(stage, 'sort-buttons');
     // 단추 왼쪽 위 = 격자 안 (300, 244) → 6번째 열·4번째 줄.
-    vi.spyOn(sortBtn().parent!.parent!.children[1]!, 'toLocal').mockReturnValue({ x: 310, y: 250 } as never);
-    press(sortBtn(), 2);
+    tap(btns, 310, 250, 2);
     expect(personInfo.mock.calls.length).toBe(1);
     const id = (personInfo.mock.calls as unknown as number[][])[0]![0]!;
-    expect(take()).toEqual([]);
-    const lit = (): string[] => all(stage).filter((c): c is Text => c instanceof Text && c.y === 48 && !!(c.style.stroke as { color?: number } | null)?.color).map((t) => t.text);
-    const before = lit();
-    fire(sortBtn(), 'pointermove');
-    expect(lit()).not.toEqual(before);
-    expect(id).toBeGreaterThan(0);
-    press(sortBtn());
+    expect([take(), id > 0]).toEqual([[], true]);
+    send(btns, 'pointermove', 310, 250);
+    expect(lit(stage, ids.slice(1))).toEqual([id]);
+    tap(btns, 310, 250);
     expect([take(), personInfo.mock.calls.length]).toEqual([[0], 1]);
+  });
+
+  it('정렬 단추: 누르는 동안 글자가 (+2,+4) 로 내려가고 칸 올림이 없으며, 뗀 자리의 단추가 실행된다(`0x460002`·`0x460063`)', async () => {
+    const { stage } = await open();
+    const btns = part(stage, 'sort-buttons');
+    const grid = part(stage, 'sortie-grid');
+    /** 단추 글자들의 [글자, 단추 안 x, y](그림자 → 글자 차례). */
+    const drawn = (): [string, number, number][] => btns.children.filter((c): c is Text => c instanceof Text).map((t) => [t.text, t.x - 304, t.y - 244]);
+    const idle = [['부대속성순', 2, 4], ['부대속성순', 0, 0], ['< 레벨 >순', 2, 26], ['< 레벨 >순', 0, 22]];
+    expect(drawn()).toEqual(idle);
+    const before = lit(stage);
+    send(btns, 'pointerdown', 310, 250);
+    expect([take(), drawn()]).toEqual([[0], [['부대속성순', 2, 4], ['< 레벨 >순', 2, 26], ['< 레벨 >순', 0, 22]]]);
+    send(grid, 'pointermove', ...cell(2));
+    expect(lit(stage)).toEqual(before);
+    send(btns, 'globalpointermove', 310, 270); // 둘째 단추로 끈다
+    expect(drawn()).toEqual([['부대속성순', 2, 4], ['부대속성순', 0, 0], ['< 레벨 >순', 2, 26]]);
+    send(btns, 'pointerup', 310, 270);
+    const color = (): number[] => btns.children.filter((c): c is Text => c instanceof Text).map((t) => t.style.fill as number);
+    expect([drawn(), color()]).toEqual([idle, [0, 0x909090, 0, 0xffffff]]); // 지금 정렬은 흰색
+    // 단추 밖에서 떼면 취소.
+    send(btns, 'pointerdown', 310, 250);
+    send(btns, 'globalpointermove', 200, 100);
+    send(btns, 'pointerupoutside', 200, 100);
+    expect(color()).toEqual([0, 0x909090, 0, 0xffffff]);
+    send(grid, 'pointermove', ...cell(2));
+    expect(lit(stage)).not.toEqual([]);
+    tap(btns, 310, 250); // 다음 시험을 위해 처음 정렬로
   });
 
   it('빈 곳으로 옮기면 이름 테두리만 지우고 정보는 남긴다. 누른 뒤에는 커서 밑을 다시 판정한다(`0x45eae9`·`0x45f9b5`)', async () => {
     const { stage } = await open();
-    const grid = cells(stage)[0]!.parent!;
-    const lower = cells(stage).at(-1)!.parent!;
-    expect(lower).not.toBe(grid);
-    const at = (panel: Container, x: number, y: number): FederatedPointerEvent => ({ ...ev(), buttons: 0, global: panel.toGlobal({ x, y }) }) as unknown as FederatedPointerEvent;
-    const move = (panel: Container, x: number, y: number): void => void panel.emit('pointermove', at(panel, x, y));
-    const nameOf = (i: number): Text => cells(stage)[i]!.children.findLast((c): c is Text => c instanceof Text && c.y === 48)!;
-    const lit = (): number[] => [1, 2, 3].filter((i) => !!(nameOf(i).style.stroke as { color?: number } | null)?.color);
+    const [grid, lower] = [part(stage, 'sortie-grid'), part(stage, 'sortie-lower')];
     const info = (): Container => lower.parent!.children[lower.parent!.children.indexOf(lower) + 1] as Container;
-    move(grid, 8 + 56 * 2 + 5, 8 + 5); // 셋째 칸
-    expect(lit()).toEqual([2]);
+    send(grid, 'pointermove', ...cell(2));
+    expect(lit(stage)).toEqual([2]);
     const kept = info().children[0];
     for (const [panel, x, y] of [[grid, 8 + 56 * 5, 20], [grid, 3, 3], [lower, 60, 20]] as const) {
-      move(grid, 8 + 56 * 2 + 5, 8 + 5);
-      move(panel, x, y); // 빈 격자 칸 · 여백 · 빈 출진장수 칸
-      expect(lit()).toEqual([]);
+      send(grid, 'pointermove', ...cell(2));
+      send(panel, 'pointermove', x, y); // 빈 격자 칸 · 여백 · 빈 출진장수 칸
+      expect(lit(stage)).toEqual([]);
       expect(info().children[0]).toBe(kept); // 오른쪽 정보는 다시 그리지 않는다
     }
-    // 격자에서 넣으면 커서 밑 칸이 그대로 올림 상태다.
-    cells(stage)[1]!.emit('pointertap', at(grid, 8 + 56 + 5, 8 + 5));
-    expect(lit()).toEqual([1]);
-    // 출진장수 마지막 칸에서 빼면 커서 밑이 비어 테두리가 없다.
-    cells(stage).at(-1)!.emit('pointertap', at(lower, 60, 20));
-    expect(lit()).toEqual([]);
+    tap(grid, ...cell(1)); // 격자에서 넣으면 커서 밑 칸이 그대로 올림 상태다
+    expect(lit(stage)).toEqual([1]);
+    tap(lower, ...slot(1)); // 출진장수 마지막 칸에서 빼면 커서 밑이 비어 테두리가 없다
+    expect(lit(stage)).toEqual([]);
   });
 
   it('출진장수 칸에서 빼면 당겨진 다음 장수가 바로 올림 상태가 된다(`0x45fa4a`)', async () => {
     const { stage } = await open({}, { ...roster, max: 3 });
-    for (const i of [1, 2]) press(cells(stage)[i]!);
-    const lower = cells(stage).at(-1)!.parent!;
-    const slot = cells(stage).at(-2)!; // 출진장수 둘째 칸
-    slot.emit('pointertap', { ...ev(), global: lower.toGlobal({ x: 60, y: 20 }) } as unknown as FederatedPointerEvent);
-    const lit = [1, 2, 3].filter((i) => cells(stage)[i]!.children.some((c) => c instanceof Text && c.y === 48 && !!(c.style.stroke as { color?: number } | null)?.color));
-    expect(lit).toEqual([2]);
+    const grid = part(stage, 'sortie-grid');
+    for (const i of [1, 2]) tap(grid, ...cell(i));
+    tap(part(stage, 'sortie-lower'), ...slot(1));
+    expect(lit(stage)).toEqual([2]);
   });
 
   it('정렬 단추의 판정은 88×16, 격자 안 (300,244)·(300,266) 이다(표 0x48f7f0)', async () => {
     const { stage } = await open();
-    const grid = cells(stage)[0]!.parent!;
-    const rects = all(stage).filter((c) => (c.hitArea as { width?: number } | null)?.width === 88).map((b) => {
-      const p = grid.toLocal(b.toGlobal({ x: 0, y: 0 }));
-      return [p.x, p.y, (b.hitArea as unknown as { height: number }).height];
-    });
-    expect(rects).toEqual([[300, 244, 16], [300, 266, 16]]);
+    const hit = part(stage, 'sort-buttons').hitArea!;
+    const inside = [[300, 244], [387, 259], [300, 266], [387, 281]].map(([x, y]) => hit.contains(x!, y!));
+    const outside = [[299, 244], [388, 244], [300, 260], [300, 265], [300, 282]].map(([x, y]) => hit.contains(x!, y!));
+    expect([inside, outside]).toEqual([[true, true, true, true], [false, false, false, false, false]]);
   });
 
   it('「취소」는 단추 SE00 뿐', async () => {
@@ -303,13 +342,15 @@ describe.skipIf(!hasDataDir)('상점·장비·일람(실제 DATA.E5)', () => {
     void openBuyScreen(host);
     await flush();
     const sheet0 = shopStock(state.shops, 2);
+    const worn = personSheet(state, 0).weapon!.itemId;
     clickRow(stage, 0);
     const row = take();
     expect(row).toEqual([0]);
     press(byText(stage, '구입'));
     await flush();
     expect(take()).toEqual([0, 9]);
-    expect(bagCount(state, sheet0.weapons[0]!)).toBe(1);
+    expect([personSheet(state, 0).weapon?.itemId, personSheet(state, 0).weapon?.exp]).toEqual([sheet0.weapons[0]!, 0]); // 산 자리에서 바로 장비한다
+    expect(bagCount(state, worn)).toBe(1);
     press(byText(stage, '도구상'));
     expect(take()).toEqual([0]);
     clickRow(stage, 0);
@@ -380,7 +421,8 @@ describe.skipIf(!hasDataDir)('상점·장비·일람(실제 DATA.E5)', () => {
     void openForcedSellScreen(f.host, { itemId: stock.weapons[0]!, level: 1, exp: 0 });
     clickRow(f.stage, 0);
     take();
-    press(byText(f.stage, '매각'));
+    await flush();
+    press(byText(f.stage, '예')); // 말풍선 없이 보통 예/아니오 상자(340)
     await flush();
     expect(take()).toEqual([0]);
   });
@@ -413,7 +455,7 @@ describe.skipIf(!hasDataDir)('상점·장비·일람(실제 DATA.E5)', () => {
   it('소유 아이템 일람 탭 SE00, 장수 일람 아군/적군은 편이 바뀔 때만 SE00', async () => {
     const { stage, host } = make();
     void openItemListWindow(host);
-    const tab = all(stage).filter((c) => c.listenerCount('pointertap') && c.cursor === 'pointer' && c.children.some((t) => t instanceof Text));
+    const tab = all(stage).filter((c) => c.listenerCount('pointerdown') && c.cursor === 'pointer' && c.children.some((t) => t instanceof Text));
     press(tab.find((c) => /도구/.test((c.children.find((t) => t instanceof Text) as Text).text))!);
     expect(take()).toEqual([0]);
 

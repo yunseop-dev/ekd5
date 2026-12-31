@@ -96,7 +96,9 @@ export const SORTIE_SORT_RECTS = [
   { x: 300, y: 266, w: 88, h: 16 },
 ] as const;
 /** 뒤에 깔리는 띠는 판정 사각형보다 오른쪽 2·아래 4 에 놓이고, 글자는 판정 사각형 자리에 있다(`0x460158`, 영상 2431s 의 띠도 (302,248)·(302,270)) [확인]. */
-export const SORTIE_SORT_BAND = { dx: 2, dy: 4 } as const;
+export const SORTIE_SORT_BAND = { dx: 2, dy: 4, w: 88, h: 16 } as const;
+/** 두 정렬 단추를 다시 그릴 때 먼저 되돌리는 바탕(격자 안, `0x460432`: 격자 무늬에 띠를 입힌 90×42 조각). */
+export const SORTIE_SORT_BACK = { x: 300, y: 244, w: 90, h: 42 } as const;
 
 /** "출진장수  - %2d/%2d"(0x498ce8) [확인]. */
 export function sortieCountText(selected: number, max: number): string {
@@ -153,7 +155,7 @@ export function initialSortieSortState(): SortieSortState {
 }
 
 /** 오른쪽 단추 글자(`0x460466`~`0x460561`: "<%s%s%s>%s" + 0x48f808[모드] + "순"). 모드 2~5 = 레벨·공격력·정신력·방어력. */
-export const SORTIE_SORT_LABELS: Record<number, string> = { 1: '부대속성순', 2: '〈 레벨 〉순', 3: '〈공격력〉순', 4: '〈정신력〉순', 5: '〈방어력〉순' };
+export const SORTIE_SORT_LABELS: Record<number, string> = { 1: '부대속성순', 2: '< 레벨 >순', 3: '<공격력>순', 4: '<정신력>순', 5: '<방어력>순' };
 
 /**
  * 정렬 단추를 눌렀을 때(`0x460063`~`0x460116`) [확인]: 오른쪽 단추(1)를 이미 레벨 계열(2~5)일 때 누르면 다음 모드로
