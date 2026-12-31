@@ -1555,7 +1555,8 @@ export class PixiRenderer implements SceneRenderer {
     const m = this.modeInput();
     // 메뉴·툴바로 연 창(환경설정 등 Win32 모달 대화상자)이 떠 있는 동안 원작 툴바는 색이 그대로다(B05, 영상 1614 s) —
     // 그림만 열기 전 상태로 두고, 실행은 commandEnabled(modal) 가 막는다.
-    if (!this.hudWindowOpen) this.frame.setEnabled((cmd) => commandEnabled(cmd, m));
+    // 「게임 종료」의 끝맺음 그림은 명령이 도는 중이지만 띠가 바뀌므로 다시 그린다(`0x478057(0)`: 모두 회색).
+    if (!this.hudWindowOpen || this.logoScreen) this.frame.setEnabled((cmd) => commandEnabled(cmd, m));
     if (!this.battleViewVisible) {
       this.frame.setKanyuudo(this.state.kanyuudo);
       this.frame.setTownLabels(this.townLabelLeft, this.townLabelRight);
@@ -2562,7 +2563,7 @@ export class PixiRenderer implements SceneRenderer {
 
   /** 전투 세션 시작(戦前処理 SCENE_SETUP 모드 3 직전): 그래픽을 읽고 첫 아군 유닛 쪽으로 화면을 맞춘다. */
   async beginBattle(session: BattleSession): Promise<void> {
-    this.seChannel.stop(); // 전투 준비(`0x44f14c`·`0x44f3fe`)
+    if (!this.battleResuming) this.seChannel.stop(); // 전투 준비(`0x44f14c`)
     this.initBattleLayer();
     this.battleSession = session;
     this.battleViewSession = session;
@@ -5122,6 +5123,7 @@ export class PixiRenderer implements SceneRenderer {
    * resumeBattle 이 밝힌다. resumed = 전투 저장을 불러온 경우(`0x44f0e9`: 글을 읽히는 30틱이 없다).
    */
   async battleTitleCard(title: string, resumed = false): Promise<void> {
+    this.battleResuming = resumed;
     this.setFade(0);
     this.playBgm(255);
     this.playSe(BATTLE_PREPARE_SE, 0); // `0x44f4e3`, `0x44f158`
@@ -5141,10 +5143,18 @@ export class PixiRenderer implements SceneRenderer {
       if (!resumed) await sleep(BATTLE_TITLE_HOLD_MS);
       await this.fadeOut(); // `0x420b72`
     } finally {
-      this.seChannel.stop(); // `0x44fa57`
+      if (!resumed) this.seChannel.stop(); // `0x44fa57`. 불러온 전투는 맵이 밝아진 뒤 battleResumed 가 멈춘다
       box.destroy({ children: true });
       this.titleCardBox = null;
     }
+  }
+
+  /** 전투 저장을 불러오는 중 — 준비 소리(SE04)가 맵이 밝아질 때까지 이어진다. */
+  private battleResuming = false;
+
+  battleResumed(): void {
+    this.battleResuming = false;
+    this.seChannel.stop();
   }
 
   /** 개발 전용: 이번 전투에서 띄운 결과 화면 기록(VictoryScreenLog — 전투 화면을 걷거나 다음 전투가 시작되면 비운다). */
@@ -5426,7 +5436,7 @@ export class PixiRenderer implements SceneRenderer {
           if (await openSettingsWindow(this.windowHost())) this.applyGameSettings();
           continue;
         }
-        break; // 게임 종료(0xffff): 페이드 없이 끝난다
+        break; // 게임 종료(0xffff): 부른 쪽이 showClosing 을 부른다
       }
       if (choice.kind !== 'quit') {
         await this.fadeOut(); // `0x42e593` `0x420b72` + `0x420c3f`

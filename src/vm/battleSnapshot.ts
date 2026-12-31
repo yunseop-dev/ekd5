@@ -99,16 +99,20 @@ export async function resumeBattle(
   const session = restoreBattleSession(snapshot, state);
   state.battle = session;
   // 불러올 때도 전투 준비 화면이 나온다(`0x44f0e9`). 맵이 다 그려진 뒤 밝아지고, 저장된 BGM 을 건 다음 5틱.
-  await renderer.battleTitleCard?.(battleTitleFor(session.mapIndex, state.battleNames), true);
-  await renderer.beginBattle(session);
-  await renderer.sceneSetup(3, [0, 0, 0, 0]);
   const view = snapshot.view;
-  if (view) {
-    // 0x19 글은 늘 「승리조건」으로 시작한다(모든 S 파일). 아니면 0x1a 의 짧은 글을 담던 옛 저장이다.
-    const conditions = view.conditions?.startsWith('승리조건') ? view.conditions : legacyConditions?.(view.conditions);
-    renderer.restoreBattleView?.({ ...view, conditions });
+  try {
+    await renderer.battleTitleCard?.(battleTitleFor(session.mapIndex, state.battleNames), true);
+    await renderer.beginBattle(session);
+    await renderer.sceneSetup(3, [0, 0, 0, 0]);
+    if (view) {
+      // 0x19 글은 늘 「승리조건」으로 시작한다(모든 S 파일). 아니면 0x1a 의 짧은 글을 담던 옛 저장이다.
+      const conditions = view.conditions?.startsWith('승리조건') ? view.conditions : legacyConditions?.(view.conditions);
+      renderer.restoreBattleView?.({ ...view, conditions });
+    }
+    await renderer.fadeIn();
+  } finally {
+    renderer.battleResumed?.(); // 준비 소리를 멈춘다(`0x44f3fe`)
   }
-  await renderer.fadeIn();
   if (view && view.bgm >= 0) renderer.playBgm(view.bgm);
   await renderer.wait(5 * TICK_MS);
   return session;

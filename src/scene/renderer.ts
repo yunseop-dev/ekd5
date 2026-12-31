@@ -271,6 +271,8 @@ export interface SceneRenderer {
    * 직전과 전투 저장을 불러올 때(resumed, `0x44f0e9`) 불린다(영상 160~161.5 s). 끝나면 화면이 검은 채다. 선택 구현.
    */
   battleTitleCard?(title: string, resumed?: boolean): Promise<void>;
+  /** 불러온 전투의 맵이 밝아졌다 — 준비 화면부터 되풀이하던 SE04 를 멈춘다(`0x44f3fe`). 선택 구현. */
+  battleResumed?(): void;
   /**
    * 턴 배너(`0x44cc86`): 'player' = 「아군 차례 / 제 N턴」(마지막 턴 「마지막 차례」), 'enemy' = 「적군 차례」. 우군 페이즈는
    * 부르지 않는다. executor.runBattleSection 이 그 페이즈의 트리거 검사 **전에** 부른다(영상 339 s → 341 s). turn 은 0부터.
