@@ -4,9 +4,10 @@
 //   맵 뷰 y 56~(`0x44f660` blit (0,0x38)).
 //   마을(73s·1227s·2385s): 툴바 y 4~37, 라벨 (267,5)~(428,24)·(444,5)~(620,24), 게이지 (339,27)~(539,35) 양 끝 새 그림, 배경 y 40~.
 // 띠 바탕은 Win32 버튼 면 색(C0C0C0). 전투 전 이벤트 동안은 라벨·날씨가 비어 있다(D17, 영상 162~246s) — setBattleReady(false).
-import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, type Texture } from 'pixi.js';
 import { type CmdId, GAUGE_W, gaugeSplit, toolbarLayout, turnBarWidth, turnLabelText, type ToolbarRect } from './commands.js';
 import { BATTLE_CLIENT_W } from '../battleView.js';
+import { type StripArt, StripLabel } from './stripLabel.js';
 
 export const TOWN_BAND_H = 40;
 export const BATTLE_BAND_H = 56;
@@ -14,11 +15,12 @@ const FACE = 0xc0c0c0;
 const LIGHT = 0xffffff;
 const SHADOW = 0x808080;
 const DARK = 0x000000;
-const FONT = ['GulimChe', '굴림체', 'Gulim', '굴림', 'Malgun Gothic', 'sans-serif'];
 
 export interface FrameIcons {
   toolbarIcon(battle: boolean, image: number, disabled: boolean): Texture | null;
   bird(red: boolean): Texture | null;
+  /** 라벨 칸의 무늬·글꼴·팔레트. */
+  strip(): StripArt;
 }
 
 /** 파란 라벨(SS_SUNKEN 틀 + 남색 그러데이션 + 흰 글자). */
@@ -56,11 +58,6 @@ export function battleEmptyCells(): { x: number; y: number; w: number; h: number
   ];
 }
 
-function spacedText(s: string): string {
-  // 원작 라벨은 한 칸씩 띄어 쓴 굴림체(「영천 전투」 → 「영 천  전 투」처럼 보인다).
-  return s;
-}
-
 export class FrameView {
   readonly container = new Container();
   private readonly band = new Graphics();
@@ -70,10 +67,10 @@ export class FrameView {
   private readonly labelGfx = new Graphics();
   private readonly gaugeGfx = new Graphics();
   private readonly blankGfx = new Graphics();
-  private readonly townLeft = this.makeLabelText();
-  private readonly townRight = this.makeLabelText();
-  private readonly battleName = this.makeLabelText();
-  private readonly battleTurn = this.makeLabelText();
+  private readonly townLeft = new StripLabel('town', 268, 6, 160, () => this.icons.strip());
+  private readonly townRight = new StripLabel('town', 445, 6, 176, () => this.icons.strip());
+  private readonly battleName = new StripLabel('battle', 33, 35, 160, () => this.icons.strip());
+  private readonly battleTurn = new StripLabel('turn', 240, 35, 128, () => this.icons.strip());
   private readonly birdRed = new Sprite();
   private readonly birdBlue = new Sprite();
   private battle = false;
@@ -85,25 +82,17 @@ export class FrameView {
   /** 날씨 그림 컨테이너(weatherView.container) — 전투 띠에 붙인다. */
   private weather: Container | null = null;
   private battleReady = false;
-  /** 턴 라벨의 빨간 칸(턴/제한 비례, turnBarWidth). 라벨 배경 위·글자 아래. */
-  private readonly turnBar = new Graphics();
-  private turnBarW = -1;
+  /** 턴 라벨의 빨간 칸 폭(턴/제한 비례, turnBarWidth). */
+  private turnBarW = 0;
 
   private readonly icons: FrameIcons;
   constructor(icons: FrameIcons) {
     this.icons = icons;
     this.container.addChild(this.band, this.toolbar, this.townStrip, this.battleStrip);
-    this.townStrip.addChild(this.labelGfx, this.gaugeGfx, this.townLeft, this.townRight, this.birdRed, this.birdBlue);
-    this.battleStrip.addChild(this.turnBar, this.battleName, this.battleTurn);
+    this.townStrip.addChild(this.labelGfx, this.gaugeGfx, this.townLeft.container, this.townRight.container, this.birdRed, this.birdBlue);
+    this.battleStrip.addChild(this.battleName.container, this.battleTurn.container);
     this.drawTownLabels();
     this.setMode(false);
-  }
-
-  private makeLabelText(): Text {
-    const t = new Text({ text: '', style: new TextStyle({ fill: 0xffffff, fontFamily: FONT, fontSize: 13, letterSpacing: 2 }) });
-    t.resolution = 2;
-    t.anchor.set(0.5, 0.5);
-    return t;
   }
 
   get bandHeight(): number {
@@ -215,15 +204,13 @@ export class FrameView {
       this.townStrip.addChild(g);
     }
     this.blankGfx.visible = blank;
-    for (const c of [this.labelGfx, this.gaugeGfx, this.townLeft, this.townRight, this.birdRed, this.birdBlue]) c.visible = !blank;
+    for (const c of [this.labelGfx, this.gaugeGfx, this.townLeft.container, this.townRight.container, this.birdRed, this.birdBlue]) c.visible = !blank;
   }
 
   private drawTownLabels(): void {
     const g = this.labelGfx.clear();
     drawBlueLabel(g, 267, 5, 162, 20);
     drawBlueLabel(g, 444, 5, 177, 20);
-    this.townLeft.position.set(267 + 81, 15);
-    this.townRight.position.set(444 + 88, 15);
     this.birdRed.position.set(320, 23);
     this.birdBlue.position.set(542, 23);
     this.birdRed.width = this.birdRed.height = 16;
@@ -232,8 +219,8 @@ export class FrameView {
 
   /** 마을 라벨: 왼쪽 = 장 제목(0x18 CHAPTER_TITLE), 오른쪽 = 장소(0x17 PLACE_CAPTION). */
   setTownLabels(left: string, right: string): void {
-    this.townLeft.text = spacedText(left);
-    this.townRight.text = spacedText(right);
+    this.townLeft.set(left);
+    this.townRight.set(right);
   }
 
   townLabels(): { left: string; right: string } {
@@ -277,8 +264,7 @@ export class FrameView {
     for (const c of this.battleStrip.children.filter((c) => (c as Container & { isLabelBg?: boolean }).isLabelBg)) c.destroy();
     (g as Graphics & { isLabelBg?: boolean }).isLabelBg = true;
     this.battleStrip.addChildAt(g, 0);
-    this.battleName.position.set(33 + 80, 44);
-    this.battleTurn.position.set(240 + 68, 44);
+    this.battleName.container.visible = this.battleTurn.container.visible = this.battleReady;
   }
 
   /** 첫 「아군 차례」 배너 전에는 라벨·날씨를 비워 둔다(D17). */
@@ -288,23 +274,15 @@ export class FrameView {
     if (changed && this.battle) this.drawBattleLabels();
     if (this.weather) this.weather.visible = ready;
     if (!ready) {
-      this.battleName.text = '';
-      this.battleTurn.text = '';
-      this.setTurnBar(0);
+      this.battleName.set('');
+      this.battleTurn.set('');
+      this.turnBarW = 0;
     }
-  }
-
-  /** 빨간 칸을 폭 w 로 다시 그린다(폭이 바뀔 때만). 라벨 안쪽 왼쪽(241, 36)부터, 높이 16. */
-  private setTurnBar(w: number): void {
-    if (w === this.turnBarW) return;
-    this.turnBarW = w;
-    const g = this.turnBar.clear();
-    if (w > 0) g.rect(241, 36, w, 16).fill(0xd01010);
   }
 
   /** 지금 그려진 빨간 칸 폭(px) — 검사용. */
   get turnBarPixels(): number {
-    return Math.max(0, this.turnBarW);
+    return this.turnBarW;
   }
 
   get isBattleReady(): boolean {
@@ -313,9 +291,9 @@ export class FrameView {
 
   setBattleInfo(name: string, turn: number, limit: number): void {
     if (!this.battleReady) return;
-    this.battleName.text = name;
-    this.battleTurn.text = turnLabelText(turn, limit);
-    this.setTurnBar(turnBarWidth(turn, limit));
+    this.turnBarW = turnBarWidth(turn, limit);
+    this.battleName.set(name);
+    this.battleTurn.set(turnLabelText(turn, limit), this.turnBarW);
   }
 
   battleLabels(): { name: string; turn: string } {

@@ -450,10 +450,11 @@ describe('PixiRenderer', () => {
     expect([proto['hudPointerDown'].call(r, { button: 0 }), r.pressedCmd]).toEqual([true, 104]);
   });
 
-  it('장수 일람 줄에서 장수 정보를 열 때 SE00', async () => {
+  it('전투 중 장수 일람의 줄: 장수 정보를 열고 맵을 그 부대로 옮긴다(`0x47d040` → `0x457278`)', async () => {
     const r = Object.create(proto) as Any;
-    Object.assign(r, { playSe: vi.fn(), showGeneralInfo: vi.fn(async () => undefined) });
+    const setActive = vi.fn();
+    Object.assign(r, { showGeneralInfo: vi.fn(), focusBattleUnit: vi.fn(async () => undefined), generalInfo: { setActive } });
     await proto['openGeneralInfoOf'].call(r, { slot: 3 });
-    expect([r.playSe.mock.calls, r.showGeneralInfo.mock.calls]).toEqual([[[0, 1]], [[3]]]);
+    expect([r.showGeneralInfo.mock.calls, r.focusBattleUnit.mock.calls, setActive.mock.calls]).toEqual([[[3]], [[3]], [[true]]]);
   });
 });

@@ -118,11 +118,26 @@ interface OpenDialog {
   keys: DialogKeyHandlers;
   focus: DialogFocus | null;
 }
+/**
+ * 모달이 아닌 창(「장수 정보」 하나뿐, battleUi/generalInfo.ts). 원작 모달 창은 본 창만 막으므로, 그 창이 덮개 밑에 보이는 자리의 누름은 그 창으로
+ * 지나간다. 그 창이 활성이면 다른 창은 키를 받지 않고, 새 창이 열리면 활성을 내준다.
+ */
+export interface ModelessWindow {
+  contains(x: number, y: number): boolean;
+  active(): boolean;
+  release(): void;
+}
+let modeless: ModelessWindow | null = null;
+export function setModelessWindow(w: ModelessWindow | null): void {
+  modeless = w;
+}
+
 const dialogStack: OpenDialog[] = [];
 let dialogListening = false;
 
 /** 키 하나를 맨 위 대화상자에 준다. 처리했으면 true. 누르고 있어 되풀이되는 키는 다음 창까지 누르지 않게 버린다. */
 export function dispatchDialogKey(key: string, repeat = false, shift = false): boolean {
+  if (modeless?.active()) return false;
   while (dialogStack.length && dialogStack[dialogStack.length - 1]!.root.destroyed) dialogStack.pop();
   const top = dialogStack[dialogStack.length - 1];
   if (top?.focus && (key === 'Escape' ? top.focus.current()?.key?.(key) : top.focus.key(key, shift, repeat))) return true;
@@ -362,6 +377,10 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
   const fy = opts.y ?? Math.max(0, Math.round((screenH - frameH) / 2));
   const frame = new Container();
   frame.position.set(fx, fy);
+  if (!opts.noTitle) {
+    veil.hitArea = { contains: (x, y) => !modeless?.contains(x, y) || (x >= frame.x && x < frame.x + frameW && y >= frame.y && y < frame.y + frameH) };
+  }
+  modeless?.release();
   const g = raised(new Graphics(), 0, 0, frameW, frameH);
   if (!opts.noTitle) titleBar(g, 3, 3, frameW - 6, TITLE_H - 1);
   frame.addChild(g);
@@ -391,7 +410,10 @@ export function makeWindow(stage: Container, title: string, wDlu: number, hDlu: 
   stage.addChild(root);
   const dialog = pushDialog(root, { enter: opts.enter, escape: opts.escape });
   // 단추 등이 누름을 stopPropagation 으로 막으므로 잡기 단계에서 듣는다.
-  root.on('pointerdowncapture', (e: FederatedPointerEvent) => dialog.focus?.focusAt(e.target as Container));
+  root.on('pointerdowncapture', (e: FederatedPointerEvent) => {
+    if (modeless?.active() && root.parent) root.parent.setChildIndex(root, root.parent.children.length - 1); // 누른 창이 맨 앞으로 온다
+    dialog.focus?.focusAt(e.target as Container);
+  });
   return {
     root,
     body,

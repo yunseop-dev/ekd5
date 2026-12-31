@@ -259,6 +259,11 @@ export class HudAssets {
     });
   }
 
+  /** MARK.E5 원본 바이트(띠 라벨 무늬 stripLabel.ts). */
+  markBytes(): Uint8Array | null {
+    return this.mark ?? null;
+  }
+
   markIcon(name: MarkIcon): Texture | null {
     return this.memo(`mark:${name}`, () => {
       const m = this.mark;

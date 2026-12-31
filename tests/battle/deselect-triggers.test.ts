@@ -188,7 +188,7 @@ describe.skipIf(!hasDataDir)('행동 없이 유닛을 놓으면 트리거를 한
   it('유닛이 대기한 바로 다음 빈 칸 오른쪽 단추가 첫 번에 턴 종료를 묻는다(`0x4504bc`·`0x4505ac`)', async () => {
     const b = setup();
     await play(b, [], async (r) => {
-      Object.assign(r, { popupLock: true, battleInfoPanel: new Container(), battleScroll: { x: 0, y: 0 }, modalDepth: 0, closeTerrain: null });
+      Object.assign(r, { popupLock: true, battleInfoPanel: new Container(), battleScroll: { x: 0, y: 0 }, modalDepth: 0, closeTerrain: null, generalInfo: { visible: false, active: false, contains: () => false, setActive: () => undefined } });
       delete r.renderUnitInfoPanel; // 정보 창 상태는 진짜 메서드로
       delete r.hideUnitInfoPanel;
       select(r, b.sou);

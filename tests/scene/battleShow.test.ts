@@ -131,6 +131,7 @@ describe('전투가 끝난 직후(`0x450c43`)', () => {
       battleInfoPanel: box(true),
       closeBattleMenu: vi.fn(),
       closeBattleConfirm: vi.fn(),
+      closeGeneralInfo: vi.fn(),
       hideUnitPopup: vi.fn(),
     });
     r.endBattle(outcome);
@@ -139,6 +140,7 @@ describe('전투가 끝난 직후(`0x450c43`)', () => {
     expect(r.battleScroll).toBe(scroll);
     expect(r.battleHover).toBeNull();
     expect(r.battleCursorGfx.bounds.width).toBe(0);
+    expect(r.closeGeneralInfo).toHaveBeenCalledTimes(1); // 떠 있던 장수 정보 창도 닫힌다
   });
 
   it.each([['busy', null], ['idle', { x: 2, y: 1 }]] as const)('%s 에서 누른 왼쪽 단추의 칸 커서', (mode, hover) => {

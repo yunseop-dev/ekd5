@@ -6,7 +6,7 @@ import { PixiRenderer } from '../../src/scene/pixiRenderer.js';
 const setup = async (mode: number): Promise<{ left: string; right: string }> => {
   const fake = {
     townLabelLeft: '장 제목', townLabelRight: '장소', mapFaceSlots: new Map(), battleViewSession: {}, mmapEntries: [], pmapEntries: [], pmpaletEntries: [],
-    hideHoverTip: () => {}, hideBattleView: () => {}, showBattleView: () => {}, drawBackground: () => {}, logUnimplemented: () => {},
+    closeGeneralInfo: () => {}, hideHoverTip: () => {}, hideBattleView: () => {}, showBattleView: () => {}, drawBackground: () => {}, logUnimplemented: () => {},
   };
   // 그림 데이터가 없어 배경을 그리는 데서 멈출 수 있다 — 라벨은 그 앞에서 정해진다.
   await PixiRenderer.prototype.sceneSetup.call(fake as unknown as PixiRenderer, mode, [0, 0, 0, 0]).catch(() => {});
