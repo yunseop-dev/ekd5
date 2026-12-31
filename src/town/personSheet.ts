@@ -181,3 +181,13 @@ export function heldItemIds(state: GameState): Set<number> {
 export function recordHeldTreasures(state: GameState): void {
   state.record.addTreasures(heldItemIds(state), state.items);
 }
+
+/** 마을 창의 장수 콤보·일람 차례: 장수 번호 순. */
+export function rosterByNumber(state: GameState): number[] {
+  return rosterIds(state).sort((a, b) => a - b);
+}
+
+/** 인수로 클래스 업할 수 있는가(`0x46ac6a`). 콤보와 장수 일람이 병과 글자를 짙은 빨강으로 쓴다. */
+export function classUpReady(classId: number, level: number): boolean {
+  return classId <= 0x26 && classId % 3 < 2 && level >= ((classId % 3) + 1) * 15;
+}

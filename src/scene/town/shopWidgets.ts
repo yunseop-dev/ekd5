@@ -4,7 +4,7 @@ import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, type Federated
 import { DIALOG_COLORS, dialogInnerLayout } from '../dialogLayout.js';
 import { quantityEditValue } from '../../town/shop.js';
 import type { TownScreenHost } from './host.js';
-import { type Button, type Combo, type Tabs, C, PERSON_COMBO_SE, WIN_FONT, button, comboFocus, dx, dy, getWindowPattern, label, makeWindow, openGuard, patternFill, playClosingSound, playDialogSound, raised, sunken, tabFocus, textWidth } from './winKit.js';
+import { type Button, type Combo, type Tabs, C, DROP_ROW_H, PERSON_COMBO_SE, ROW_HOVER, WIN_FONT, blockDialogKeys, button, centeredTop, comboFocus, dx, dy, getRowPattern, getWindowPattern, label, makeWindow, openDropList, openGuard, patternFill, playClosingSound, playDialogSound, raised, sunken, tabFocus, textWidth } from './winKit.js';
 
 // ---- 아이콘 탭(SysTabControl32 + 이미지 목록 0x49d594 = CmdIcon.dll) ----
 
@@ -12,7 +12,7 @@ import { type Button, type Combo, type Tabs, C, PERSON_COMBO_SE, WIN_FONT, butto
  * 탭 머리 = 16×16 아이콘 + 글자. 구입·매각 탭은 CmdIcon.dll 이미지 목록(`0x40bbea`: 100 부터 4장)을 쓰고
  * 무기상 iImage 0(칼), 도구상 iImage 2(콩)이다(`0x474366`~`0x474402`, TCM_SETIMAGELIST·TCM_INSERTITEM) [확인].
  */
-export function iconTabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], icons: (Texture | null)[], onChange: (i: number) => void): Pick<Tabs, 'setActive' | 'focus'> {
+export function iconTabs(parent: Container, x: number, y: number, w: number, h: number, titles: string[], icons: (Texture | null)[], onChange: (i: number) => void): Pick<Tabs, 'setActive' | 'focus' | 'view'> {
   const view = new Container();
   view.position.set(x, y);
   const g = new Graphics();
@@ -57,10 +57,9 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
       hc.eventMode = 'static';
       hc.cursor = 'pointer';
       hc.hitArea = new Rectangle(0, 0, ww, hh);
-      hc.on('pointertap', (e: FederatedPointerEvent) => {
-        e.stopPropagation();
-        if (e.button === 2) return;
-        go(i);
+      // 누르는 순간 바뀐다(표준 SysTabControl32).
+      hc.on('pointerdown', (e: FederatedPointerEvent) => {
+        if (e.button !== 2) go(i);
       });
       heads.addChild(hc);
       tx += tw;
@@ -69,6 +68,7 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
   draw();
   parent.addChild(view);
   return {
+    view,
     focus: (id, group) => tabFocus(id, group, heads, w, TAB_H, () => act, go),
     setActive(i: number) {
       act = i;
@@ -82,6 +82,21 @@ export function iconTabs(parent: Container, x: number, y: number, w: number, h: 
 export interface NameClassItem {
   name: string;
   cls: string;
+  /** 인수로 클래스 업할 수 있는 병과(classUpReady) — 병과 글자가 짙은 빨강(`0x46c601`~`0x46c62f`). */
+  red?: boolean;
+}
+
+const DARK_RED = 0x800000;
+/** 콤보 줄(`0x46c4xx`): 이름, 세로 선 두 줄(C0C0C0 + 흰색), 병과. 올린 줄은 바탕 0xAA 무늬에 흰 글자. */
+function comboRow(rc: Container, w: number, h: number, half: number, it: NameClassItem | undefined, paint: 'normal' | 'hot'): void {
+  const hot = paint === 'hot';
+  const tex = getRowPattern(hot ? 0xaa : 0x13);
+  if (tex) patternFill(rc, 0, 0, w, h, tex);
+  else rc.addChild(new Graphics().rect(0, 0, w, h).fill(hot ? ROW_HOVER.fill : C.window));
+  rc.addChild(new Graphics().rect(half, 0, 1, h).fill(C.face).rect(half + 1, 0, 1, h).fill(C.light));
+  const ink = hot ? ROW_HOVER.text : 0x202020;
+  rc.addChild(label(it?.name ?? '', 0, 1, { color: ink, align: 'center', w: half }));
+  rc.addChild(label(it?.cls ?? '', half + 2, 1, { color: !hot && it?.red ? DARK_RED : ink, align: 'center', w: w - half - 2 }));
 }
 
 /**
@@ -96,7 +111,7 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
   const half = Math.round((w - BTN - 2) / 2);
   let enabled = true;
   let cur = index;
-  let popup: Container | null = null;
+  let popup: (() => void) | null = null;
   const g = new Graphics();
   const nameT = label('', 2, 3, { align: 'center', w: half });
   const clsT = label('', 2 + half, 3, { align: 'center', w: w - BTN - 2 - half });
@@ -111,13 +126,14 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
     nameT.text = it?.name ?? '';
     clsT.text = it?.cls ?? '';
     nameT.style.fill = enabled ? C.text : C.disabled;
-    clsT.style.fill = enabled ? C.text : C.disabled;
+    clsT.style.fill = !enabled ? C.disabled : it?.red ? DARK_RED : C.text;
   };
   draw();
   const close = (): void => {
-    popup?.destroy({ children: true });
+    popup?.();
     popup = null;
   };
+  const cancelled = (): void => playDialogSound(PERSON_COMBO_SE.cancel);
   const choose = (i: number): void => {
     playDialogSound(PERSON_COMBO_SE.choose);
     cur = i;
@@ -126,58 +142,35 @@ export function nameClassCombo(parent: Container, overlayHost: Container, x: num
   };
   view.eventMode = 'static';
   view.hitArea = new Rectangle(0, 0, w, H);
-  view.on('pointertap', (e: FederatedPointerEvent) => {
-    e.stopPropagation();
+  // 누르는 순간 펼쳐진다(표준 COMBOBOX).
+  view.on('pointerdown', (e: FederatedPointerEvent) => {
     if (!enabled || e.button === 2) return;
     if (popup) {
       close();
       return;
     }
     playDialogSound(PERSON_COMBO_SE.open);
-    const p = new Container();
-    const pos = overlayHost.toLocal(view.toGlobal({ x: 0, y: H }));
-    p.position.set(pos.x, pos.y);
-    const rowH = 16;
-    const n = Math.min(items.length, 14);
-    p.addChild(new Graphics().rect(0, 0, w, n * rowH + 2).fill(C.window).stroke({ color: C.dark, width: 1, alignment: 0 }));
-    let start = Math.max(0, Math.min(cur - Math.floor(n / 2), items.length - n));
-    const drawRows = (): void => {
-      for (const c of p.children.slice(1)) c.destroy({ children: true });
-      for (let i = start; i < start + n; i++) {
-        const rc = new Container();
-        rc.position.set(1, 1 + (i - start) * rowH);
-        const on = i === cur;
-        if (on) rc.addChild(new Graphics().rect(0, 0, w - 2, rowH).fill(C.select));
-        const col = on ? C.selectText : C.text;
-        rc.addChild(label(items[i]?.name ?? '', 1, 1, { color: col, align: 'center', w: half }));
-        rc.addChild(new Graphics().moveTo(1 + half, 2).lineTo(1 + half, rowH - 2).stroke({ color: C.shadow, width: 1, alignment: 0 }));
-        rc.addChild(label(items[i]?.cls ?? '', 1 + half, 1, { color: col, align: 'center', w: w - 2 - half }));
-        rc.eventMode = 'static';
-        rc.cursor = 'pointer';
-        rc.hitArea = new Rectangle(0, 0, w - 2, rowH);
-        const idx = i;
-        rc.on('pointertap', (ev: FederatedPointerEvent) => {
-          ev.stopPropagation();
-          if (ev.button === 2) return;
-          close();
-          if (idx !== cur) choose(idx);
-        });
-        p.addChild(rc);
-      }
-    };
-    drawRows();
-    p.eventMode = 'static';
-    p.on('wheel', (ev: FederatedWheelEvent) => {
-      ev.stopPropagation();
-      start = Math.max(0, Math.min(items.length - n, start + (ev.deltaY > 0 ? 2 : -2)));
-      drawRows();
+    popup = openDropList({
+      overlayHost,
+      anchor: view,
+      anchorH: H,
+      w,
+      count: items.length,
+      current: cur,
+      drawRow: (rc, i, on) => comboRow(rc, w - 2, DROP_ROW_H, half, items[i], on ? 'hot' : 'normal'),
+      pick: (i) => {
+        close();
+        if (i !== cur) choose(i);
+      },
+      outside: (onAnchor) => {
+        close();
+        if (!onAnchor) cancelled();
+      },
     });
-    overlayHost.addChild(p);
-    popup = p;
   });
   parent.addChild(view);
   return {
-    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, cancelled: () => playDialogSound(PERSON_COMBO_SE.cancel), enabled: () => enabled }),
+    focus: (id, group) => comboFocus(id, group, { view, w, h: H, count: items.length, index: () => cur, choose, isOpen: () => popup !== null, close, cancelled, enabled: () => enabled }),
     setEnabled(v: boolean) {
       enabled = v;
       view.cursor = v ? 'pointer' : 'default';
@@ -196,15 +189,19 @@ export interface MerchantBalloon {
 
 const BALLOON_W = 448;
 const BALLOON_H = 96;
+/** 말풍선 자리: 클라이언트 (16,56) 고정이고 상점 창을 끌어 옮겨도 그대로다(`0x420c53` 이 게임 화면에 바로 그린다). */
+export const BALLOON_POS = { x: 16, y: 56 } as const;
+/** 말풍선과 함께 뜨는 상자(320·346)의 위 끝: 게임 창 가운데, 단 말풍선 아래 끝보다 위로 올라가지 않는다(`0x46fbce`). */
+const underBalloon = (hDlu: number): number => Math.max(BALLOON_POS.y + BALLOON_H, centeredTop(hDlu));
 
 /**
  * 구입 확인 말풍선: 원작 `0x46fa12` 가 대사창 그리기(`0x46f440`~`0x46f545`)로 담당 장수 얼굴·이름·문구를 띄운 채
  * 수치 입력(320)·확인(346) 상자를 연다. 수치가 바뀌면 문구만 다시 쓴다(`0x46fe4e`) [확인]. 창 모양은 화자 있는 대사창
- * (448×96, 얼굴 왼쪽 = side 1)과 같다 [확인: 영상 27s 이전 얼굴 말풍선]. 자리(x 16, y = 구입 창 위 + 37)는 영상 27s 에서 잰 값 [추정].
+ * (448×96, 얼굴 왼쪽 = side 1)과 같다 [확인: 영상 27s 이전 얼굴 말풍선].
  */
-export function merchantBalloon(stage: Container, host: TownScreenHost, personId: number, x: number, y: number, body: string): MerchantBalloon {
+export function merchantBalloon(stage: Container, host: TownScreenHost, personId: number, body: string): MerchantBalloon {
   const root = new Container();
-  root.position.set(x, y);
+  root.position.set(BALLOON_POS.x, BALLOON_POS.y);
   const L = dialogInnerLayout(1);
   const art = host.dialogArt?.() ?? null;
   if (art) {
@@ -249,15 +246,19 @@ export function merchantBalloon(stage: Container, host: TownScreenHost, personId
 /** 장비 구입·해제 때 빈 칸이 없으면 창고 담당 장수가 하는 말(`0x498fa0`·`0x498fb8`). */
 export const EQUIP_FULL_TEXT = '창고가 꽉 차 있습니다.';
 
-/** 말풍선만 띄우고 아무 곳이나 누를 때까지 기다린다(`0x46fa12` 종류 0). */
-export async function merchantSay(host: TownScreenHost, personId: number, y: number, body: string): Promise<void> {
-  const balloon = merchantBalloon(host.stage, host, personId, 16, y, body);
+/**
+ * 말풍선만 띄우고 기다린다(`0x46fa12` 종류 0 → `0x46f545`): 아무 단추나 떼면 닫히고, 키는 듣지 않는다.
+ * 원작이 300ms 마다 바꾸는 것은 마우스 커서 그림이다(대화 중 커서는 웹이 따로 다루지 않는다).
+ */
+export async function merchantSay(host: TownScreenHost, personId: number, body: string): Promise<void> {
+  const balloon = merchantBalloon(host.stage, host, personId, body);
   await new Promise<void>((resolve) => {
     const veil = new Container();
     veil.label = 'say-veil';
     veil.eventMode = 'static';
     veil.hitArea = new Rectangle(0, 0, 640, 480);
-    veil.on('pointertap', (e: FederatedPointerEvent) => {
+    blockDialogKeys(veil);
+    veil.on('pointerup', (e: FederatedPointerEvent) => {
       e.stopPropagation();
       veil.destroy();
       resolve();
@@ -272,11 +273,11 @@ export async function merchantSay(host: TownScreenHost, personId: number, y: num
 /**
  * 수치 입력(대화상자 320 「수치 입력」 131×53 DLU: 글자 1436 + 편집칸 1437 + 위아래 1438 + 확인/취소) [확인: 리소스].
  * 구입 때는 확인 단추 글자가 「구입」(0x48ff80 — `0x46fa12` 모드 1)이고, 수치가 바뀔 때마다 onChange 로 말풍선을 다시 쓴다.
- * 휠·키보드 위/아래로도 바꾸고, 숫자 키·Backspace 로 직접 고친다(편집칸 ES_NUMBER, quantityEditValue). x,y = 창 틀 왼쪽 위(px). 취소면 null.
+ * 휠·키보드 위/아래로도 바꾸고, 숫자 키·Backspace 로 직접 고친다(편집칸 ES_NUMBER, quantityEditValue). 취소면 null.
  */
-export function merchantQuantityBox(stage: Container, x: number, y: number, prompt: string, min: number, max: number, okText: string, onChange: (n: number) => void, closing: number | null = null): Promise<number | null> {
+export function merchantQuantityBox(stage: Container, prompt: string, min: number, max: number, okText: string, onChange: (n: number) => void, closing: number | null = null): Promise<number | null> {
   return new Promise((resolve) => {
-    const win = makeWindow(stage, '수치 입력', 131, 53, 640, 480, { x, y, veilAlpha: 0, escape: () => done(null) });
+    const win = makeWindow(stage, '수치 입력', 131, 53, 640, 480, { y: underBalloon(53), escape: () => done(null) });
     let v = min;
     let text = String(min);
     win.body.addChild(label(prompt, dx(7), dy(11)));
@@ -353,11 +354,11 @@ export function merchantQuantityBox(stage: Container, x: number, y: number, prom
 
 /**
  * 확인(대화상자 346 「확인」 122×28 DLU, 단추 두 개) — 무기·방어구 구입 때 말풍선과 함께 뜬다. 모드 1 이면 첫 단추가 「구입」
- * (`0x46fa70`) [확인]. 둘째 단추 글자는 리소스 「아니오」 그대로인지 「취소」로 바뀌는지 [미확인] — 수치 입력과 맞춰 「취소」.
+ * (`0x46fa70`) [확인]. 둘째 단추는 리소스 글자 「아니오」 그대로다(`0x46fa12` 는 단추 1 만 바꾼다).
  */
-export function merchantConfirmBox(stage: Container, x: number, y: number, okText: string, closing: number | null = null): Promise<boolean> {
+export function merchantConfirmBox(stage: Container, okText: string, closing: number | null = null): Promise<boolean> {
   return new Promise((resolve) => {
-    const win = makeWindow(stage, '확인', 122, 28, 640, 480, { x, y, veilAlpha: 0, enter: () => ok(), escape: () => done(false) });
+    const win = makeWindow(stage, '확인', 122, 28, 640, 480, { y: underBalloon(28), enter: () => ok(), escape: () => done(false) });
     const done = (v: boolean): void => {
       win.destroy();
       resolve(v);
@@ -365,7 +366,7 @@ export function merchantConfirmBox(stage: Container, x: number, y: number, okTex
     const ok = (): void => (closing === null ? done(true) : void playClosingSound(win, closing).then(() => done(true)));
     const accepts = openGuard();
     const yes = button(win.body, dx(7), dy(7), dx(50), dy(14), okText, ok, accepts);
-    const no = button(win.body, dx(64), dy(7), dx(50), dy(14), '취소', () => done(false), accepts);
+    const no = button(win.body, dx(64), dy(7), dx(50), dy(14), '아니오', () => done(false), accepts);
     win.setFocus(() => [yes.focus('yes', 1), no.focus('no', 1)]);
   });
 }

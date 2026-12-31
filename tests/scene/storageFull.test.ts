@@ -80,8 +80,9 @@ describe('창고가 가득 찼을 때', () => {
       const body = all(host.stage).find((c) => c.label === 'list-body')!;
       vi.spyOn(body, 'toLocal').mockReturnValue({ x: 5, y: row * 17 + 5 } as never);
       body.emit('pointertap' as 'pointerdown', ev);
+      await flush();
       now += 1000;
-      press(byText(host.stage, '매각'));
+      press(byText(host.stage, '예'));
       await flush();
       expect(result).toBe(soldNew);
       expect(bagCount(s, 0)).toBe(left);
